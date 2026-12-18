@@ -14,7 +14,7 @@ WIDGETS="$HOME/Library/Application Support/Übersicht/widgets"
 PY="$APP_DIR/.venv/bin/python"
 
 if [ ! -x "$PY" ]; then
-  echo "No virtualenv at $APP_DIR/.venv. Create it first (see README → Setup)." >&2
+  echo "No virtualenv at $APP_DIR/.venv. Run uv sync first (see README → Setup)." >&2
   exit 1
 fi
 

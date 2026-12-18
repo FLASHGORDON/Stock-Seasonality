@@ -11,8 +11,7 @@ Yahoo Finance (`yfinance`). CPI, rates, unemployment and the yield curve come fr
 
 ```bash
 cd stock_seasonality
-python3 -m venv .venv            # Python 3.10+
-.venv/bin/pip install -r requirements.txt
+uv sync                          # creates .venv (Python 3.10+) and installs dependencies from uv.lock
 ```
 
 Optional: `export FRED_API_KEY=...` ([free key](https://fred.stlouisfed.org/docs/api/api_key.html)) adds CPI
@@ -21,9 +20,9 @@ Optional: `export FRED_API_KEY=...` ([free key](https://fred.stlouisfed.org/docs
 ## Browser dashboard
 
 ```bash
-.venv/bin/python main.py serve                 # http://localhost:8050 and http://<your-LAN-IP>:8050
-.venv/bin/python main.py serve --port 9000
-.venv/bin/python main.py serve --host 127.0.0.1   # this computer only
+uv run main.py serve                 # http://localhost:8050 and http://<your-LAN-IP>:8050
+uv run main.py serve --port 9000
+uv run main.py serve --host 127.0.0.1   # this computer only
 ```
 
 The server prints the address to open on your phone or another computer (same Wi-Fi). The first time,
@@ -64,8 +63,8 @@ expected move, chance of a gain, target, risk level and the best entry date in t
    ```bash
    export T212_API_KEY=...
    export T212_API_SECRET=...
-   .venv/bin/python main.py paper-check   # tests the key on each endpoint, places no orders
-   .venv/bin/python main.py serve
+   uv run main.py paper-check   # tests the key on each endpoint, places no orders
+   uv run main.py serve
    ```
 
 With a key set, the tab shows your paper cash, positions (each with what the analysis says about it now), and pending
@@ -75,9 +74,9 @@ order asks you to confirm first. Orders placed while the US market is closed are
 picks still work, but they aren't filtered by Trading 212 availability and orders are disabled.
 
 ```bash
-.venv/bin/python main.py picks                          # ranked table
-.venv/bin/python main.py picks --extra SHOP ASML        # include more tickers
-.venv/bin/python main.py picks --buy --budget 500       # paper-buy the top 5 favorable picks (asks first)
+uv run main.py picks                          # ranked table
+uv run main.py picks --extra SHOP ASML        # include more tickers
+uv run main.py picks --buy --budget 500       # paper-buy the top 5 favorable picks (asks first)
 ```
 
 The order endpoints only accept JSON, so other websites can't submit orders through your browser. Anyone on your
@@ -159,10 +158,10 @@ Buy in that window and sell in the same window the next day. The backtest is mea
 - If you sell a position in the Trading 212 app instead, the tab notices and drops it.
 
 ```bash
-.venv/bin/python main.py hedge                      # tonight's plan + backtest
-.venv/bin/python main.py hedge --budget 1000 --picks 2 --buy   # paper-buy tonight's picks (asks first)
-.venv/bin/python main.py hedge --sell-due           # next day: paper-sell everything bought on an earlier day
-.venv/bin/python main.py hedge --execute            # both: sell what's due, then buy tonight's picks (asks first)
+uv run main.py hedge                      # tonight's plan + backtest
+uv run main.py hedge --budget 1000 --picks 2 --buy   # paper-buy tonight's picks (asks first)
+uv run main.py hedge --sell-due           # next day: paper-sell everything bought on an earlier day
+uv run main.py hedge --execute            # both: sell what's due, then buy tonight's picks (asks first)
 ```
 
 **Live ticker:** a strip under the tab bar scrolls the 10 hottest names on every tab. Each shows the underlying stock's
@@ -209,14 +208,14 @@ launchctl kickstart -k gui/$(id -u)/com.stockseasonality.dashboard
 ## Terminal usage
 
 ```bash
-.venv/bin/python main.py                       # interactive menu
-.venv/bin/python main.py analyze               # asks for a ticker or company name, then confirms it
-.venv/bin/python main.py analyze nvda          # "Did you mean NVIDIA Corporation (NVDA)? [Y/n]"
-.venv/bin/python main.py analyze "blackstone"  # name search → pick from matches
-.venv/bin/python main.py analyze AAPL -y       # skip confirmation
-.venv/bin/python main.py analyze TSLA --strategy bearish
-.venv/bin/python main.py scan --group mag7     # mag7 | pe | mega | commodities | all
-.venv/bin/python main.py universe              # list built-in tickers
+uv run main.py                       # interactive menu
+uv run main.py analyze               # asks for a ticker or company name, then confirms it
+uv run main.py analyze nvda          # "Did you mean NVIDIA Corporation (NVDA)? [Y/n]"
+uv run main.py analyze "blackstone"  # name search → pick from matches
+uv run main.py analyze AAPL -y       # skip confirmation
+uv run main.py analyze TSLA --strategy bearish
+uv run main.py scan --group mag7     # mag7 | pe | mega | commodities | all
+uv run main.py universe              # list built-in tickers
 ```
 
 Options: `--years N` (default 5), `--no-backtest` (faster), `--no-pdf`, `-v` (progress logs).
@@ -292,7 +291,7 @@ seasonality/trading212.py  Trading 212 Practice (demo) API client
 seasonality/web.py         Flask API + server (main.py serve)
 seasonality/static/        dashboard frontend (Chart.js vendored, works offline on the LAN); widget.html = compact panel
 macos/                     desktop widget (Übersicht) + login server installer
-tests/                     offline tests (synthetic data): .venv/bin/python -m pytest tests
+tests/                     offline tests (synthetic data): uv run pytest
 ```
 
 FOMC dates are hard-coded in `macro.py` through Dec 2026. Add each new year's dates from federalreserve.gov.
