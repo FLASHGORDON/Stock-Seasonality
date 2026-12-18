@@ -1,21 +1,65 @@
 // Übersicht desktop widget for Stock Seasonality.
 // Shows the compact /widget page from the local dashboard server (started at login by the LaunchAgent).
 // Drag it by the header strip; the position is remembered. Double-click the header to reset it to the top right.
+// Resize it from the bottom-right corner; the size is remembered. Double-click the corner to reset the size.
 // Installed by macos/install.sh into ~/Library/Application Support/Übersicht/widgets/.
 import { run } from "uebersicht";
 
 const URL = "http://127.0.0.1:8060";
-const W = 340, H = 600, MARGIN = 22, TOP = 36, HANDLE = 34;
+const W = 340, H = 680, MARGIN = 22, TOP = 36, HANDLE = 34;
 const KEY = "stock-seasonality-widget-pos";
+const SIZE_KEY = "stock-seasonality-widget-size";
+const MIN_W = 280, MIN_H = 320, GRIP = 16;
 
 // Only checks that the server is up; the embedded page refreshes its own data.
 export const command = `curl -s -o /dev/null -m 3 -w '%{http_code}' ${URL}/widget`;
 export const refreshFrequency = 30 * 1000;
 
+// The embedded page can't open windows from inside Übersicht, so it posts the links it wants opened (news stories,
+// "Full analysis") here. Only web links from our own server's page are accepted; the URL is single-quoted for the
+// shell, and quotes, backslashes and whitespace are refused so it can't break out.
+const SAFE_URL = /^https?:\/\/[^\s'"\\`$]+$/;
+// Übersicht hot-reloads this file into the same page, so swap out the previous version's listener rather than add another.
+function onMessage(e) {
+  const d = e.data || {};
+  if (e.origin !== URL) return;
+  if (d.type === "stock-seasonality:ready") { window.__stockSeasonalityReady = Date.now(); return; }  // see healFrame
+  if (d.type !== "stock-seasonality:open" || typeof d.url !== "string") return;
+  if (d.url.length > 2000 || !SAFE_URL.test(d.url)) return;
+  run(`/usr/bin/open '${d.url}'`);
+}
+window.removeEventListener("message", window.__stockSeasonalityOnMessage);
+window.__stockSeasonalityOnMessage = onMessage;
+window.addEventListener("message", onMessage);
+
+// Self-heal: if the frame ever loads something other than the widget page (it announced nothing just before this
+// load event), point it back at the widget. At most once every 10 seconds, so a broken page can't loop.
+let lastHeal = 0;
+function healFrame(e) {
+  const frame = e.currentTarget;
+  // Check a moment later: the announcement and the load event can arrive in either order.
+  setTimeout(() => {
+    if (Date.now() - (window.__stockSeasonalityReady || 0) < 10000 || Date.now() - lastHeal < 10000) return;
+    lastHeal = Date.now();
+    frame.src = `${URL}/widget`;
+  }, 1500);
+}
+
 // The widget root is a zero-size anchor; the panel itself is position:fixed so it can go anywhere on screen.
 export const className = `top: 0; left: 0; font-family: system-ui, -apple-system, sans-serif;`;
 
-const defaultPos = () => ({ x: window.innerWidth - W - MARGIN, y: TOP });
+// Kept in memory, like the position, so the 30-second re-render never undoes a resize.
+const clampSize = ({ w, h }) => ({
+  w: Math.round(Math.min(Math.max(w, MIN_W), window.innerWidth)),
+  h: Math.round(Math.min(Math.max(h, MIN_H), window.innerHeight)),
+});
+let size = (() => {
+  try { const s = JSON.parse(localStorage.getItem(SIZE_KEY)); if (s && Number.isFinite(s.w)) return clampSize(s); } catch (e) { /* none saved */ }
+  return { w: W, h: H };
+})();
+const saveSize = () => { try { localStorage.setItem(SIZE_KEY, JSON.stringify(size)); } catch (e) { /* ignore */ } };
+
+const defaultPos = () => ({ x: window.innerWidth - size.w - MARGIN, y: TOP });
 const clamp = ({ x, y }) => ({
   x: Math.round(Math.min(Math.max(x, 0), window.innerWidth - 80)),
   y: Math.round(Math.min(Math.max(y, 0), window.innerHeight - HANDLE)),
@@ -53,6 +97,39 @@ function startDrag(e) {
   window.addEventListener("mouseup", up);
 }
 
+function startResize(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const box = e.currentTarget.parentElement;
+  const frame = box.querySelector("iframe");
+  const x0 = e.clientX, y0 = e.clientY, start = { ...size };
+  if (frame) frame.style.pointerEvents = "none";  // same reason as in startDrag
+  document.body.style.cursor = "nwse-resize";
+  const move = (ev) => {
+    size = clampSize({ w: start.w + ev.clientX - x0, h: start.h + ev.clientY - y0 });
+    box.style.width = `${size.w}px`;
+    box.style.height = `${size.h}px`;
+  };
+  const up = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    if (frame) frame.style.pointerEvents = "";
+    document.body.style.cursor = "";
+    saveSize();
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+}
+
+function resetSize(e) {
+  size = { w: W, h: H };
+  const box = e.currentTarget.parentElement;
+  box.style.width = `${size.w}px`;
+  box.style.height = `${size.h}px`;
+  saveSize();
+}
+
 function resetPos(e) {
   pos = defaultPos();
   const box = e.currentTarget.parentElement;
@@ -62,11 +139,18 @@ function resetPos(e) {
 }
 
 const panel = (p) => ({
-  position: "fixed", left: p.x, top: p.y, width: W, height: H, borderRadius: 14, overflow: "hidden",
+  position: "fixed", left: p.x, top: p.y, width: size.w, height: size.h, borderRadius: 14, overflow: "hidden",
   WebkitBackdropFilter: "blur(18px) saturate(1.4)", backdropFilter: "blur(18px) saturate(1.4)",
 });
 const handle = {
   position: "absolute", top: 0, left: 0, right: 64, height: HANDLE, cursor: "grab", zIndex: 2,
+};
+// Bottom-right corner grip: two short diagonal strokes, drawn above the iframe.
+const grip = {
+  position: "absolute", right: 0, bottom: 0, width: GRIP, height: GRIP, cursor: "nwse-resize", zIndex: 3,
+  borderBottomRightRadius: 14,
+  background: "linear-gradient(135deg, transparent 55%, rgba(255,255,255,0.35) 55%, rgba(255,255,255,0.35) 62%, "
+    + "transparent 62%, transparent 75%, rgba(255,255,255,0.35) 75%, rgba(255,255,255,0.35) 82%, transparent 82%)",
 };
 const btn = {
   position: "absolute", top: 8, right: 12, padding: "2px 8px", borderRadius: 7, cursor: "pointer", zIndex: 3,
@@ -80,7 +164,7 @@ export const render = ({ output }) => {
       <div style={handle} onMouseDown={startDrag} onDoubleClick={resetPos}
            title="Drag to move · double-click to reset position" />
       {up ? (
-        <iframe src={`${URL}/widget`} title="Stock Seasonality"
+        <iframe src={`${URL}/widget`} title="Stock Seasonality" onLoad={healFrame}
                 style={{ border: 0, width: "100%", height: "100%", background: "transparent", colorScheme: "dark" }} />
       ) : (
         <div style={{ padding: 16, color: "#bdbbb4", font: "12.5px system-ui", background: "rgba(22,22,24,0.72)",
@@ -90,6 +174,8 @@ export const render = ({ output }) => {
           <span style={{ fontSize: 11 }}>Log: ~/Library/Logs/stock-seasonality.log</span>
         </div>
       )}
+      <div style={grip} onMouseDown={startResize} onDoubleClick={resetSize}
+           title="Drag to resize · double-click to reset size" />
       <button style={btn} onClick={() => run(`open ${URL}/`)} title="Open the full dashboard">Open ↗</button>
     </div>
   );

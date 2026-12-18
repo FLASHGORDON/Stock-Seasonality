@@ -16,6 +16,8 @@ from . import analysis as A
 from . import activity as AC
 from . import ask as Q
 from . import hedge as H
+from . import news as N
+from . import simple as S
 from . import trading212 as T
 from . import universe as U
 from .picks import stock_picks
@@ -259,11 +261,8 @@ def hedge_ticker():
 HOT_TTL = 60  # seconds; Yahoo's screeners update through the session
 
 
-@app.get("/api/hot")
-def hot():
-    """Hot stocks by activity (volume vs normal, $ volume, size of move), cross-referenced with the Overnight plan."""
-    refresh = request.args.get("refresh") == "1"
-    clock = H.market_clock()
+def _hot_rows(clock: dict, refresh: bool = False):
+    """(hedge plan, hot-stock rows, fetched-at) shared by the Activity tab and Simple mode."""
     # Fetch the plan first: _cached holds a non-reentrant lock, so it can't be called from inside another compute.
     plan, _ = _cached(("hedge", 1000.0, 2), False, lambda: H.hedge_plan(1000, 2), ttl=HEDGE_TTL)
     t212 = None
@@ -274,10 +273,73 @@ def hot():
             t212 = None
     rows, ts = _cached(("hot",), refresh, lambda: AC.hot_stocks(clock["session_fraction"], plan.watchlist, t212,
                                                                 clock["today"]), ttl=HOT_TTL)
+    return plan, rows, ts
+
+
+@app.get("/api/hot")
+def hot():
+    """Hot stocks by activity (volume vs normal, $ volume, size of move), cross-referenced with the Overnight plan."""
+    clock = H.market_clock()
+    plan, rows, ts = _hot_rows(clock, request.args.get("refresh") == "1")
     return jsonify(clean({"updated": datetime.fromtimestamp(ts).strftime("%H:%M:%S"), "clock": clock,
                           "hedge_risk_on": plan.market["risk_on"], "stocks": rows,
                           "rules": {"min_market_cap": AC.MIN_MARKET_CAP, "min_price": AC.MIN_PRICE,
                                     "hot_rvol": AC.HOT_RVOL, "hot_move": AC.HOT_MOVE}}))
+
+
+@app.get("/api/simple")
+def simple():
+    """Simple mode: the market, busy stocks, seasonal picks and headlines in plain words for beginners.
+    Picks are included only once /api/picks has computed them (it takes a while); until then "picks" is null."""
+    clock = H.market_clock()
+    plan, rows, ts = _hot_rows(clock)
+    quotes, _ = _cached(("quotes", tuple(S.QUOTE_SYMBOLS)), False, lambda: H.live_quotes(S.QUOTE_SYMBOLS), ttl=QUOTES_TTL)
+    market = S.market_view(quotes, clock, plan.market)
+    hot = [r for r in rows if r["hot"]][:5]
+    hit = _cache.get(("picks", 5, ()))
+    picks = None if not hit else [p for p in hit[1].picks if p["tone"] == "good"][:4]
+    headlines = N.news_for([*(h["symbol"] for h in hot), *(p["ticker"] for p in picks or [])], limit=12)
+    first = {}  # each stock's newest headline, shown under it
+    for h in headlines:
+        for sym in h["symbols"]:
+            first.setdefault(sym, h)
+    return jsonify(clean({
+        "updated": datetime.fromtimestamp(ts).strftime("%H:%M:%S"),
+        **market,
+        "briefing": S.briefing(market, hot, picks, headlines),
+        "hot": [{"symbol": h["symbol"], "name": h["name"], "change_pct": h["change_pct"], "rvol": h["rvol"],
+                 "text": S.hot_text(h, market["when"]), "headline": first.get(h["symbol"])} for h in hot],
+        "picks": None if picks is None else [
+            {"ticker": p["ticker"], "name": p["name"], "expected_20d": p["expected_20d"],
+             "prob_up_20d": p["prob_up_20d"], "text": S.pick_text(p), "headline": first.get(p["ticker"])} for p in picks],
+        "news": headlines[:6],
+    }))
+
+
+@app.get("/api/news")
+def news():
+    """Latest headlines for a comma-separated list of symbols (the ones on screen in the widget), newest first."""
+    symbols = [s.strip().upper() for s in request.args.get("symbols", "").split(",") if s.strip()]
+    if not symbols:
+        abort(400, "Pass ?symbols=AAPL,MSFT")
+    bad = [s for s in symbols if not N.valid_symbol(s)]
+    if bad:
+        abort(400, f"Not a ticker symbol: {', '.join(bad[:3])}")
+    try:
+        limit = min(max(int(request.args.get("limit", 40)), 1), 100)
+    except ValueError:
+        abort(400, "limit must be a number")
+    return jsonify(clean({"updated": datetime.now().strftime("%H:%M:%S"), "symbols": symbols[:N.MAX_SYMBOLS],
+                          "items": N.news_for(symbols, limit)}))
+
+
+@app.get("/api/details/<symbol>")
+def details(symbol: str):
+    """Company facts, a 1-month price line and the latest headlines for one stock (the widget's detail panel)."""
+    symbol = symbol.strip().upper()
+    if not N.valid_symbol(symbol):
+        abort(400, "Not a ticker symbol")
+    return jsonify(clean(N.details(symbol)))
 
 
 @app.get("/widget")
