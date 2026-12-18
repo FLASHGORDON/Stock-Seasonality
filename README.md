@@ -1,0 +1,298 @@
+# Stock Seasonality
+
+Analyzes how each month has looked for a stock over the past 5 years, compares bull and bear years,
+gives a 10/20/30 trading-day outlook, and writes a PDF showing when to invest. Prices come from
+Yahoo Finance (`yfinance`). CPI, rates, unemployment and the yield curve come from FRED.
+
+> Educational tool, not investment advice. Five years gives only five samples per calendar month, and the
+> backtest in each report shows how often the outlook was actually right.
+
+## Setup
+
+```bash
+cd stock_seasonality
+python3 -m venv .venv            # Python 3.10+
+.venv/bin/pip install -r requirements.txt
+```
+
+Optional: `export FRED_API_KEY=...` ([free key](https://fred.stlouisfed.org/docs/api/api_key.html)) adds CPI
+*release dates* to the event study and the upcoming-dates list. Without it, the CPI numbers are still used.
+
+## Browser dashboard
+
+```bash
+.venv/bin/python main.py serve                 # http://localhost:8050 and http://<your-LAN-IP>:8050
+.venv/bin/python main.py serve --port 9000
+.venv/bin/python main.py serve --host 127.0.0.1   # this computer only
+```
+
+The server prints the address to open on your phone or another computer (same Wi-Fi). The first time,
+macOS may ask whether Python should accept incoming connections; click **Allow**. If you missed the
+prompt, go to System Settings → Network → Firewall → Options and allow `python3.13`.
+
+The dashboard follows the same flow as the terminal: type a ticker or company name, confirm the match
+(or pick from the alternatives), choose a **Bullish** (buy/hold) or **Bearish** (trim/hedge/short) strategy,
+and analyze. The strategy decides the plan card:
+
+- **Bullish:** best entry dates, favorable months, upside (90th percentile) and a risk level (10th percentile).
+- **Bearish:** weakest stretches ahead, the months that usually fall, downside targets, and the price where the
+  bearish case fails.
+
+Tabs cover the outlook, seasonality heatmap, year-over-year view, macro and events, peers and the backtest.
+**Scan groups** shows heatmaps for Mag 7, private equity, mega caps, commodities (oil, gas, gold, silver,
+platinum, palladium, copper, grains, coffee via Yahoo front-month futures) or all of them. Results are kept for 15
+minutes, so switching strategy or tabs is instant. **↻ Refresh** downloads fresh data, and **PDF** still produces
+the PDF report. Links like `http://<ip>:8050/#NVDA` open straight to a stock.
+
+There is no login, so anyone on your network can open it. Only run it on networks you trust.
+
+## Stock picks + Trading 212 paper trading
+
+The **Stock picks** tab (and `main.py picks`) ranks ~60 US large caps (the built-in groups, the extra names in
+`PICK_EXTRAS` in `universe.py`, any tickers you add, and your paper holdings). It keeps only stocks you can trade on
+Trading 212 and scores each one with the same four checks as the Bullish plan: 20-day outlook, trend, this month's
+seasonality and RSI. A score of 2 or more is **Favorable**, the same rule the plan card uses. Each row shows the 20-day
+expected move, chance of a gain, target, risk level and the best entry date in the next 45 days.
+
+**Only paper trading is supported.** The client in `seasonality/trading212.py` only knows the demo server
+(`https://demo.trading212.com/api/v0`), and the live URL isn't in the code.
+
+1. In the Trading 212 app, switch to **Practice** mode, open Settings → API (Beta) and generate a key with the
+   account, portfolio, orders and metadata permissions.
+2. Before starting the dashboard, run:
+
+   ```bash
+   export T212_API_KEY=...
+   export T212_API_SECRET=...
+   .venv/bin/python main.py paper-check   # tests the key on each endpoint, places no orders
+   .venv/bin/python main.py serve
+   ```
+
+With a key set, the tab shows your paper cash, positions (each with what the analysis says about it now), and pending
+orders. **Paper buy** places a market order for *budget ÷ price* shares, rounded down to 0.01. **Paper buy top N** buys
+the five best favorable picks you don't already hold. **Sell all** and **Cancel** work on positions and orders, and every
+order asks you to confirm first. Orders placed while the US market is closed are queued for the open. Without a key,
+picks still work, but they aren't filtered by Trading 212 availability and orders are disabled.
+
+```bash
+.venv/bin/python main.py picks                          # ranked table
+.venv/bin/python main.py picks --extra SHOP ASML        # include more tickers
+.venv/bin/python main.py picks --buy --budget 500       # paper-buy the top 5 favorable picks (asks first)
+```
+
+The order endpoints only accept JSON, so other websites can't submit orders through your browser. Anyone on your
+network who can open the dashboard can still place *paper* orders, so use `--host 127.0.0.1` on networks you don't trust.
+The instrument list is cached in `cache/t212_instruments.json` for a day, because Trading 212 only allows that call
+once every 50 seconds.
+
+## Hot stocks: where today's volume is going
+
+The **Hot stocks** tab watches the whole US market, not just the Overnight tab's 21 ETFs. It merges Yahoo's most-active,
+top-gainer and top-loser lists (about 200 stocks), keeps names with at least a $2B market cap and a $5 share price, and
+ranks them by:
+
+- **volume vs normal:** today's volume against its 3-month average, scaled up for the time of day while the market is open
+- **dollar volume:** shares traded × price
+- **move:** the size of today's change, up or down
+
+**Hot** means at least 1.5× normal volume and a 2%+ move. Each row also shows:
+
+- the leveraged ETF the Overnight tab trades on that stock, if there is one, and whether it's hot there tonight
+- a nearby earnings date, when that's the likely reason for the move
+- whether it's tradable on Trading 212
+
+You can filter to gainers, losers, hot only or Trading 212 only, and click a row to analyze the stock. The list refreshes
+every minute during US hours. The code is in `seasonality/activity.py`.
+
+## Overnight: one-night leveraged ETF trades
+
+The **Overnight** tab (and `main.py overnight`) puts a fixed budget (default $1000) into the day's hottest leveraged ETFs and
+sells the next trading day. A position is never held longer than one night.
+
+**What it scans:** 21 US leveraged ETFs. Single stocks at 2x: NVDL, TSLL, MSTU, CONL, AMDL, PLTU, AAPU, MSFU, AMZU,
+GGLL, METU, AVGX, MUU, NFXL. Indexes and sectors at 3x: TQQQ, UPRO, SOXL, TECL, TNA, FAS, LABU. The list is in
+`UNIVERSE` in `seasonality/hedge.py`.
+
+**How it picks:**
+
+- **Heat** is the average rank of today's move, the 5-day move and volume against its 20-day average.
+- **Hot** means it passes every check:
+  - above its 20-day average and up today
+  - volume at or above normal
+  - not already up more than 2.5× its usual daily swing (big spikes often give back overnight)
+  - at least $10M traded a day
+  - no earnings for the underlying before the exit
+- **Market filter:** it only trades when QQQ is above its 50-day average and VIX is under 25. Otherwise it says to stay
+  in cash and shows what it would have bought.
+
+The budget is split across the top 1–3 picks (default 2). During market hours it uses live prices and scales today's
+volume up for the time of day.
+
+**The exit:** set at buy time and applied the next trading day.
+
+- Stop at 1× the 20-day daily swing below entry.
+- Target at 1.5× above entry.
+- If neither is hit, sell at the next close.
+
+**Backtest:** the same rule is replayed over the last 250 trading days with $1000 a night, using only data known on each
+day. Each round trip is charged 0.1% per side. When a daily bar touches both the stop and the target, it counts the stop.
+The result is compared with simply holding TQQQ every night, and each ETF in the watchlist shows its own past-year record.
+
+**Trading 212:** UK/EU Trading 212 accounts can't buy US leveraged ETFs. Each pick is therefore mapped to the London-listed
+leveraged ETP on the same underlying, for example NVDL → Leverage Shares 2x NVIDIA (`NVD2`) or PLTU → GraniteShares 3x Long
+Palantir (`3LPA`). It prefers USD lines and the same leverage. When the ETP has more leverage (3x vs 2x), the stop and
+target are scaled up to match. Order size comes from the ETP's latest London price on Yahoo.
+
+London ETPs trade 08:00–16:30 UK. Only during 14:30–16:30 UK, while New York is also open, do they track live US prices.
+Buy in that window and sell in the same window the next day. The backtest is measured on the US ETFs, so London fills
+(wider spreads, a different leverage on some names) will differ.
+
+**Paper orders only:**
+
+- **Paper buy** places a market order in your Practice account and records it in `cache/hedge_trades.json`.
+- **Open overnight trades** lists those positions with live P/L, flags a stop or target hit, and marks anything bought on
+  an earlier day as **Sell today**.
+- **Sell** and **Sell N due** close them at market.
+- **▶ Execute strategy** runs the whole routine in one click. It sells everything bought on an earlier day, then buys
+  tonight's picks, and it lists the exact orders and asks you to confirm first. Picks already bought today are skipped,
+  so clicking twice can't buy twice. On risk-off days it only sells.
+- If you sell a position in the Trading 212 app instead, the tab notices and drops it.
+
+```bash
+.venv/bin/python main.py hedge                      # tonight's plan + backtest
+.venv/bin/python main.py hedge --budget 1000 --picks 2 --buy   # paper-buy tonight's picks (asks first)
+.venv/bin/python main.py hedge --sell-due           # next day: paper-sell everything bought on an earlier day
+.venv/bin/python main.py hedge --execute            # both: sell what's due, then buy tonight's picks (asks first)
+```
+
+**Live ticker:** a strip under the tab bar scrolls the 10 hottest names on every tab. Each shows the underlying stock's
+price and change plus its leveraged ETF's change. ★ marks tonight's pick, and 🔥 means it passes every check. Prices refresh
+every 30 seconds while the US market is open and every 5 minutes otherwise. Hot rankings refresh every 5 minutes. Hover to
+pause the strip, and click a name to analyze it.
+
+Leveraged ETFs lose value fast in choppy markets. One year of backtest is a small sample, and an overnight gap can go
+straight through the stop.
+
+## macOS desktop widget
+
+```bash
+macos/install.sh      # once; safe to re-run
+macos/uninstall.sh    # undo (leaves the Übersicht app; brew uninstall --cask ubersicht removes it)
+```
+
+This sets up three things:
+
+- **Login server:** a LaunchAgent (`~/Library/LaunchAgents/com.stockseasonality.dashboard.plist`) starts the dashboard at
+  login on **http://127.0.0.1:8060**, reachable from this Mac only, and restarts it if it crashes. It reads `.env` like
+  the terminal does. The log is `~/Library/Logs/stock-seasonality.log`.
+- **Übersicht:** a free desktop-widget app, installed with Homebrew and added to Login Items.
+- **The widget:** `macos/stock-seasonality.jsx`, copied into Übersicht's widgets folder.
+
+The widget sits on the desktop, behind your windows. It has three tabs, and it remembers the last one you opened:
+
+- **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. 🔥 marks a stock moving up and
+  🧊 one moving down. Refreshes every minute.
+- **Overnight:** the hot leveraged ETFs, risk on/off, tonight's plan, open overnight trades with *Sell today* flags, and the
+  backtest result.
+- **Picks:** the favorable seasonality picks.
+
+**Moving it:** drag the widget by its header (the title row) to put it anywhere on screen. It keeps that position across
+restarts, and double-clicking the header puts it back at the top right. **Open ↗** opens the full dashboard. The same panel
+is at `http://127.0.0.1:8060/widget` if you'd rather keep it in a small browser window.
+
+After changing the code, restart the login server:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.stockseasonality.dashboard
+```
+
+## Terminal usage
+
+```bash
+.venv/bin/python main.py                       # interactive menu
+.venv/bin/python main.py analyze               # asks for a ticker or company name, then confirms it
+.venv/bin/python main.py analyze nvda          # "Did you mean NVIDIA Corporation (NVDA)? [Y/n]"
+.venv/bin/python main.py analyze "blackstone"  # name search → pick from matches
+.venv/bin/python main.py analyze AAPL -y       # skip confirmation
+.venv/bin/python main.py analyze TSLA --strategy bearish
+.venv/bin/python main.py scan --group mag7     # mag7 | pe | mega | commodities | all
+.venv/bin/python main.py universe              # list built-in tickers
+```
+
+Options: `--years N` (default 5), `--no-backtest` (faster), `--no-pdf`, `-v` (progress logs).
+PDFs are written to `reports/`.
+
+Every run downloads fresh prices. `analyze` refreshes the target plus the Mag 7, related stocks
+(same group or sector), SPY, QQQ and VIX. `cache/` is used only if a download fails.
+
+## Ticker universe
+
+| Group | Tickers |
+|---|---|
+| Mag 7 | AAPL MSFT GOOGL AMZN NVDA META TSLA |
+| Private equity (listed alt-asset managers) | BX KKR APO CG ARES TPG OWL BAM |
+| Mega caps | AVGO BRK-B JPM LLY V MA WMT COST XOM UNH ORCL NFLX |
+| Benchmarks | SPY QQQ (+ ^VIX) |
+
+Edit `seasonality/universe.py` to change them. `analyze` works for any Yahoo symbol, not just these.
+
+## What the stock report contains
+
+1. **Bottom line**: trend, how this month and next have done historically, the best and worst months, the outlook,
+   the best entry date, how the stock did under the current macro backdrop, and upcoming dates.
+2. **Outlook**: expected return, target price, 10–90% range and chance of a gain at 10/20/30 trading days,
+   plus how much each view (seasonal, trend, macro) contributed.
+3. **When to invest**: for each of the next ~90 days, the average 20-day return in past years from
+   that calendar date. Also months ranked best to worst and returns by week of the month.
+4. **Monthly seasonality**: a year × month heatmap of returns and average/median return by month.
+5. **Year-over-year bull vs bear**: return, max drawdown, up months and time above the 200-day average for each
+   year. Each year's year-to-date path is drawn against the average, alongside the 5-year price chart.
+6. **Macro**: CPI, core CPI, fed funds, unemployment, 10-year yield, 10y-2y spread and VIX. The stock's average
+   next-month return under each regime (inflation rising or falling; Fed hiking, holding or cutting; yield
+   curve inverted; VIX above or below 20), and its moves around FOMC decisions, earnings and CPI releases.
+7. **Peers**: Mag 7 and related stocks, each with seasonality and a 20-day outlook.
+8. **Backtest**: the outlook re-run every 10 trading days using only the data available at that time,
+   with its hit rate compared against simply assuming the stock goes up.
+
+`scan` produces a group report: ticker × month heatmaps for average return and % of years up, the
+strongest names for this month and next, a 20-day outlook table and the macro backdrop.
+
+## How the outlook works
+
+For each horizon `h`, it takes the stock's historical `h`-day forward returns and conditions them three ways:
+
+- **Seasonal (40%)**: the same calendar date ±3 trading days in each prior year
+- **Trend (30%)**: periods when price was on the same side of its 200-day average as today
+- **Macro (30%)**: periods with the same inflation, Fed, yield-curve and VIX regimes as today
+
+Each view is shrunk toward the stock's overall average in proportion to how little data backs it. The
+range uses a 50/50 blend of 20-day and long-run volatility. The signal is Bullish or Bearish only when the
+expected move is more than 0.2σ and the chance of a gain is ≥55% (≤45% for Bearish).
+
+Monthly FRED data is moved forward one month (CPI for September is treated as known from the end of
+October), so the backtest never uses figures before they were published.
+
+## Layout
+
+```
+main.py                    entry point
+seasonality/universe.py    ticker groups, lookup/search/confirm
+seasonality/data.py        yfinance prices + earnings dates
+seasonality/macro.py       FRED series, regimes, FOMC/CPI/opex calendar
+seasonality/analysis.py    seasonality, yearly view, trend state, macro & event studies
+seasonality/forecast.py    outlook, backtest, entry curve
+seasonality/charts.py      matplotlib charts
+seasonality/report.py      PDF reports + summary text
+seasonality/pipeline.py    fetch + run everything
+seasonality/strategy.py    bullish / bearish plan (shared scoring used by picks)
+seasonality/picks.py       stock picks ranking + paper buys
+seasonality/hedge.py       hedge tab: leveraged ETF overnight picks, backtest, T212 ETP mapping
+seasonality/activity.py    hot stocks tab: most-active/gainers/losers ranked by relative volume
+seasonality/trading212.py  Trading 212 Practice (demo) API client
+seasonality/web.py         Flask API + server (main.py serve)
+seasonality/static/        dashboard frontend (Chart.js vendored, works offline on the LAN); widget.html = compact panel
+macos/                     desktop widget (Übersicht) + login server installer
+tests/                     offline tests (synthetic data): .venv/bin/python -m pytest tests
+```
+
+FOMC dates are hard-coded in `macro.py` through Dec 2026. Add each new year's dates from federalreserve.gov.

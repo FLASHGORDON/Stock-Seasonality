@@ -1,0 +1,10 @@
+yfinance>=1.0
+pandas>=2.2
+numpy
+matplotlib
+reportlab
+requests
+pytest
+flask
+waitress
+anthropic>=2.8

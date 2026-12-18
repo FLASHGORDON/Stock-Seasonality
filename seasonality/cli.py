@@ -1,0 +1,345 @@
+"""Command-line entry point."""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import sys
+import warnings
+from pathlib import Path
+
+from . import universe as U
+from .pipeline import analyze_stock, scan_group
+from .report import DISCLAIMER, build_scan_report, build_stock_report, summary_lines
+from .strategy import STRATEGIES, plan
+
+
+def _print_plan(r, strategy: str) -> None:
+    p = plan(r, strategy)
+    print(f"\n  {strategy.capitalize()} strategy: {p['verdict']}")
+    for c in p["checks"]:
+        mark = "+" if c["score"] > 0 else "-" if c["score"] < 0 else "·"
+        print(f"    {mark} {c['label']}: {c['detail']}")
+    if p["windows"]:
+        print(f"    {p['windows_label']}: " +
+              ", ".join(f"{w['date']:%b %d} ({w['avg_return']:+.1f}%)" for w in p["windows"]))
+
+
+def _ask_strategy() -> str:
+    answer = input("Strategy — (1) bullish: buy/hold, (2) bearish: trim/hedge/short [1]: ").strip().lower()
+    return "bearish" if answer in ("2", "bearish", "bear") else "bullish"
+
+
+def _print_stock(r, strategy: str) -> None:
+    print(f"\n=== {r.company.name} ({r.company.ticker}) ===")
+    for line in summary_lines(r):
+        print(f"  • {line}")
+    _print_plan(r, strategy)
+    if r.outlooks:
+        print("\n  Horizon   Expected   Target       10–90% range              P(up)  Signal")
+        for o in r.outlooks:
+            print(f"  {o.horizon:>3} days  {o.expected_pct:+6.1f}%   ${o.target_price:>10,.2f}  "
+                  f"${o.low_price:>10,.2f} – ${o.high_price:>10,.2f}  {o.prob_up:4.0f}%  {o.signal}")
+    print("\n  Month  Avg     Median  Up-years  View")
+    for m, x in r.stats.iterrows():
+        print(f"  {m:<5} {x['mean']:+6.1f}%  {x['median']:+6.1f}%  {x['win_rate']:5.0f}%    {x['view']}")
+    if not r.backtest.empty:
+        print("\n  Backtest: " + "; ".join(
+            f"{x.horizon} direction right {x.direction_hit_rate:.0f}% (always-up {x.always_up_hit_rate:.0f}%)"
+            for x in r.backtest.itertuples()))
+    print(f"\n  {DISCLAIMER}")
+
+
+def cmd_analyze(ticker: str | None, years: int, assume_yes: bool, backtest: bool, pdf: bool,
+                strategy: str | None = None) -> int:
+    query = ticker or input("Enter a stock ticker or company name: ")
+    if assume_yes:
+        company = U.lookup(query)
+        if company is None:
+            print(f"Couldn't find ticker '{query}'.")
+            return 1
+    else:
+        company = U.confirm_ticker(query)
+        if company is None:
+            print("Cancelled.")
+            return 1
+    strategy = strategy or ("bullish" if assume_yes else _ask_strategy())
+    print(f"Analyzing {company.name} ({company.ticker}); refreshing Mag 7 and related stocks...")
+    try:
+        result = analyze_stock(company, years, run_backtest=backtest)
+    except ValueError as e:
+        print(e)
+        return 1
+    _print_stock(result, strategy)
+    if pdf:
+        print(f"\nPDF report: {build_stock_report(result)}")
+    return 0
+
+
+def cmd_scan(group: str, years: int, pdf: bool) -> int:
+    print(f"Scanning {group} ({len(U.group_tickers(group))} tickers)...")
+    s = scan_group(group, years)
+    if not s.peers.empty:
+        print(s.peers[["name", "ytd", "this_month_avg", "next_month_avg", "best_month", "outlook_20d", "signal_20d"]]
+              .sort_values("outlook_20d", ascending=False).round(1).to_string())
+    if pdf:
+        print(f"\nPDF report: {build_scan_report(s)}")
+    return 0
+
+
+TONES = {"good": "Favorable", "bad": "Unfavorable", "mixed": "Mixed"}
+
+
+def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes: bool) -> int:
+    from . import trading212 as T
+    from .picks import buy_favorable, stock_picks
+
+    print("Scoring stocks for the Bullish plan" + (" (filtered to Trading 212 instruments)..." if T.configured() else
+                                                   " (Trading 212 not configured, so no availability filter)..."))
+    r = stock_picks(years, extra)
+    if r.t212["error"]:
+        print(f"Trading 212: {r.t212['error']}")
+    print(f"\n  {'#':>2}  {'Ticker':<7} {'Verdict':<12} Score  20d exp  P(up)  {'Trend':<11} RSI  Best entry  Held")
+    for i, p in enumerate(r.picks, 1):
+        entry = f"{p['best_entry']:%b %d}" if p["best_entry"] is not None else "–"
+        print(f"  {i:>2}  {p['ticker']:<7} {TONES[p['tone']]:<12} "
+              f"{p['score']:+5.1f}  {p['expected_20d']:+6.1f}%  {p['prob_up_20d']:4.0f}%  {p['trend']:<11} "
+              f"{p['rsi14']:3.0f}  {entry:<10}  {p['held'] or ''}")
+    if r.t212["skipped"]:
+        print(f"\n  Not on Trading 212 (skipped): {', '.join(r.t212['skipped'])}")
+    if buy:
+        if not T.configured():
+            print("\nSet T212_API_KEY and T212_API_SECRET (Practice-mode key) to place paper orders.")
+            return 1
+        targets = [p for p in r.picks if p["tone"] == "good" and not p["held"] and p["t212_ticker"]][:5]
+        if not targets:
+            print("\nNo favorable picks that you don't already hold.")
+            return 0
+        print("\nPaper orders (Trading 212 Practice account):")
+        for p in targets:
+            print(f"  BUY {T.shares_for(budget, p['price'])} {p['ticker']} (~${budget:,.0f})")
+        if not assume_yes and input("Place these paper market orders? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return 0
+        for o in buy_favorable(r, budget):
+            print(f"  {o['ticker']}: " + (f"order {o['order_id']} placed" if not o["error"] else o["error"]))
+    print(f"\n  {DISCLAIMER}")
+    return 0
+
+
+def cmd_hedge(budget: float, n: int, buy: bool, sell_due: bool, assume_yes: bool, execute: bool = False) -> int:
+    from . import hedge as H
+    from . import trading212 as T
+
+    if execute:
+        if not T.configured():
+            print("Set T212_API_KEY and T212_API_SECRET (Practice-mode key) to place paper orders.")
+            return 1
+        r = H.hedge_plan(budget, n)
+        due = [t["t212_ticker"] for t in H.open_trades(T.client().positions()) if t["due"] and t["filled"]]
+        buys = [p["t212"]["ticker"] for p in r.picks if p["t212"] and not p["t212"].get("unquoted")]
+        print(f"Market filter: {'RISK ON' if r.market['risk_on'] else 'RISK OFF (no new buys)'}")
+        print(f"  sell (due): {', '.join(due) or 'nothing'}\n  buy: {', '.join(buys) or 'nothing'}")
+        if not due and not buys:
+            print("Nothing to do.")
+            return 0
+        if not assume_yes and input("Execute in your PAPER account? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return 0
+        out = H.execute(r)
+        for x in out["sold"]:
+            print(f"  SELL {x['ticker']}: " + (x["error"] or f"sold {x['quantity']}"))
+        for x in out["bought"]:
+            print(f"  BUY  {x['ticker']}: " + (x["error"] or f"bought {x['quantity']}; sell next trading day"))
+        for x in out["skipped"]:
+            print(f"  skip {x['ticker'] or ''}: {x['reason']}")
+        return 0
+
+    if sell_due:
+        if not T.configured():
+            print("Set T212_API_KEY and T212_API_SECRET (Practice-mode key) to place paper orders.")
+            return 1
+        due = [t for t in H.open_trades(T.client().positions()) if t["due"] and t["filled"]]
+        if not due:
+            print("No overnight positions are due to sell.")
+            return 0
+        print("Due to sell (bought on an earlier day): " + ", ".join(t["t212_ticker"] for t in due))
+        if not assume_yes and input("Sell them at market in your PAPER account? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return 0
+        for o in H.sell_due():
+            print(f"  {o['ticker']}: " + (o["error"] or f"sold {o['quantity']}"))
+        return 0
+
+    r = H.hedge_plan(budget, n)
+    m, s = r.market, r.backtest["summary"]
+    print(f"Leveraged ETFs as of {r.as_of:%a %b %d}{' (live)' if r.partial_day else ' close'} · {r.clock['now_et']}")
+    print(f"Market filter: {'RISK ON' if m['risk_on'] else 'RISK OFF'}  "
+          f"(QQQ {m['qqq']:.2f} vs 50d {m['qqq_ma50']:.2f}, VIX {m['vix']:.1f} < {m['vix_max']:.0f})")
+    for w in r.warnings:
+        print(f"  {w}")
+    if not r.picks:
+        print("\nNo trade tonight." + (f" Would pick {', '.join(m['would_pick'])} if the filter were on."
+                                       if not m["risk_on"] and m["would_pick"] else ""))
+    for p in r.picks:
+        print(f"\n  {p['etf']} ({p['leverage']}x {p['name']})  heat {p['heat']:.0f}  today {p['ret1']:+.1f}%  "
+              f"5d {p['ret5']:+.1f}%  vol {p['rvol']:.1f}x")
+        print(f"    buy {p['shares']} @ ${p['price']:.2f} (${p['alloc']:,.0f})  stop ${p['stop']:.2f} (-{p['stop_pct']:.1f}%)  "
+              f"target ${p['target']:.2f} (+{p['target_pct']:.1f}%)  sell by {m['next_day']:%a %b %d} close")
+        e = p["t212"]
+        if e and not e.get("unquoted"):
+            print(f"    Trading 212: {e['quantity']} x {e['name']} ({e['ticker']}) @ {e['price']:.3f} {e['currency']}")
+    print(f"\nBacktest, last {s['days_tested']} days at ${budget:,.0f}/night: P/L ${s['total_pnl']:+,.0f} "
+          f"(buy {s['baseline']} every night: ${s['baseline_total_pnl']:+,.0f}), {s['days_traded']} nights traded, "
+          f"{s['day_win_rate']:.0f}% winning, max drawdown ${s['max_drawdown']:,.0f}")
+    if buy and r.picks:
+        if not T.configured():
+            print("\nSet T212_API_KEY and T212_API_SECRET (Practice-mode key) to place paper orders.")
+            return 1
+        orders = [p for p in r.picks if p["t212"] and not p["t212"].get("unquoted") and p["t212"]["quantity"] > 0]
+        if not orders:
+            print("\nNone of tonight's picks has a Trading 212 ETP to buy.")
+            return 0
+        if not r.clock["overlap"]:
+            print(f"\nNote: it's {r.clock['now_uk']}. London ETPs track live US prices only 14:30–16:30 UK.")
+        if not assume_yes and input("Place these paper market buys? [y/N] ").strip().lower() not in ("y", "yes"):
+            print("Cancelled.")
+            return 0
+        for p in orders:
+            e = p["t212"]
+            try:
+                out = H.place_buy(e["ticker"], e["quantity"], p["etf"], e["price"], e["stop_pct"], e["target_pct"])
+                print(f"  {e['ticker']}: bought {out['trade']['quantity']}; sell it next trading day "
+                      f"(main.py overnight --sell-due)")
+            except T.T212Error as err:
+                print(f"  {e['ticker']}: {err}")
+    print(f"\n  {DISCLAIMER}")
+    return 0
+
+
+def cmd_paper_check() -> int:
+    """Check the Trading 212 Practice key against each endpoint the app uses, without placing orders."""
+    from . import trading212 as T
+
+    key, secret = os.environ.get("T212_API_KEY"), os.environ.get("T212_API_SECRET")
+    print(f"T212_API_KEY:    {'set (' + str(len(key.strip())) + ' chars)' if key else 'NOT SET'}")
+    print(f"T212_API_SECRET: {'set (' + str(len(secret.strip())) + ' chars)' if secret else 'NOT SET (legacy key-only auth)'}")
+    print(f"Server:          {T.DEMO_URL} (Practice / paper)")
+    if not key:
+        print("\nAdd T212_API_KEY=... and T212_API_SECRET=... to stock_seasonality/.env (or export them).")
+        return 1
+    c = T.Trading212()
+    ok = True
+    for label, fn in (("Account summary", c.summary), ("Positions", c.positions), ("Pending orders", c.orders),
+                      ("Instrument list", c.instruments)):
+        try:
+            n = fn()
+            print(f"  ✓ {label}" + (f" ({len(n)} items)" if isinstance(n, list) else ""))
+        except T.T212Error as e:
+            ok = False
+            print(f"  ✗ {label}: {e}")
+    print("\nAll good. Restart `main.py serve` to pick up the key." if ok else "")
+    return 0 if ok else 1
+
+
+def cmd_universe() -> int:
+    for label, group in (("Mag 7", U.MAG7), ("Private equity", U.PRIVATE_EQUITY), ("Mega caps", U.MEGA_CAP),
+                         ("Commodities", U.COMMODITIES), ("Benchmarks", U.BENCHMARKS)):
+        print(f"\n{label}:")
+        for t, (name, sector) in group.items():
+            print(f"  {t:<7} {name:<30} {sector}")
+    return 0
+
+
+def interactive(years: int) -> int:
+    while True:
+        print("\n1) Analyze a stock\n2) Scan Mag 7\n3) Scan private-equity firms\n4) Scan mega caps\n"
+              "5) Scan everything\n6) Show ticker universe\n7) Start browser dashboard\n8) Stock picks\n"
+              "9) Scan commodities\nq) Quit")
+        choice = input("> ").strip().lower()
+        if choice == "1":
+            cmd_analyze(None, years, False, True, True)
+        elif choice in ("2", "3", "4", "5", "9"):
+            cmd_scan({"2": "mag7", "3": "pe", "4": "mega", "5": "all", "9": "commodities"}[choice], years, True)
+        elif choice == "6":
+            cmd_universe()
+        elif choice == "7":
+            from .web import serve
+            serve()
+        elif choice == "8":
+            cmd_picks(years, [], False, 1000, False)
+        elif choice in ("q", "quit", "exit"):
+            return 0
+
+
+def load_dotenv(path: Path = Path(__file__).resolve().parent.parent / ".env") -> None:
+    """Read KEY=value lines from stock_seasonality/.env. Variables already exported in the shell win."""
+    if not path.exists():
+        return
+    for line in path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.removeprefix("export ").split("=", 1)
+        os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+
+
+def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
+    parser = argparse.ArgumentParser(description="Stock seasonality, outlook and timing reports.")
+    parser.add_argument("--years", type=int, default=5, help="years of history (default 5)")
+    parser.add_argument("-v", "--verbose", action="store_true")
+    sub = parser.add_subparsers(dest="cmd")
+    a = sub.add_parser("analyze", help="analyze one stock and build a PDF")
+    a.add_argument("ticker", nargs="?", help="ticker or company name (prompted if omitted)")
+    a.add_argument("-y", "--yes", action="store_true", help="skip the confirmation prompt")
+    a.add_argument("--no-backtest", action="store_true", help="skip the walk-forward backtest (faster)")
+    a.add_argument("--no-pdf", action="store_true")
+    a.add_argument("--strategy", choices=STRATEGIES, help="bullish (buy/hold) or bearish (trim/hedge/short)")
+    s = sub.add_parser("scan", help="seasonality scan of a ticker group")
+    s.add_argument("--group", choices=[*U.GROUPS, "all"], default="mag7")
+    s.add_argument("--no-pdf", action="store_true")
+    k = sub.add_parser("picks", help="rank stocks favorable to buy now; optionally paper-buy them on Trading 212")
+    k.add_argument("--extra", nargs="*", default=[], help="extra tickers to include")
+    k.add_argument("--buy", action="store_true", help="place paper market buys for the top 5 favorable picks")
+    k.add_argument("--budget", type=float, default=1000, help="$ per paper buy (default 1000)")
+    k.add_argument("-y", "--yes", action="store_true", help="don't ask before placing paper orders")
+    h = sub.add_parser("overnight", aliases=["hedge"], help="one-night leveraged ETF trades on the hottest names")
+    h.add_argument("--budget", type=float, default=1000, help="$ to spread across tonight's picks (default 1000)")
+    h.add_argument("--picks", type=int, default=2, choices=[1, 2, 3], help="how many ETFs to split it across")
+    h.add_argument("--buy", action="store_true", help="paper-buy tonight's picks on Trading 212 (asks first)")
+    h.add_argument("--sell-due", action="store_true", help="paper-sell overnight positions bought on an earlier day")
+    h.add_argument("--execute", action="store_true", help="sell what's due, then paper-buy tonight's picks")
+    h.add_argument("-y", "--yes", action="store_true", help="don't ask before placing paper orders")
+    sub.add_parser("paper-check", help="test the Trading 212 Practice API key (no orders placed)")
+    sub.add_parser("universe", help="list built-in tickers")
+    w = sub.add_parser("serve", help="start the browser dashboard")
+    w.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable on your local network (default); "
+                                                       "127.0.0.1 = this computer only")
+    w.add_argument("--port", type=int, default=8050)
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s")
+    logging.getLogger("yfinance").setLevel(logging.CRITICAL)  # 404s for non-symbols are expected during lookup
+    warnings.filterwarnings("ignore", category=FutureWarning)
+    if args.cmd == "analyze":
+        return cmd_analyze(args.ticker, args.years, args.yes, not args.no_backtest, not args.no_pdf, args.strategy)
+    if args.cmd == "scan":
+        return cmd_scan(args.group, args.years, not args.no_pdf)
+    if args.cmd == "picks":
+        return cmd_picks(args.years, [x.upper() for x in args.extra], args.buy, args.budget, args.yes)
+    if args.cmd in ("overnight", "hedge"):
+        return cmd_hedge(args.budget, args.picks, args.buy, args.sell_due, args.yes, args.execute)
+    if args.cmd == "paper-check":
+        return cmd_paper_check()
+    if args.cmd == "universe":
+        return cmd_universe()
+    if args.cmd == "serve":
+        from .web import serve
+        serve(args.host, args.port)
+        return 0
+    return interactive(args.years)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

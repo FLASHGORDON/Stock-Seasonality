@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stock Seasonality</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/chart.umd.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Stock Seasonality</div>
+    <nav class="mode-tabs" role="tablist">
+      <button class="mode active" data-mode="analyze" role="tab">Analyze a stock</button>
+      <button class="mode" data-mode="scan" role="tab">Scan groups</button>
+      <button class="mode" data-mode="picks" role="tab">Stock picks</button>
+      <button class="mode" data-mode="hot" role="tab">Hot stocks</button>
+      <button class="mode" data-mode="hedge" role="tab">Overnight</button>
+    </nav>
+    <div id="ticker" class="ticker" hidden aria-label="Hot stocks from the Overnight strategy, live prices"></div>
+  </header>
+
+  <main>
+    <!-- Analyze mode -->
+    <section id="analyze-mode">
+      <form id="analyze-form" class="card form-card" autocomplete="off">
+        <div class="field grow">
+          <label for="q">Ticker or company name</label>
+          <input id="q" name="q" placeholder="e.g. NVDA, apple, blackstone" required>
+        </div>
+        <div class="field">
+          <span class="label">Strategy</span>
+          <div class="segmented strategy-toggle" role="radiogroup" aria-label="Strategy">
+            <button type="button" data-strategy="bullish" title="Looking to buy or hold">▲ Bullish</button>
+            <button type="button" data-strategy="bearish" title="Looking to trim, hedge or short">▼ Bearish</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="years">History</label>
+          <select id="years">
+            <option value="3">3 years</option>
+            <option value="5" selected>5 years</option>
+            <option value="7">7 years</option>
+            <option value="10">10 years</option>
+          </select>
+        </div>
+        <button class="primary" type="submit">Analyze</button>
+        <div class="quick" id="quick"></div>
+        <p class="hint" id="strategy-hint"></p>
+      </form>
+
+      <div id="confirm"></div>
+      <div id="status"></div>
+      <div id="results"></div>
+    </section>
+
+    <!-- Scan mode -->
+    <section id="scan-mode" hidden>
+      <form id="scan-form" class="card form-card">
+        <div class="field">
+          <label for="group">Group</label>
+          <select id="group">
+            <option value="mag7">Magnificent 7</option>
+            <option value="pe">Private-equity firms</option>
+            <option value="mega">US mega caps</option>
+            <option value="commodities">Commodities (oil, gold, silver…)</option>
+            <option value="all">Everything</option>
+          </select>
+        </div>
+        <button class="primary" type="submit">Run scan</button>
+        <label class="check"><input type="checkbox" id="scan-refresh"> Force fresh download</label>
+      </form>
+      <div id="scan-status"></div>
+      <div id="scan-results"></div>
+    </section>
+
+    <!-- Stock picks mode -->
+    <section id="picks-mode" hidden>
+      <form id="picks-form" class="card form-card" autocomplete="off">
+        <div class="field">
+          <label for="budget">Paper budget per pick ($)</label>
+          <input id="budget" type="number" min="1" step="any" value="1000" style="width:150px">
+        </div>
+        <div class="field grow">
+          <label for="extra">Extra tickers to include (optional)</label>
+          <input id="extra" placeholder="e.g. SHOP, ASML, SMCI">
+        </div>
+        <button class="primary" type="submit">Find picks</button>
+        <label class="check"><input type="checkbox" id="picks-refresh"> Force fresh download</label>
+        <p class="hint">Ranks ~60 large caps plus your paper holdings, keeping only stocks tradable on Trading 212, using the same
+          checks as the Bullish plan. Orders go to your Trading 212 <b>Practice (paper) account only</b>.</p>
+      </form>
+      <div id="account"></div>
+      <div id="picks-status"></div>
+      <div id="picks-results"></div>
+    </section>
+
+    <!-- Hot stocks mode: where today's volume is going -->
+    <section id="hot-mode" hidden>
+      <div class="card form-card">
+        <div class="field">
+          <span class="label">Show</span>
+          <div class="segmented" id="hot-filter" role="radiogroup" aria-label="Direction">
+            <button type="button" data-dir="all">All</button>
+            <button type="button" data-dir="up">▲ Gainers</button>
+            <button type="button" data-dir="down">▼ Losers</button>
+          </div>
+        </div>
+        <label class="check"><input type="checkbox" id="hot-only" checked> Hot only</label>
+        <label class="check"><input type="checkbox" id="hot-t212"> Tradable on Trading 212</label>
+        <button class="secondary" type="button" id="hot-refresh">↻ Refresh</button>
+        <p class="hint">US stocks from Yahoo's most-active, top-gainer and top-loser lists ($2B+ market cap, $5+ a share), ranked by volume
+          vs their 3-month average, dollar volume and the size of today's move. <b>Hot</b> = at least 1.5× normal volume and a 2%+ move.
+          Updates every minute while the market is open. Click a row to analyze it.</p>
+      </div>
+      <div id="hot-status"></div>
+      <div id="hot-results"></div>
+    </section>
+
+    <!-- Overnight mode: one-night leveraged ETF trades -->
+    <section id="hedge-mode" hidden>
+      <form id="hedge-form" class="card form-card" autocomplete="off">
+        <div class="field">
+          <label for="hedge-budget">Budget for tonight ($)</label>
+          <input id="hedge-budget" type="number" min="1" step="any" value="1000" style="width:150px">
+        </div>
+        <div class="field">
+          <label for="hedge-n">Split across</label>
+          <select id="hedge-n">
+            <option value="1">1 pick</option>
+            <option value="2" selected>2 picks</option>
+            <option value="3">3 picks</option>
+          </select>
+        </div>
+        <button class="primary" type="submit">Find hot trades</button>
+        <label class="check"><input type="checkbox" id="hedge-refresh"> Force fresh download</label>
+        <p class="hint">Ranks 21 leveraged ETFs (NVDL, TSLL, TQQQ, SOXL…) by today's move, 5-day move and volume vs normal. Buy the
+          hottest near the close, then sell the next trading day at a stop, a target or the close. Never held more than one night.
+          Only trades when the Nasdaq is above its 50-day average and VIX is under 25. Orders go to your Trading 212
+          <b>Practice (paper) account only</b>.</p>
+      </form>
+      <div id="hedge-trades"></div>
+      <div id="hedge-status"></div>
+      <div id="hedge-results"></div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Educational analysis only, not investment advice. Data: Yahoo Finance, FRED. Trading via the Trading 212 Practice (paper) API.
+  </footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

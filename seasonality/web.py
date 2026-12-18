@@ -1,0 +1,432 @@
+"""Browser dashboard: a Flask JSON API over the analysis pipeline plus a static frontend."""
+from __future__ import annotations
+
+import math
+import socket
+import threading
+import time
+from datetime import date, datetime
+
+import numpy as np
+import pandas as pd
+from flask import Flask, Response, abort, jsonify, request, send_file, stream_with_context
+from werkzeug.exceptions import HTTPException
+
+from . import analysis as A
+from . import activity as AC
+from . import ask as Q
+from . import hedge as H
+from . import trading212 as T
+from . import universe as U
+from .picks import stock_picks
+from .pipeline import StockResult, analyze_stock, scan_group
+from .strategy import STRATEGIES, plan
+
+CACHE_TTL = 15 * 60  # seconds; switching strategy or tabs reuses data, "Refresh" forces a new download
+
+app = Flask(__name__, static_folder="static", static_url_path="/static")
+app.json.sort_keys = False  # keep table rows in the order the analysis produced them
+_cache: dict[tuple, tuple[float, object]] = {}
+_compute_lock = threading.Lock()
+_pdf_lock = threading.Lock()  # matplotlib's pyplot is not thread-safe
+
+
+def clean(x):
+    """Make pandas/numpy values JSON-safe (NaN -> null, timestamps -> ISO dates)."""
+    if isinstance(x, dict):
+        return {str(k): clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple, pd.Index, np.ndarray)):
+        return [clean(v) for v in x]
+    if isinstance(x, (pd.Timestamp, datetime, date)):
+        return x.strftime("%Y-%m-%d")
+    if isinstance(x, (np.bool_, bool)):
+        return bool(x)
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (float, np.floating)):
+        return None if not math.isfinite(x) else round(float(x), 4)
+    if x is None or isinstance(x, (str, int)):
+        return x
+    if pd.isna(x):
+        return None
+    return str(x)
+
+
+def _records(df: pd.DataFrame, index_name: str) -> list[dict]:
+    return clean(df.reset_index(names=index_name).to_dict(orient="records")) if not df.empty else []
+
+
+def _cached(key: tuple, refresh: bool, compute, ttl: float = CACHE_TTL):
+    hit = _cache.get(key)
+    if hit and not refresh and time.time() - hit[0] < ttl:
+        return hit[1], hit[0]
+    with _compute_lock:
+        hit = _cache.get(key)
+        if hit and not refresh and time.time() - hit[0] < ttl:
+            return hit[1], hit[0]
+        value = compute()
+        _cache[key] = (time.time(), value)
+        return value, _cache[key][0]
+
+
+def _stock(ticker: str, years: int, refresh: bool) -> tuple[StockResult, float]:
+    def compute():
+        company = U.lookup(ticker)
+        if company is None:
+            abort(404, f"Unknown ticker {ticker}")
+        return analyze_stock(company, years)
+    return _cached(("stock", ticker.upper(), years), refresh, compute)
+
+
+def stock_payload(r: StockResult, fetched_at: float) -> dict:
+    from .report import _backtest_verdict, summary_lines  # report imports matplotlib; keep it lazy
+
+    p = r.prices
+    paths = r.ytd
+    ma50, ma200 = p.rolling(50).mean(), p.rolling(200).mean()
+    earn = [d for d in r.events.get("Earnings", []) if p.index[0] <= d <= p.index[-1]]
+    m = r.context.macro[r.context.macro.index >= p.index[0]]
+    monthly = p.resample("ME").last()
+    return clean({
+        "company": vars(r.company),
+        "fetched_at": datetime.fromtimestamp(fetched_at).strftime("%Y-%m-%d %H:%M"),
+        "state": r.state,
+        "beta": r.beta,
+        "summary": summary_lines(r),
+        "plans": {s: plan(r, s) for s in STRATEGIES},
+        "outlooks": [vars(o) for o in r.outlooks],
+        "prices": {"dates": p.index, "close": p.values, "ma50": ma50.values, "ma200": ma200.values,
+                   "earnings": earn},
+        "grid": {"years": r.grid.index, "months": r.grid.columns, "values": r.grid.values},
+        "stats": _records(r.stats, "month"),
+        "best_months": r.best_months,
+        "worst_months": r.worst_months,
+        "weeks": _records(r.weeks, "window"),
+        "yearly": _records(r.yearly, "year"),
+        "ytd": {"years": [{"year": y, "days": paths[y].dropna().index, "values": paths[y].dropna().values}
+                          for y in paths.columns],
+                "average": {"days": (avg := A.ytd_average(paths)).index, "values": avg.values}},
+        "entry": {"dates": r.entry.index, "values": r.entry.values},
+        "macro_now": r.macro_now,
+        "macro_table": r.macro_table.to_dict(orient="records"),
+        "macro_series": {"dates": m.index, **{c: m[c].values for c in ("cpi_yoy", "fed_funds", "y10") if c in m},
+                         "stock_index": (monthly / monthly.iloc[0] * 100).reindex(m.index).values},
+        "events": r.event_table.to_dict(orient="records"),
+        "upcoming": [{"date": d, "event": n} for d, n in r.upcoming],
+        "backtest": r.backtest.to_dict(orient="records"),
+        "backtest_verdict": _backtest_verdict(r.backtest) if not r.backtest.empty else None,
+        "peers": _records(r.peers, "ticker"),
+    })
+
+
+@app.get("/")
+def index():
+    return app.send_static_file("index.html")
+
+
+@app.get("/api/universe")
+def universe():
+    return jsonify({name: [{"ticker": t, "name": n, "sector": s} for t, (n, s) in g.items()]
+                    for name, g in (("Mag 7", U.MAG7), ("Private equity", U.PRIVATE_EQUITY),
+                                    ("Mega caps", U.MEGA_CAP), ("Commodities", U.COMMODITIES),
+                                    ("Benchmarks", U.BENCHMARKS))})
+
+
+@app.get("/api/lookup")
+def lookup():
+    """Same flow as the terminal: a best guess to confirm, plus alternatives to pick from."""
+    q = request.args.get("q", "").strip()
+    if not q:
+        abort(400, "Enter a ticker or company name")
+    match = U.lookup(q) if " " not in q else None
+    alts = [c for c in U.search(q) if not match or c.ticker != match.ticker]
+    return jsonify({"match": vars(match) if match else None, "alternatives": [vars(c) for c in alts]})
+
+
+@app.get("/api/analyze")
+def analyze():
+    ticker = request.args.get("ticker", "").strip().upper()
+    if not ticker:
+        abort(400, "ticker is required")
+    years = int(request.args.get("years", 5))
+    try:
+        r, ts = _stock(ticker, years, request.args.get("refresh") == "1")
+    except ValueError as e:
+        abort(422, str(e))
+    return jsonify(stock_payload(r, ts))
+
+
+@app.post("/api/ask")
+def ask():
+    """Stream Claude's answer to a question about an analyzed symbol, as plain text."""
+    # JSON-only, so a page on another site can't spend API credits without a CORS preflight (which we never allow).
+    if not request.is_json:
+        abort(415, "Send JSON")
+    body = request.get_json()
+    ticker = str(body.get("ticker", "")).strip().upper()
+    question = str(body.get("question", "")).strip()
+    if not ticker or not question:
+        abort(400, "ticker and question are required")
+    if len(question) > Q.MAX_QUESTION:
+        abort(400, f"Keep questions under {Q.MAX_QUESTION} characters")
+    try:
+        r, _ = _stock(ticker, int(body.get("years", 5)), False)
+    except ValueError as e:
+        abort(422, str(e))
+    answer = Q.stream_answer(r, question, Q.clean_history(body.get("history")))
+    return Response(stream_with_context(answer), mimetype="text/plain; charset=utf-8",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/scan")
+def scan():
+    group = request.args.get("group", "mag7")
+    if group not in (*U.GROUPS, "all"):
+        abort(400, "unknown group")
+    years = int(request.args.get("years", 5))
+    s, ts = _cached(("scan", group, years), request.args.get("refresh") == "1", lambda: scan_group(group, years))
+    return jsonify(clean({
+        "group": group,
+        "fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
+        "tickers": s.avg_grid.index, "months": s.avg_grid.columns,
+        "avg": s.avg_grid.values, "win": s.win_grid.values,
+        "peers": _records(s.peers, "ticker"),
+        "macro_now": s.macro_now,
+        "upcoming": [{"date": d, "event": n} for d, n in s.upcoming],
+    }))
+
+
+@app.get("/api/picks")
+def picks():
+    years = int(request.args.get("years", 5))
+    extra = [x for x in request.args.get("extra", "").upper().replace(",", " ").split() if x][:20]
+    r, ts = _cached(("picks", years, tuple(extra)), request.args.get("refresh") == "1",
+                    lambda: stock_picks(years, extra))
+    return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
+                          "picks": r.picks, "macro_now": r.macro_now, "t212": r.t212}))
+
+
+# ---------------------------------------------------------------- hedge: overnight leveraged-ETF trades
+HEDGE_TTL = 5 * 60  # intraday picks move; don't reuse them as long as the seasonality results
+
+
+@app.get("/api/hedge")
+def hedge():
+    try:
+        budget = float(request.args.get("budget", 1000))
+        n = int(request.args.get("n", 2))
+    except ValueError:
+        abort(400, "budget and n must be numbers")
+    if not (1 <= budget <= 1_000_000 and 1 <= n <= 5):
+        abort(400, "budget must be 1–1,000,000 and picks 1–5")
+    r, ts = _cached(("hedge", budget, n), request.args.get("refresh") == "1", lambda: H.hedge_plan(budget, n),
+                    ttl=HEDGE_TTL)
+    bt = r.backtest
+    eq = bt["equity"]
+    return jsonify(clean({
+        "fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
+        "as_of": r.as_of, "partial_day": r.partial_day, "clock": H.market_clock(), "warnings": r.warnings,
+        "settings": r.settings, "market": r.market, "picks": r.picks, "watchlist": r.watchlist,
+        "t212": {k: r.t212[k] for k in ("configured", "environment", "error")} | {"mapped": len(r.t212["matches"])},
+        "backtest": {"summary": bt["summary"],
+                     "equity": {"dates": eq.index, "strategy": eq["strategy"].values, "baseline": eq["baseline"].values},
+                     "recent": bt["trades"].iloc[::-1].head(40).to_dict(orient="records")},
+    }))
+
+
+QUOTES_TTL = 20  # seconds; the ticker polls every 30s while the market is open
+
+
+@app.get("/api/hedge/ticker")
+def hedge_ticker():
+    """Live ticker of the hottest names. Rankings come from the cached plan (5 min); prices refresh every ~20s."""
+    n = min(max(int(request.args.get("n", 10)), 1), 21)
+    r, ts = _cached(("hedge", 1000.0, 2), False, lambda: H.hedge_plan(1000, 2), ttl=HEDGE_TTL)
+    names = [w["etf"] for w in r.watchlist[:n]] + [p["etf"] for p in r.picks]
+    syms = tuple(sorted({s for w in r.watchlist if w["etf"] in names for s in (w["etf"], w["underlying"])}))
+    quotes, _ = _cached(("quotes", syms), False, lambda: H.live_quotes(list(syms)), ttl=QUOTES_TTL)
+    s = r.backtest["summary"]
+    return jsonify(clean({
+        "updated": datetime.now().strftime("%H:%M:%S"), "ranked_at": datetime.fromtimestamp(ts).strftime("%H:%M"),
+        "clock": H.market_clock(), "risk_on": r.market["risk_on"], "would_pick": r.market["would_pick"],
+        "picks": [{"etf": p["etf"], "name": p["name"], "leverage": p["leverage"], "alloc": p["alloc"],
+                   "t212": (p["t212"] or {}).get("ticker")} for p in r.picks],
+        "items": H.ticker_items(r, quotes, n),
+        "backtest": {k: s[k] for k in ("total_pnl", "baseline", "baseline_total_pnl", "day_win_rate", "days_tested")},
+    }))
+
+
+HOT_TTL = 60  # seconds; Yahoo's screeners update through the session
+
+
+@app.get("/api/hot")
+def hot():
+    """Hot stocks by activity (volume vs normal, $ volume, size of move), cross-referenced with the Overnight plan."""
+    refresh = request.args.get("refresh") == "1"
+    clock = H.market_clock()
+    # Fetch the plan first: _cached holds a non-reentrant lock, so it can't be called from inside another compute.
+    plan, _ = _cached(("hedge", 1000.0, 2), False, lambda: H.hedge_plan(1000, 2), ttl=HEDGE_TTL)
+    t212 = None
+    if T.configured():
+        try:
+            t212 = set(T.client().symbol_map())
+        except T.T212Error:
+            t212 = None
+    rows, ts = _cached(("hot",), refresh, lambda: AC.hot_stocks(clock["session_fraction"], plan.watchlist, t212,
+                                                                clock["today"]), ttl=HOT_TTL)
+    return jsonify(clean({"updated": datetime.fromtimestamp(ts).strftime("%H:%M:%S"), "clock": clock,
+                          "hedge_risk_on": plan.market["risk_on"], "stocks": rows,
+                          "rules": {"min_market_cap": AC.MIN_MARKET_CAP, "min_price": AC.MIN_PRICE,
+                                    "hot_rvol": AC.HOT_RVOL, "hot_move": AC.HOT_MOVE}}))
+
+
+@app.get("/widget")
+def widget():
+    """Compact panel for the macOS desktop widget (Übersicht) or any small browser window."""
+    return app.send_static_file("widget.html")
+
+
+@app.post("/api/hedge/execute")
+def hedge_execute():
+    """Sell what's due, then buy tonight's picks (paper). Uses the same plan the page is showing."""
+    b = _json_body()
+    try:
+        budget, n = float(b.get("budget", 1000)), int(b.get("n", 2))
+    except (TypeError, ValueError):
+        abort(400, "budget and n must be numbers")
+    if not (1 <= budget <= 1_000_000 and 1 <= n <= 5):
+        abort(400, "budget must be 1–1,000,000 and picks 1–5")
+    r, _ = _cached(("hedge", budget, n), False, lambda: H.hedge_plan(budget, n), ttl=HEDGE_TTL)
+    return jsonify(clean(H.execute(r)))
+
+
+@app.get("/api/hedge/trades")
+def hedge_trades():
+    positions = T.client().positions() if T.configured() else None
+    return jsonify(clean({"configured": T.configured(), "trades": H.open_trades(positions)}))
+
+
+def _json_body() -> dict:
+    # JSON-only, so a page on another site can't submit orders without a CORS preflight (which we never allow).
+    if not request.is_json:
+        abort(415, "Send JSON")
+    return request.get_json()
+
+
+@app.post("/api/hedge/buy")
+def hedge_buy():
+    b = _json_body()
+    try:
+        args = (str(b["t212_ticker"]), float(b["quantity"]), str(b.get("etf", "")), float(b.get("ref_price") or 0),
+                float(b.get("stop_pct") or 0), float(b.get("target_pct") or 0))
+    except (KeyError, TypeError, ValueError):
+        abort(400, "t212_ticker and a numeric quantity are required")
+    return jsonify(clean(H.place_buy(*args)))
+
+
+@app.post("/api/hedge/sell")
+def hedge_sell():
+    b = _json_body()
+    if b.get("all_due"):
+        return jsonify(clean({"results": H.sell_due()}))
+    if not b.get("t212_ticker"):
+        abort(400, "t212_ticker is required")
+    return jsonify(clean(H.place_sell(str(b["t212_ticker"]))))
+
+
+# ---------------------------------------------------------------- Trading 212 paper account
+@app.get("/api/t212/account")
+def t212_account():
+    if not T.configured():
+        return jsonify({"configured": False, "environment": T.ENVIRONMENT})
+    c = T.client()
+    try:
+        summary, summary_error = c.summary(), None
+    except T.T212Error as e:  # e.g. key lacks the "account data" permission; positions/orders still work
+        summary, summary_error = None, str(e)
+    return jsonify(clean({"configured": True, "environment": T.ENVIRONMENT,
+                          "summary": summary, "summary_error": summary_error,
+                          "positions": [{**pos, "symbol": T.position_symbol(pos)} for pos in c.positions()],
+                          "orders": c.orders()}))
+
+
+@app.post("/api/t212/order")
+def t212_order():
+    # JSON-only, so a page on another site can't submit orders without a CORS preflight (which we never allow).
+    if not request.is_json:
+        abort(415, "Send JSON")
+    body = request.get_json()
+    symbol = str(body.get("ticker", "")).strip().upper()
+    try:
+        qty = float(body.get("quantity"))
+    except (TypeError, ValueError):
+        abort(400, "quantity must be a number")
+    c = T.client()
+    ins = c.symbol_map().get(symbol)
+    if ins is None:
+        abort(404, f"{symbol} isn't tradable on your Trading 212 account")
+    if body.get("type", "market") == "limit":
+        order = c.limit_order(ins["ticker"], qty, float(body.get("limit_price") or 0), body.get("time_validity", "DAY"))
+    else:
+        order = c.market_order(ins["ticker"], qty)
+    return jsonify(clean({"environment": T.ENVIRONMENT, "order": order}))
+
+
+@app.delete("/api/t212/orders/<int:order_id>")
+def t212_cancel(order_id: int):
+    T.client().cancel_order(order_id)
+    return jsonify({"cancelled": order_id})
+
+
+@app.errorhandler(T.T212Error)
+def _t212_error(e: T.T212Error):
+    return jsonify({"error": str(e)}), e.status
+
+
+@app.get("/api/report.pdf")
+def report_pdf():
+    from .report import build_stock_report
+
+    ticker = request.args.get("ticker", "").strip().upper()
+    r, _ = _stock(ticker, int(request.args.get("years", 5)), False)
+    with _pdf_lock:
+        path = build_stock_report(r)
+    return send_file(path, as_attachment=True, download_name=path.name)
+
+
+@app.errorhandler(400)
+@app.errorhandler(404)
+@app.errorhandler(415)
+@app.errorhandler(422)
+def _error(e):
+    return jsonify({"error": e.description}), e.code
+
+
+@app.errorhandler(Exception)
+def _crash(e):
+    if isinstance(e, HTTPException):
+        return e
+    app.logger.exception(e)
+    return jsonify({"error": f"{type(e).__name__}: {e}"}), 500
+
+
+def lan_ip() -> str:
+    """Best guess at this machine's address on the local network."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))  # no packets are sent; this just picks the outbound interface
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def serve(host: str = "0.0.0.0", port: int = 8050) -> None:
+    from waitress import serve as waitress_serve
+
+    print(f"Dashboard running:\n  this computer:  http://localhost:{port}")
+    if host == "0.0.0.0":
+        print(f"  other devices:  http://{lan_ip()}:{port}  (same Wi-Fi/network)")
+    print("Press Ctrl+C to stop.")
+    waitress_serve(app, host=host, port=port, threads=8)
