@@ -138,6 +138,40 @@ function resetPos(e) {
   savePos();
 }
 
+// Focus cover. Übersicht's window sits on the desktop; once you click another app it stops passing scrolls and clicks
+// into the iframe (until something outside the iframe, like the header, is clicked to focus it again). While the
+// window is unfocused, a transparent cover lies over the iframe: it scrolls the page under the cursor via postMessage,
+// and a click on it focuses the window, removes the cover and passes the click through, so one click is enough.
+let focused = document.hasFocus();
+const syncCover = () => {
+  const c = document.getElementById("stock-seasonality-cover");
+  if (c) c.style.display = focused ? "none" : "block";
+};
+function onFocusChange() {
+  // A click inside the iframe blurs this window too, but hasFocus() stays true then; check once focus has settled.
+  setTimeout(() => { focused = document.hasFocus(); syncCover(); }, 0);
+}
+for (const t of ["focus", "blur"]) {
+  window.removeEventListener(t, window.__stockSeasonalityOnFocus);
+  window.addEventListener(t, onFocusChange);
+}
+window.__stockSeasonalityOnFocus = onFocusChange;
+
+function toFrame(e, msg) {
+  const frame = e.currentTarget.parentElement.querySelector("iframe");
+  if (!frame || !frame.contentWindow) return;
+  const r = frame.getBoundingClientRect();
+  frame.contentWindow.postMessage({ ...msg, x: e.clientX - r.left, y: e.clientY - r.top }, URL);
+}
+const coverWheel = (e) => toFrame(e, { type: "stock-seasonality:wheel", dx: e.deltaX, dy: e.deltaY });
+function coverClick(e) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  toFrame(e, { type: "stock-seasonality:click" });
+  focused = true;           // the click focuses Übersicht's window; the focus event confirms it
+  syncCover();
+}
+
 const panel = (p) => ({
   position: "fixed", left: p.x, top: p.y, width: size.w, height: size.h, borderRadius: 14, overflow: "hidden",
   WebkitBackdropFilter: "blur(18px) saturate(1.4)", backdropFilter: "blur(18px) saturate(1.4)",
@@ -166,6 +200,10 @@ export const render = ({ output }) => {
       {up ? (
         <iframe src={`${URL}/widget`} title="Stock Seasonality" onLoad={healFrame}
                 style={{ border: 0, width: "100%", height: "100%", background: "transparent", colorScheme: "dark" }} />
+      ) : null}
+      {up ? (
+        <div id="stock-seasonality-cover" onWheel={coverWheel} onMouseDown={coverClick}
+             style={{ position: "absolute", inset: 0, zIndex: 1, display: focused ? "none" : "block" }} />
       ) : (
         <div style={{ padding: 16, color: "#bdbbb4", font: "12.5px system-ui", background: "rgba(22,22,24,0.72)",
                       borderRadius: 14, height: "100%" }}>

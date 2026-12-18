@@ -36,3 +36,27 @@ def test_hot_stocks_cross_references_hedge_and_t212(monkeypatch):
     rows = {r["symbol"]: r for r in AC.hot_stocks(None, wl, {"NVDA"})}
     assert rows["NVDA"]["hedge"]["etf"] == "NVDL" and rows["NVDA"]["hedge"]["t212"] == "NVD2l_EQ"
     assert rows["NVDA"]["t212"] is True and rows["ZZZ"]["t212"] is False and rows["ZZZ"]["hedge"] is None
+
+
+def test_extended_hours_quote_only_when_newer_than_close():
+    base = q("X", 100, 3.0, 30e6, 10e6)
+    base["regularMarketTime"] = 1_000
+    assert AC.extended(base) is None                                     # no pre/post data
+    post = {**base, "postMarketPrice": 104.0, "postMarketChangePercent": 4.0, "postMarketTime": 2_000}
+    x = AC.extended(post)
+    assert x["session"] == "post" and x["price"] == 104.0 and x["change_pct"] == 4.0
+    stale = {**base, "preMarketPrice": 99.0, "preMarketTime": 500}       # this morning's pre-market, before the close
+    assert AC.extended(stale) is None
+    both = {**post, "preMarketPrice": 103.0, "preMarketTime": 3_000}     # next morning: pre-market is the newest
+    x = AC.extended(both)
+    assert x["session"] == "pre" and round(x["change_pct"], 6) == 3.0   # % worked out vs the regular price when missing
+    assert AC.rank({"X": post}).iloc[0].ext["session"] == "post"
+
+
+def test_market_clock_extended_sessions():
+    from datetime import datetime
+    from seasonality import hedge as H
+    at = lambda h, m, d=17: H.market_clock(datetime(2026, 12, d, h, m, tzinfo=H.ET))["ext_session"]  # Thu 17 Dec 2026
+    assert at(5, 0) == "pre" and at(3, 59) is None and at(10, 0) is None
+    assert at(16, 0) == "post" and at(19, 59) == "post" and at(20, 0) is None
+    assert at(17, 0, d=19) is None                                       # Saturday

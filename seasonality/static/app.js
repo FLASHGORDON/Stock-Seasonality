@@ -954,7 +954,7 @@ async function loadHot(refresh = false) {
     renderHot();
   } catch (e) { errorBox($("#hot-status"), e.message); }
   // Keep refreshing while this tab is open: every minute during US hours, every 10 minutes otherwise.
-  if (!$("#hot-mode").hidden) hotState.timer = setTimeout(loadHot, state.hot?.clock.us_open ? 60_000 : 600_000);
+  if (!$("#hot-mode").hidden) hotState.timer = setTimeout(loadHot, state.hot?.clock.us_open || state.hot?.clock.ext_session ? 60_000 : 600_000);
 }
 
 function renderHot() {
@@ -967,20 +967,22 @@ function renderHot() {
   const top = [...hot].sort((a, b) => b.rvol - a.rvol)[0];
   const tbl = rows.map((s, i) => [i + 1,
     { html: `<b>${esc(s.symbol)}</b>${s.hot ? ' <span title="1.5×+ volume and a 2%+ move">🔥</span>' : ""}`, num: false }, { v: s.name, num: false },
-    money(s.price), pc(s.change_pct), { v: `${s.rvol.toFixed(1)}×`, cls: s.rvol >= 2 ? "strong" : "" }, shares(s.volume), big(s.dollar_volume),
+    money(s.price), pc(s.change_pct),
+    s.ext ? { html: `${money(s.ext.price)} <span class="${sgn(s.ext.change_pct)}">${pct(s.ext.change_pct)}</span><div class="small">${s.ext.session === "pre" ? "pre" : "post"} · ${esc(s.ext.time_et)}</div>` } : "–",
+    { v: `${s.rvol.toFixed(1)}×`, cls: s.rvol >= 2 ? "strong" : "" }, shares(s.volume), big(s.dollar_volume),
     big(s.market_cap), pc(s.from_50d), isNum(s.score) ? s.score.toFixed(0) : "–",
     { html: s.hedge ? `<span class="${s.hedge.hot ? "badge good" : "small"}" title="Leveraged ETF in the Overnight strategy">${esc(s.hedge.etf)} ${s.hedge.leverage}x${s.hedge.hot ? " · hot" : ""}</span>` : "", num: false },
     { v: near(s.earnings) ? `Earnings ${fmtDate(s.earnings)}` : "", num: false, cls: "small" },
     { v: s.t212 === null ? "" : s.t212 ? "✓" : "–", num: false }]);
   $("#hot-results").innerHTML = `<div class="card"><div class="result-head"><div>
       <h2>${hot.length} hot stocks <span class="sub">· ${up} up, ${hot.length - up} down</span></h2>
-      <div class="sub">${d.clock.us_open ? "Live" : "Last session"} · updated ${esc(d.updated)} · ${esc(d.clock.now_et)} · ${d.stocks.length} active stocks scanned
+      <div class="sub">${d.clock.us_open ? "Live" : d.clock.ext_session === "pre" ? "Last session · pre-market quotes live" : d.clock.ext_session ? "Last session · after-hours quotes live" : "Last session"} · updated ${esc(d.updated)} · ${esc(d.clock.now_et)} · ${d.stocks.length} active stocks scanned
         ${d.clock.us_open ? "· volume scaled up for the time of day" : ""}</div></div>
       <span class="badge ${d.hedge_risk_on ? "good" : "bad"}" title="Overnight strategy market filter">Overnight: ${d.hedge_risk_on ? "risk on" : "risk off"}</span></div>
       ${top ? `<div class="windows" style="margin-top:10px">${hot.slice(0, 10).map((s) => `<span class="window"><b>${esc(s.symbol)}</b>
         <span class="${sgn(s.change_pct)}">${pct(s.change_pct)}</span> · ${s.rvol.toFixed(1)}× vol</span>`).join("")}</div>` : ""}</div>
     <div class="card"><h3>${rows.length} stocks${$("#hot-only").checked ? ", hot only" : ""}</h3>
-      ${rows.length ? table(["#", "Ticker", "Name", "Price", "Today", "Volume vs normal", "Volume", "$ traded", "Market cap", "vs 50-day", "Activity",
+      ${rows.length ? table(["#", "Ticker", "Name", "Price", "Today", "Pre/after hours", "Volume vs normal", "Volume", "$ traded", "Market cap", "vs 50-day", "Activity",
         "Overnight ETF", "Catalyst", "T212"], tbl, { numFrom: 3, rowClass: (i) => (rows[i].hot ? "fav clickable" : "clickable") })
         : `<p class="small">Nothing matches these filters right now.</p>`}
       <p class="legend-note">Activity = average rank of volume vs normal, dollar volume and the size of today's move (0–100).

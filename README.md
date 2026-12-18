@@ -189,9 +189,11 @@ This sets up three things:
 
 The widget sits on the desktop, behind your windows. It has three tabs, and it remembers the last one you opened:
 
-- **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. 🔥 marks a stock moving up and
-  🧊 one moving down. Refreshes every minute.
-- **Overnight:** the hot leveraged ETFs, risk on/off, tonight's plan, open overnight trades with *Sell today* flags, and the
+- **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. A green ▲ marks a stock moving
+  up and a red ▼ one moving down. The list is picked from the regular session; in pre-market (04:00–09:30 ET) and after
+  hours (16:00–20:00 ET) each row also shows Yahoo's latest extended-hours price, change vs the close, and the time of that
+  trade, so you can tell whether quotes are still coming in. Refreshes every minute during all of those hours.
+- **Overnight:** the hot leveraged ETFs (amber dot = tonight's pick, green ring = passes every check), risk on/off, tonight's plan, open overnight trades with *Sell today* flags, and the
   backtest result.
 - **Picks:** the favorable seasonality picks.
 

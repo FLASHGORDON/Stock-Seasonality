@@ -94,6 +94,12 @@ def market_clock(now: datetime | None = None) -> dict:
     lse_open = uk.weekday() < 5 and dtime(8, 0) <= uk.time() < dtime(16, 30)
     mins = (now.hour * 60 + now.minute) - (9 * 60 + 30)
     frac = min(1.0, max(0.05, mins / 390)) if us_open else None
+    # US extended hours (pre-market 04:00–09:30, after hours 16:00–20:00 ET), when quotes still change.
+    ext_session = None
+    if now.weekday() < 5 and dtime(4, 0) <= now.time() < dtime(9, 30):
+        ext_session = "pre"
+    elif now.weekday() < 5 and dtime(16, 0) <= now.time() < dtime(20, 0):
+        ext_session = "post"
     if us_open and now.time() >= dtime(15, 30):
         phase, advice = "closing", "US closing window: the best time to buy US leveraged ETFs for the overnight hold."
     elif us_open:
@@ -106,7 +112,7 @@ def market_clock(now: datetime | None = None) -> dict:
     t212 = ("London ETPs (Trading 212) trade 08:00–16:30 UK. Trade them while both markets are open "
             "(14:30–16:30 UK), when the ETP tracks live US prices; buy and sell in the same window a day apart.")
     return {"now_et": now.strftime("%a %H:%M ET"), "now_uk": uk.strftime("%H:%M UK"), "today": now.date().isoformat(),
-            "phase": phase, "us_open": us_open, "lse_open": lse_open, "overlap": us_open and lse_open,
+            "phase": phase, "us_open": us_open, "ext_session": ext_session, "lse_open": lse_open, "overlap": us_open and lse_open,
             "session_fraction": frac, "advice": advice, "t212_advice": t212}
 
 

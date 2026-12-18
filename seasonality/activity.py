@@ -9,11 +9,15 @@ $2B market cap and $5 a share, and ranks them by:
 
 "Hot" = relative volume >= 1.5x and a move of at least 2% either way. Each row is cross-referenced with the
 Overnight strategy (does a leveraged ETF on it exist, and is it hot there too?) and Trading 212 availability.
+
+Stocks are picked and ranked on the regular session only. Outside it, each row also carries Yahoo's latest pre-market
+or after-hours quote ("ext") when one is newer than the regular close, so you can watch those names move after hours.
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -26,6 +30,27 @@ MIN_MARKET_CAP = 2e9
 MIN_PRICE = 5.0
 HOT_RVOL = 1.5
 HOT_MOVE = 2.0
+ET = ZoneInfo("America/New_York")
+
+
+def extended(q: dict) -> dict | None:
+    """The newest pre-market or after-hours quote, if it's newer than the regular-session price; otherwise None.
+    Yahoo gives the change vs the regular close (after hours) or the previous close (pre-market), which in both cases
+    is regularMarketPrice outside regular hours."""
+    reg_t = q.get("regularMarketTime") or 0
+    best = None
+    for session, key in (("pre", "preMarket"), ("post", "postMarket")):
+        price, t = q.get(f"{key}Price"), q.get(f"{key}Time")
+        if price and t and t > reg_t and (best is None or t > best[2]):
+            best = (session, price, t, q.get(f"{key}ChangePercent"))
+    if best is None:
+        return None
+    session, price, t, chg = best
+    if chg is None and q.get("regularMarketPrice"):
+        chg = (price / q["regularMarketPrice"] - 1) * 100
+    when = datetime.fromtimestamp(t, ET)
+    return {"session": session, "price": float(price), "change_pct": float(chg or 0),
+            "time": when.isoformat(timespec="seconds"), "time_et": when.strftime("%a %H:%M ET")}
 
 
 def fetch_screeners(count: int = 100) -> dict[str, dict]:
@@ -64,6 +89,7 @@ def rank(quotes: dict[str, dict], session_frac: float | None = None) -> pd.DataF
             "market_cap": float(cap), "sources": q["sources"],
             "from_50d": q.get("fiftyDayAverageChangePercent"), "from_52w_high": q.get("fiftyTwoWeekHighChangePercent"),
             "earnings": datetime.fromtimestamp(earn).date().isoformat() if earn else None,
+            "ext": extended(q),
         })
     df = pd.DataFrame(rows)
     if df.empty:

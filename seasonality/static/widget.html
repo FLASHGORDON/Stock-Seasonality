@@ -42,6 +42,13 @@
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .pos { color: var(--pos); } .neg { color: var(--neg); }
     .star { color: var(--warn); }
+    /* Row marks: a small triangle for direction, dots for Overnight status (no emoji). */
+    .dir { font-size: 9px; line-height: 1; }
+    .mark { display: inline-block; width: 6px; height: 6px; border-radius: 50%; vertical-align: 1px; }
+    .mark.pick { background: var(--warn); } .mark.hot { box-shadow: inset 0 0 0 1.5px var(--pos); }
+    /* Pre-market / after-hours quote under an Activity row. */
+    .row .ext { grid-column: 2 / -1; font-size: 10.5px; color: var(--muted); margin-top: -1px; font-variant-numeric: tabular-nums; }
+    .row .ext b { font-weight: 600; color: var(--ink-2); }
     .rv { color: var(--ink-2); } .rv.hi { color: var(--warn); font-weight: 600; }
     .flash-up { animation: fu 1.2s ease-out; } .flash-down { animation: fd 1.2s ease-out; }
     @keyframes fu { from { background: rgba(76, 199, 106, 0.28); } } @keyframes fd { from { background: rgba(255, 107, 106, 0.28); } }
@@ -209,6 +216,25 @@ function openUrl(url) {
   if (window.parent !== window) window.parent.postMessage({ type: "stock-seasonality:open", url }, "*");
   else window.open(url, "_blank", "noopener");
 }
+// While the desktop widget's window isn't focused, macOS doesn't deliver scrolls or clicks into this frame, so the
+// widget catches them on a cover above the frame and passes them in here (see macos/stock-seasonality.jsx).
+// Coordinates are already relative to this frame. Only messages from the page that embeds us are accepted.
+function scrollAt(x, y, dx, dy) {
+  for (let el = document.elementFromPoint(x, y); el && el !== document.body; el = el.parentElement) {
+    const oy = getComputedStyle(el).overflowY;
+    if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight) { el.scrollBy(dx, dy); return; }
+  }
+  document.scrollingElement.scrollBy(dx, dy);
+}
+if (window.parent !== window) window.addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (e.source !== window.parent || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
+  if (d.type === "stock-seasonality:wheel") scrollAt(d.x, d.y, Number(d.dx) || 0, Number(d.dy) || 0);
+  else if (d.type === "stock-seasonality:click") {
+    const el = document.elementFromPoint(d.x, d.y);
+    if (el) { el.focus?.(); el.click(); }
+  }
+});
 // Links carry their address in data-open, never href, so nothing can navigate this frame away from the widget
 // (news sites refuse to be framed, which would leave the desktop widget blank).
 document.addEventListener("click", (e) => {
@@ -333,6 +359,8 @@ function facts(which, row, info) {
            ["Rel. vol", `<span class="${row.rvol >= 2.5 ? "rv hi" : ""}">${num(row.rvol)}×</span>`],
            ["$ volume", big(row.dollar_volume)], ["Mkt cap", big(row.market_cap)],
            ["vs 50-day", pct(row.from_50d), sgn(row.from_50d)], ["vs 52w high", pct(row.from_52w_high), sgn(row.from_52w_high)]);
+    if (row.ext) f.push([EXT_NAME[row.ext.session], `${money(row.ext.price)} <span class="${sgn(row.ext.change_pct)}">${pct(row.ext.change_pct)}</span>`
+      + ` <span class="sub">${esc(row.ext.time_et)}</span>`]);
     if (row.earnings) f.push(["Earnings", row.earnings_today ? `<span class="due">today</span>` : day(row.earnings)]);
   } else if (which === "hedge") {
     const status = row.pick ? "Tonight's pick" : row.hot ? "Passes all checks" : row.would_pick ? "Pick if risk on" : "Not eligible";
@@ -381,7 +409,7 @@ function detailHtml(which, sym, row, d) {
   if (which === "activity") {
     chips.push(...row.sources.map((s) => `<span class="chip">${esc(s)}</span>`));
     if (row.earnings_today) chips.push(`<span class="chip warn">Earnings today</span>`);
-    if (row.hedge) chips.push(`<span class="chip ${row.hedge.hot ? "good" : ""}" title="Leveraged ETF in the Overnight strategy">${esc(row.hedge.leverage)}× ETF ${esc(row.hedge.etf)}${row.hedge.hot ? " 🔥" : ""}</span>`);
+    if (row.hedge) chips.push(`<span class="chip ${row.hedge.hot ? "good" : ""}" title="Leveraged ETF in the Overnight strategy">${esc(row.hedge.leverage)}× ETF ${esc(row.hedge.etf)}${row.hedge.hot ? " · hot" : ""}</span>`);
     if (row.t212 === true) chips.push(`<span class="chip good">On Trading 212</span>`);
   } else if (which === "picks" && row.held) {
     chips.push(`<span class="chip good">Held: ${esc(row.held)}</span>`);
@@ -423,18 +451,26 @@ $("#detail").addEventListener("click", (e) => {
 });
 
 // ------------------------------------------------ activity
+let activityLive = false;
+const EXT_NAME = { pre: "Pre-market", post: "After hours" };
+// Yahoo's latest pre-market / after-hours trade for a row, with its time so you can see whether quotes are still coming in.
+function extLine(x) {
+  if (!x) return "";
+  return `<span class="ext" title="Latest ${EXT_NAME[x.session].toLowerCase()} trade on Yahoo, vs the regular close">${EXT_NAME[x.session]}
+    <b>${money(x.price)}</b> <span class="${sgn(x.change_pct)}">${pct(x.change_pct)}</span> · ${esc(x.time_et)}</span>`;
+}
 async function activityLoop() {
   try {
     const d = await api("/api/hot");
-    marketOpen = d.clock.us_open;
+    activityLive = d.clock.us_open || !!d.clock.ext_session;
     const hot = d.stocks.filter((s) => s.hot).slice(0, 12);
     $("#n-activity").textContent = hot.length || "";
     $("#act").className = "";
     $("#act").innerHTML = hot.map((s) => `<div class="row act" data-sym="${esc(s.symbol)}" tabindex="0" role="option" title="${esc(`${s.name} · ${s.sources.join(", ")}`)}">
-        <span>${s.direction === "up" ? "🔥" : "🧊"}</span>
+        <span class="dir ${s.direction === "up" ? "pos" : "neg"}" aria-label="${s.direction}">${s.direction === "up" ? "▲" : "▼"}</span>
         <span class="t">${esc(s.symbol)}<small>${s.hedge ? esc(s.hedge.etf) : esc(s.name)}</small></span>
         <span class="num">${money(s.price)}</span><span class="num ${sgn(s.change_pct)}">${pct(s.change_pct)}</span>
-        <span class="num rv ${s.rvol >= 2.5 ? "hi" : ""}">${s.rvol.toFixed(1)}×</span></div>`).join("")
+        <span class="num rv ${s.rvol >= 2.5 ? "hi" : ""}">${s.rvol.toFixed(1)}×</span>${extLine(s.ext)}</div>`).join("")
       || `<span class="empty">Nothing unusually active right now.</span>`;
     setRows("activity", hot, (s) => s.symbol);
     updated("activity", d.updated);
@@ -442,7 +478,8 @@ async function activityLoop() {
     $("#act").className = "empty";
     $("#act").textContent = `Waiting for the dashboard server… (${e.message})`;
   }
-  setTimeout(activityLoop, marketOpen ? 60_000 : 600_000);
+  // Every minute while US quotes move (regular session, pre-market, after hours), every 10 minutes otherwise.
+  setTimeout(activityLoop, activityLive ? 60_000 : 600_000);
 }
 
 // ------------------------------------------------ hedge
@@ -452,13 +489,13 @@ async function hedgeLoop() {
     const d = await api("/api/hedge/ticker?n=7");
     marketOpen = d.clock.us_open;
     $("#risk").innerHTML = `<span class="badge ${d.risk_on ? "on" : "off"}">${d.risk_on ? "Risk on" : "Risk off"}</span>`;
-    $("#clock").textContent = `${d.clock.now_et} · ${d.clock.us_open ? "live" : "closed"}`;
+    $("#clock").textContent = `${d.clock.now_et} · ${d.clock.us_open ? "live" : d.clock.ext_session ? EXT_NAME[d.clock.ext_session].toLowerCase() : "closed"}`;
     $("#n-hedge").textContent = d.items.filter((t) => t.hot).length || "";
     $("#hot").className = "";
     $("#hot").innerHTML = d.items.map((t) => {
       const p = last[t.etf], fl = isNum(p) && t.etf_price !== p ? (t.etf_price > p ? "flash-up" : "flash-down") : "";
       last[t.etf] = t.etf_price;
-      const tag = t.pick ? `<span class="star" title="Tonight's pick">★</span>` : t.hot ? `<span title="Passes every check">🔥</span>` : "<span></span>";
+      const tag = t.pick ? `<span title="Tonight's pick"><i class="mark pick"></i></span>` : t.hot ? `<span title="Passes every check"><i class="mark hot"></i></span>` : "<span></span>";
       return `<div class="row ${fl}" data-sym="${esc(t.etf)}" tabindex="0" role="option" title="${esc(`${t.leverage}x ${t.name} · heat ${isNum(t.heat) ? t.heat.toFixed(0) : "–"}`)}">${tag}
         <span class="t">${esc(t.underlying)}<small>${esc(t.etf)} <span class="${sgn(t.etf_change)}">${pct(t.etf_change)}</span></small></span>
         <span class="num">${money(t.price)}</span><span class="num ${sgn(t.change)}">${pct(t.change)}</span></div>`;
@@ -583,7 +620,7 @@ function signed(v, d = 1) {
   return isNum(v) ? `<span class="${sgn(v)}">${v > 0 ? "▲" : v < 0 ? "▼" : ""} ${Math.abs(v).toFixed(d)}%</span>` : "–";
 }
 function headlineLink(h) {
-  return h ? `<a class="hl" data-open="${esc(h.url)}" role="link" tabindex="0" title="${esc(h.summary)}">📰 ${esc(h.title)}</a>` : "";
+  return h ? `<a class="hl" data-open="${esc(h.url)}" role="link" tabindex="0" title="${esc(h.summary)}">${esc(h.title)}</a>` : "";
 }
 function renderSimple(d) {
   const ix = d.indexes.map((i) => `<div title="${esc(i.about)}"><b>${esc(i.name)}</b>${signed(i.change_pct)}</div>`).join("");
