@@ -20,7 +20,8 @@ from . import news as N
 from . import simple as S
 from . import trading212 as T
 from . import universe as U
-from .picks import stock_picks
+from . import picks as P
+from .picks import check_ticker, stock_picks
 from .pipeline import StockResult, analyze_stock, scan_group
 from .strategy import STRATEGIES, plan
 
@@ -29,7 +30,8 @@ CACHE_TTL = 15 * 60  # seconds; switching strategy or tabs reuses data, "Refresh
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.json.sort_keys = False  # keep table rows in the order the analysis produced them
 _cache: dict[tuple, tuple[float, object]] = {}
-_compute_lock = threading.Lock()
+_locks_guard = threading.Lock()
+_key_locks: dict[tuple, threading.Lock] = {}  # one per cache key: a quick single-stock check never queues behind a ranking
 _pdf_lock = threading.Lock()  # matplotlib's pyplot is not thread-safe
 
 
@@ -62,7 +64,9 @@ def _cached(key: tuple, refresh: bool, compute, ttl: float = CACHE_TTL):
     hit = _cache.get(key)
     if hit and not refresh and time.time() - hit[0] < ttl:
         return hit[1], hit[0]
-    with _compute_lock:
+    with _locks_guard:
+        lock = _key_locks.setdefault(key, threading.Lock())
+    with lock:
         hit = _cache.get(key)
         if hit and not refresh and time.time() - hit[0] < ttl:
             return hit[1], hit[0]
@@ -198,14 +202,97 @@ def scan():
     }))
 
 
+def _picks_key(years: int, extra: list[str] | tuple = ()) -> tuple:
+    """Cache key for a picks ranking: the years plus every extra ticker (your saved list + ?extra=), sorted."""
+    return ("picks", years, tuple(sorted({*P.my_tickers(), *extra})))
+
+
 @app.get("/api/picks")
 def picks():
     years = int(request.args.get("years", 5))
     extra = [x for x in request.args.get("extra", "").upper().replace(",", " ").split() if x][:20]
-    r, ts = _cached(("picks", years, tuple(extra)), request.args.get("refresh") == "1",
-                    lambda: stock_picks(years, extra))
+    key = _picks_key(years, extra)
+    r, ts = _cached(key, request.args.get("refresh") == "1", lambda: stock_picks(years, list(key[2])))
+    mine = set(P.my_tickers())
+    return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), "mine": P.my_tickers(),
+                          "picks": [{**p, "mine": p["ticker"] in mine} for p in r.picks],
+                          "macro_now": r.macro_now, "t212": r.t212}))
+
+
+def _check(ticker: str, years: int, refresh: bool = False) -> tuple[dict, float]:
+    def compute():
+        known = U.all_known().get(ticker)
+        company = None if known else U.lookup(ticker)
+        if not known and company is None:
+            abort(404, f"Unknown ticker {ticker}")
+        return check_ticker(ticker, years, known[0] if known else company.name)
+    try:
+        return _cached(("pick-check", ticker, years), refresh, compute)
+    except ValueError as e:
+        abort(422, str(e))
+
+
+def _ticker_arg(raw) -> str:
+    ticker = str(raw or "").strip().upper()
+    if not ticker or len(ticker) > 15 or not N.valid_symbol(ticker):
+        abort(400, "ticker is required")
+    return ticker
+
+
+def _update_cached_picks(old_keys: dict[int, tuple], change) -> None:
+    """Carry each cached ranking over to the new list's key, changed by `change(result, years)`, keeping its timestamp."""
+    for years, old in old_keys.items():
+        hit = _cache.get(old)
+        if hit:
+            _cache[_picks_key(years)] = (hit[0], change(hit[1], years))
+
+
+def _cached_picks_keys() -> dict[int, tuple]:
+    return {k[1]: k for k in list(_cache) if k[0] == "picks" and k == _picks_key(k[1])}
+
+
+@app.get("/api/picks/mine")
+def picks_mine():
+    return jsonify({"tickers": P.my_tickers(), "max": P.MAX_MY_PICKS})
+
+
+@app.post("/api/picks/mine")
+def picks_mine_add():
+    """Add a ticker to your saved list (shared by the dashboard and the widget). It's scored first, so a typo can't be saved."""
+    if not request.is_json:
+        abort(415, "Send JSON")
+    body = request.get_json()
+    ticker, years = _ticker_arg(body.get("ticker")), int(body.get("years", 5))
+    hit = _cache.get(("pick-check", ticker, years))
+    row = hit[1] if hit else None
+    if row is None and ticker not in U.all_known() and U.lookup(ticker) is None:  # quick check so a typo isn't saved
+        abort(404, f"Unknown ticker {ticker}")
+    before = _cached_picks_keys()
+    try:
+        tickers = P.add_my_ticker(ticker)
+    except ValueError as e:
+        abort(422, str(e))
+    if row is not None:
+        _update_cached_picks(before, lambda r, y: P.with_row(r, row) if y == years else r)
+    return jsonify({"tickers": tickers, "max": P.MAX_MY_PICKS})
+
+
+@app.delete("/api/picks/mine/<ticker>")
+def picks_mine_remove(ticker: str):
+    ticker = _ticker_arg(ticker)
+    before = _cached_picks_keys()
+    tickers = P.remove_my_ticker(ticker)
+    _update_cached_picks(before, lambda r, y: P.without_ticker(r, ticker))
+    return jsonify({"tickers": tickers, "max": P.MAX_MY_PICKS})
+
+
+@app.get("/api/picks/check")
+def picks_check():
+    """Score one searched ticker with the picks checks: is it favorable to buy now?"""
+    ticker, years = _ticker_arg(request.args.get("ticker")), int(request.args.get("years", 5))
+    row, ts = _check(ticker, years, request.args.get("refresh") == "1")
     return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"),
-                          "picks": r.picks, "macro_now": r.macro_now, "t212": r.t212}))
+                          "mine": ticker in P.my_tickers(), **row}))
 
 
 # ---------------------------------------------------------------- hedge: overnight leveraged-ETF trades
@@ -296,7 +383,7 @@ def simple():
     quotes, _ = _cached(("quotes", tuple(S.QUOTE_SYMBOLS)), False, lambda: H.live_quotes(S.QUOTE_SYMBOLS), ttl=QUOTES_TTL)
     market = S.market_view(quotes, clock, plan.market)
     hot = [r for r in rows if r["hot"]][:5]
-    hit = _cache.get(("picks", 5, ()))
+    hit = _cache.get(_picks_key(5))
     picks = None if not hit else [p for p in hit[1].picks if p["tone"] == "good"][:4]
     headlines = N.news_for([*(h["symbol"] for h in hot), *(p["ticker"] for p in picks or [])], limit=12)
     first = {}  # each stock's newest headline, shown under it
@@ -346,6 +433,43 @@ def details(symbol: str):
 def widget():
     """Compact panel for the macOS desktop widget (Übersicht) or any small browser window."""
     return app.send_static_file("widget.html")
+
+
+@app.get("/settings")
+def settings_page():
+    return app.send_static_file("settings.html")
+
+
+def _local_only() -> None:
+    """API keys can only be viewed or changed from the Mac running the server, even when it serves the LAN.
+    The Host check stops a page on another site from reaching us through DNS rebinding."""
+    host = (request.host or "").rsplit(":", 1)[0].strip("[]").lower()
+    if request.remote_addr not in ("127.0.0.1", "::1") or host not in ("127.0.0.1", "localhost", "::1"):
+        abort(403, "Settings can only be changed on the Mac running Stock Seasonality, at http://127.0.0.1.")
+
+
+@app.get("/api/settings")
+def settings_get():
+    from . import settings as ST
+    _local_only()
+    return jsonify({"keys": ST.status(), "file": str(ST.ENV_FILE)})
+
+
+@app.post("/api/settings")
+def settings_post():
+    from . import settings as ST
+    _local_only()
+    if not request.is_json:  # JSON-only: other sites can't post here without a CORS preflight
+        abort(415, "Send JSON")
+    body = request.get_json()
+    if not isinstance(body, dict) or not all(isinstance(v, (str, type(None))) for v in body.values()):
+        abort(400, "Send an object of key names to values")
+    try:
+        ST.save(body)
+    except ValueError as e:
+        abort(400, str(e))
+    _cache.clear()  # e.g. picks are filtered by Trading 212 availability once a key is set
+    return jsonify({"keys": ST.status()})
 
 
 @app.post("/api/hedge/execute")
@@ -457,6 +581,7 @@ def report_pdf():
 
 
 @app.errorhandler(400)
+@app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(415)
 @app.errorhandler(422)

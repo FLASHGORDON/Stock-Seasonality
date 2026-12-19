@@ -52,8 +52,8 @@ class Trading212:
         key = _clean(key or os.environ.get("T212_API_KEY"))
         secret = _clean(secret if secret is not None else os.environ.get("T212_API_SECRET"))
         if not key:
-            raise T212Error("Trading 212 isn't set up: export T212_API_KEY and T212_API_SECRET "
-                            "(a Practice-mode key) and restart.", 503)
+            raise T212Error("Trading 212 isn't set up: add a Practice-mode API key and secret in Settings "
+                            "(⚙ in the dashboard), or export T212_API_KEY and T212_API_SECRET.", 503)
         self.s = session or requests.Session()
         if secret:
             self.s.auth = (key, secret)              # current scheme: HTTP Basic, key:secret
@@ -123,7 +123,7 @@ class Trading212:
                 log.warning("Using cached Trading 212 instrument list")
                 return json.loads(INSTRUMENTS_CACHE.read_text())
             raise
-        CACHE_DIR.mkdir(exist_ok=True)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
         INSTRUMENTS_CACHE.write_text(json.dumps(data))
         return data
 

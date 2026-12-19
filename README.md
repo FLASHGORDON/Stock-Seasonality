@@ -7,14 +7,62 @@ Yahoo Finance (`yfinance`). CPI, rates, unemployment and the yield curve come fr
 > Educational tool, not investment advice. Five years gives only five samples per calendar month, and the
 > backtest in each report shows how often the outlook was actually right.
 
-## Setup
+## Install the Mac app (no coding needed)
+
+1. Open **Stock-Seasonality-<version>-arm64.dmg** and drag **Stock Seasonality** into **Applications**.
+2. Open it from Applications. The first time, macOS says it can't check the app for malware, because it isn't from
+   the App Store. Click **Done**, then go to **System Settings → Privacy & Security**, scroll down, and click
+   **Open Anyway** next to "Stock Seasonality". (On macOS 14 and earlier you can instead right-click the app → **Open**.)
+3. A chart icon appears in the menu bar and the dashboard opens in your browser. That's it.
+
+The menu-bar icon has everything else:
+
+| Menu item | What it does |
+|---|---|
+| Open Dashboard | the full dashboard in your browser (http://127.0.0.1:8060) |
+| Open Compact Panel | the widget's panel in a browser tab |
+| Settings (API keys)… | paste optional keys: Claude ("Ask Claude"), FRED (CPI dates), Trading 212 Practice (paper trading) |
+| Open Reports Folder | PDFs you downloaded, in Documents → Stock Seasonality Reports |
+| Add Desktop Widget… | puts the widget on your desktop (needs the free Übersicht app; it walks you through it) |
+| Start at Login | start the app when you log in |
+| Show Log | the app's log, for troubleshooting |
+
+The app only listens on this Mac, not your network. Its data (price cache, your saved picks, paper-trade journal, API
+keys) is in `~/Library/Application Support/Stock Seasonality/`. To uninstall, quit it from the menu bar, turn off
+**Start at Login** first if you turned it on, drag the app to the Trash, and delete that folder.
+
+The app needs an Apple Silicon Mac (M1 or later) with macOS 14 Sonoma or newer. For an Intel Mac, build it on an Intel Mac (see below).
+
+### Building the app
+
+```bash
+macos/build_app.sh     # → dist/Stock Seasonality.app and dist/Stock-Seasonality-<version>-<arch>.dmg
+```
+
+It installs the `app` dependency group (PyInstaller, rumps), draws the icons, bundles Python and every dependency into
+the app, signs it and makes the disk image. Share the `.dmg`. The menu-bar code is `seasonality/desktop.py`; to run it
+from source: `uv run --group app python -m seasonality.desktop`.
+
+By default the app is ad-hoc signed, so everyone who installs it has to click **Open Anyway** once (step 2). To skip that,
+sign and notarize it with an Apple Developer ID ($99/year Apple Developer Program):
+
+```bash
+xcrun notarytool store-credentials notary --apple-id you@example.com --team-id TEAMID   # once
+SIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" NOTARY_PROFILE=notary macos/build_app.sh
+```
+
+If you use `macos/install.sh` (below), its login server already uses port 8060, and the app uses that server instead
+of starting its own. Run `macos/uninstall.sh` first if you want the app to run its own copy.
+
+## Setup (from source)
 
 ```bash
 cd stock_seasonality
 uv sync                          # creates .venv (Python 3.10+) and installs dependencies from uv.lock
 ```
 
-Optional: `export FRED_API_KEY=...` ([free key](https://fred.stlouisfed.org/docs/api/api_key.html)) adds CPI
+API keys can go in the dashboard's **⚙ Settings** page (saved to `.env`; only editable from this computer), or in the
+shell. Optional: `export FRED_API_KEY=...` ([free key](https://fred.stlouisfed.org/docs/api/api_key.html)) adds CPI
 *release dates* to the event study and the upcoming-dates list. Without it, the CPI numbers are still used.
 
 ## Browser dashboard
@@ -52,6 +100,14 @@ The **Stock picks** tab (and `main.py picks`) ranks ~60 US large caps (the built
 Trading 212 and scores each one with the same four checks as the Bullish plan: 20-day outlook, trend, this month's
 seasonality and RSI. A score of 2 or more is **Favorable**, the same rule the plan card uses. Each row shows the 20-day
 expected move, chance of a gain, target, risk level and the best entry date in the next 45 days.
+
+**Search a stock** (the box under *Find picks*) takes a ticker or company name and scores just that stock with the same
+checks, in a few seconds. It tells you whether it's Favorable to buy now, why (each check), and where it would rank in the
+current picks. **Add to my list** saves it (up to 20 tickers) in `cache/my_picks.json`, so the dashboard and the desktop
+widget share one list: it's included, marked ★, every time the picks are ranked. Remove it with the × on its chip.
+The widget's **Picks** tab has the same search box. The result shows under *Search result · not saved yet* with its
+verdict (click it for the checks); **＋** saves it under *Your stocks*, and **×** on a saved stock removes it. The widget
+remembers your last search, and your saved stocks show as soon as it opens.
 
 **Only paper trading is supported.** The client in `seasonality/trading212.py` only knows the demo server
 (`https://demo.trading212.com/api/v0`), and the live URL isn't in the code.
@@ -277,6 +333,9 @@ October), so the backtest never uses figures before they were published.
 
 ```
 main.py                    entry point
+seasonality/desktop.py     macOS menu-bar app (entry point of Stock Seasonality.app)
+seasonality/paths.py       where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
+seasonality/settings.py    API keys in .env, behind the dashboard's Settings page
 seasonality/universe.py    ticker groups, lookup/search/confirm
 seasonality/data.py        yfinance prices + earnings dates
 seasonality/macro.py       FRED series, regimes, FOMC/CPI/opex calendar
@@ -292,7 +351,7 @@ seasonality/activity.py    hot stocks tab: most-active/gainers/losers ranked by 
 seasonality/trading212.py  Trading 212 Practice (demo) API client
 seasonality/web.py         Flask API + server (main.py serve)
 seasonality/static/        dashboard frontend (Chart.js vendored, works offline on the LAN); widget.html = compact panel
-macos/                     desktop widget (Übersicht) + login server installer
+macos/                     desktop widget (Übersicht) + login server installer; build_app.sh + app/ = the Mac app
 tests/                     offline tests (synthetic data): uv run pytest
 ```
 

@@ -1,0 +1,80 @@
+"""API keys kept in the .env file (see paths.ENV_FILE), editable from the dashboard's Settings page.
+
+Variables already exported in the shell win over the file, as they always have for the terminal.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+from .paths import ENV_FILE
+
+# name -> (label, help text, link to get one)
+KEYS: dict[str, tuple[str, str, str]] = {
+    "ANTHROPIC_API_KEY": ("Claude API key", "Turns on “Ask Claude” about a stock.",
+                          "https://console.anthropic.com/settings/keys"),
+    "FRED_API_KEY": ("FRED API key", "Optional. Adds CPI release dates to the event study.",
+                     "https://fred.stlouisfed.org/docs/api/api_key.html"),
+    "T212_API_KEY": ("Trading 212 API key", "Practice-mode key for paper trading (Settings → API in the app).",
+                     "https://helpcentre.trading212.com/hc/en-us/articles/14584770928157"),
+    "T212_API_SECRET": ("Trading 212 API secret", "Shown with the key when you generate it.", ""),
+}
+_from_file: set[str] = set()  # keys this process took from the file (so a later edit may replace them)
+_LINE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+
+
+def _read() -> dict[str, str]:
+    out: dict[str, str] = {}
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text().splitlines():
+            m = _LINE.match(line)
+            if m and not line.lstrip().startswith("#"):
+                out[m[1]] = m[2].strip().strip("'\"")
+    return out
+
+
+def load_dotenv() -> None:
+    """Copy the file's values into os.environ, without overriding variables set in the shell."""
+    for k, v in _read().items():
+        if k not in os.environ or k in _from_file:
+            os.environ[k] = v
+            _from_file.add(k)
+
+
+def status() -> list[dict]:
+    """What the Settings page shows: never the secrets themselves."""
+    return [{"name": k, "label": label, "help": help_, "link": link,
+             "set": bool(os.environ.get(k)),
+             "from_shell": bool(os.environ.get(k)) and k not in _from_file}
+            for k, (label, help_, link) in KEYS.items()]
+
+
+def save(updates: dict[str, str | None]) -> None:
+    """Set (non-empty string) or clear (None/"") known keys in the file and in this process."""
+    updates = {k: (v or "").strip() for k, v in updates.items() if k in KEYS}
+    for k, v in updates.items():
+        if re.search(r"[\s'\"\\]", v):
+            raise ValueError(f"{KEYS[k][0]} can't contain spaces or quotes.")
+    lines = ENV_FILE.read_text().splitlines() if ENV_FILE.exists() else []
+    kept, done = [], set()
+    for line in lines:
+        m = _LINE.match(line)
+        if m and m[1] in updates:
+            if updates[m[1]] and m[1] not in done:
+                kept.append(f"{m[1]}={updates[m[1]]}")
+            done.add(m[1])
+        else:
+            kept.append(line)
+    kept += [f"{k}={v}" for k, v in updates.items() if v and k not in done]
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ENV_FILE.write_text("\n".join(kept) + "\n")
+    ENV_FILE.chmod(0o600)
+    for k, v in updates.items():
+        if v:
+            os.environ[k] = v
+            _from_file.add(k)
+        elif k in _from_file:
+            os.environ.pop(k, None)
+            _from_file.discard(k)
+    from . import trading212
+    trading212._client = None  # rebuilt with the new key on next use

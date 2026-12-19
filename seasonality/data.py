@@ -9,7 +9,8 @@ from pathlib import Path
 import pandas as pd
 import yfinance as yf
 
-CACHE_DIR = Path(__file__).resolve().parent.parent / "cache"
+from .paths import CACHE_DIR
+
 log = logging.getLogger(__name__)
 
 
@@ -34,7 +35,7 @@ def fetch_prices(tickers: list[str], years: int = 5) -> pd.DataFrame:
         log.warning("yfinance download failed: %s", e)
         close = pd.DataFrame()
 
-    CACHE_DIR.mkdir(exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     frames = {}
     for t in tickers:
         series = close[t].dropna() if t in close.columns else pd.Series(dtype=float)

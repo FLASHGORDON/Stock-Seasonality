@@ -17,7 +17,7 @@ from . import charts as C
 from .analysis import MONTHS
 from .pipeline import ScanResult, StockResult
 
-REPORT_DIR = Path(__file__).resolve().parent.parent / "reports"
+from .paths import REPORT_DIR
 WIDTH = 7.3 * inch
 
 _ss = getSampleStyleSheet()
@@ -161,7 +161,7 @@ def _backtest_verdict(bt: pd.DataFrame) -> str:
 # Stock report
 
 def build_stock_report(r: StockResult, path: Path | None = None) -> Path:
-    REPORT_DIR.mkdir(exist_ok=True)
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
     t = r.company.ticker
     path = path or REPORT_DIR / f"{t}_seasonality_{date.today():%Y%m%d}.pdf"
     story = [
@@ -284,7 +284,7 @@ def build_stock_report(r: StockResult, path: Path | None = None) -> Path:
 # Group scan report
 
 def build_scan_report(s: ScanResult, path: Path | None = None) -> Path:
-    REPORT_DIR.mkdir(exist_ok=True)
+    REPORT_DIR.mkdir(parents=True, exist_ok=True)
     path = path or REPORT_DIR / f"scan_{s.group}_{date.today():%Y%m%d}.pdf"
     label = {"mag7": "Magnificent 7", "pe": "Listed private-equity firms", "mega": "US mega caps",
              "commodities": "Commodities (oil, metals, grains)",

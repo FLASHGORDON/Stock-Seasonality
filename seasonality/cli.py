@@ -6,7 +6,6 @@ import logging
 import os
 import sys
 import warnings
-from pathlib import Path
 
 from . import universe as U
 from .pipeline import analyze_stock, scan_group
@@ -272,19 +271,9 @@ def interactive(years: int) -> int:
             return 0
 
 
-def load_dotenv(path: Path = Path(__file__).resolve().parent.parent / ".env") -> None:
-    """Read KEY=value lines from stock_seasonality/.env. Variables already exported in the shell win."""
-    if not path.exists():
-        return
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.removeprefix("export ").split("=", 1)
-        os.environ.setdefault(k.strip(), v.strip().strip("'\""))
-
-
 def main(argv: list[str] | None = None) -> int:
+    from .settings import load_dotenv
+
     load_dotenv()
     parser = argparse.ArgumentParser(description="Stock seasonality, outlook and timing reports.")
     parser.add_argument("--years", type=int, default=5, help="years of history (default 5)")

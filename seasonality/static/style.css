@@ -82,6 +82,11 @@ button, input, select { font: inherit; color: inherit; }
 }
 .mode.active, .subtab.active { background: var(--surface-2); color: var(--ink); font-weight: 600; }
 .mode:hover, .subtab:hover { color: var(--ink); }
+a.mode { text-decoration: none; }
+.settings-link {
+  margin-left: auto; order: 9; padding: 6px 12px; border-radius: 8px; color: var(--ink-2); text-decoration: none;
+}
+.settings-link:hover { color: var(--ink); background: var(--surface-2); }
 
 .card {
   background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
@@ -116,6 +121,12 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--s1); 
   font-size: 12px; cursor: pointer;
 }
 .chip:hover { border-color: var(--axis); }
+.chip.mine { display: inline-flex; align-items: center; gap: 4px; padding: 0 4px 0 10px; cursor: default; }
+.link { border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; cursor: pointer; }
+.link:hover { text-decoration: underline; }
+.link.x { padding: 0 4px; color: var(--muted); font-size: 14px; line-height: 1; }
+.link.x:hover { color: var(--neg-text); text-decoration: none; }
+.tag.mine { color: var(--warning); }
 .hint { flex-basis: 100%; font-size: 12px; color: var(--muted); margin: 0; }
 .check { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-2); height: 38px; }
 .check input { height: auto; }

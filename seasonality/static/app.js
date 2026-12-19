@@ -658,12 +658,128 @@ function toast(msg, bad = false) {
   setTimeout(() => el.remove(), bad ? 7000 : 4000);
 }
 
+// ---------------------------------------------------------------- picks search: check one stock, keep your own list
+const PICK_VERDICT = { good: "conditions support buying now.", bad: "wait for the trend or seasonality to turn.",
+  mixed: "no strong edge; scale in over a few weeks rather than all at once." };
+const pickOrder = (a, b) => (b.score - a.score) || ((b.expected_20d ?? -99) - (a.expected_20d ?? -99)) || ((b.prob_up_20d ?? 0) - (a.prob_up_20d ?? 0));
+
+// Your list lives on the server (cache/my_picks.json), so the dashboard and the desktop widget share it.
+const myPicks = () => state.mine || [];
+function setMyPicks(list) { state.mine = list; renderMyPicks(); }
+
+async function loadMyPicks() {
+  try {
+    setMyPicks((await api("/api/picks/mine")).tickers);
+    // Lists saved in this browser by the earlier version move to the server once.
+    let old = [];
+    try { old = JSON.parse(load("myPicks", "[]")); } catch { /* ignore */ }
+    if (Array.isArray(old) && old.length) {
+      for (const t of old) if (typeof t === "string" && !myPicks().includes(t)) {
+        try { setMyPicks((await postJSON("/api/picks/mine", { ticker: t, years: state.years })).tickers); } catch { /* skip bad ones */ }
+      }
+      try { localStorage.removeItem("myPicks"); } catch { /* ignore */ }
+    }
+  } catch { renderMyPicks(); }
+}
+
+/** Re-read the ranking after the list changed: the server has already merged the change in, so this is instant. */
+async function reloadPicks() {
+  if (!state.picks) return;
+  try { state.picks = await api(`/api/picks?years=${state.years}`); renderPicks(); } catch { /* keep the old table */ }
+}
+
+function renderMyPicks() {
+  const list = myPicks();
+  $("#my-picks").innerHTML = list.length
+    ? `<span class="small">Your tickers (included in every “Find picks”):</span>` + list.map((t) => `<span class="chip mine">
+        <button type="button" class="link" data-check="${esc(t)}" title="Check ${esc(t)}">${esc(t)}</button>
+        <button type="button" class="link x" data-unpick="${esc(t)}" title="Remove ${esc(t)} from your list" aria-label="Remove ${esc(t)}">×</button></span>`).join("")
+    : `<span class="small">Search a stock to see its verdict, then add it to your list so it's ranked with the picks.</span>`;
+  $$("[data-check]", $("#my-picks")).forEach((b) => (b.onclick = () => checkPick(b.dataset.check)));
+  $$("[data-unpick]", $("#my-picks")).forEach((b) => (b.onclick = () => removeMyPick(b.dataset.unpick)));
+}
+
+async function searchPick(q) {
+  const el = $("#pick-search");
+  loading(el, `Looking up “${q}”…`);
+  try {
+    const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+    if (match) return checkPick(match.ticker, alternatives);
+    el.innerHTML = alternatives.length
+      ? `<div class="card confirm-card"><h3>Pick the company you meant</h3><div class="alt-list">${altButtons(alternatives)}</div></div>`
+      : `<div class="card error">No stocks found for “${esc(q)}”.</div>`;
+    $$(".alt", el).forEach((b) => (b.onclick = () => checkPick(b.dataset.ticker)));
+  } catch (e) { errorBox(el, e.message); }
+}
+const altButtons = (alts) => alts.map((c) => `<button type="button" class="alt" data-ticker="${esc(c.ticker)}"><b>${esc(c.ticker)}</b> ${esc(c.name)} <span class="small">${esc(c.quote_type || "")}</span></button>`).join("");
+
+async function checkPick(ticker, alternatives = []) {
+  const el = $("#pick-search");
+  loading(el, `Scoring ${ticker} on its 20-day outlook, trend, seasonality and RSI… about 5 seconds.`);
+  try {
+    state.pickCheck = { row: await api(`/api/picks/check?ticker=${encodeURIComponent(ticker)}&years=${state.years}`), alternatives };
+    renderPickCheck();
+  } catch (e) { errorBox(el, `${ticker}: ${e.message}`); }
+}
+
+function renderPickCheck() {
+  const { row: p, alternatives } = state.pickCheck, el = $("#pick-search");
+  const live = p.t212.configured && !p.t212.error, qty = sharesFor(budget(), p.price), mine = myPicks().includes(p.ticker);
+  const others = state.picks?.picks.filter((x) => x.ticker !== p.ticker);
+  const rank = others ? others.filter((x) => pickOrder(x, p) < 0).length + 1 : null;
+  const checks = p.checks.map((c) => {
+    const [cls, sym] = c.score > 0 ? ["plus", "✓"] : c.score < 0 ? ["minus", "✗"] : ["zero", "·"];
+    return `<li><span class="mark ${cls}" aria-label="${cls}">${sym}</span><span><b>${esc(c.label)}</b> — ${esc(c.detail)}</span></li>`;
+  }).join("");
+  const tradable = p.tradable === false ? `<p class="small neg">Not tradable on your Trading 212 account, so “Find picks” will skip it and paper orders are off.</p>` : "";
+  el.innerHTML = `<div class="card plan ${p.tone}">
+    <div class="result-head"><div>
+        <div class="verdict"><span class="badge ${p.tone}">${TONE[p.tone]}</span>${esc(p.ticker)} · ${esc(p.name)}</div>
+        <div class="sub">Buy now? ${TONE[p.tone]}: ${esc(PICK_VERDICT[p.tone])} Score ${p.score.toFixed(1)} (≥ 2 is favorable)
+          ${rank ? ` · would rank #${rank} of ${others.length + 1} in the current picks` : ""} · data ${esc(p.fetched_at)}</div></div>
+      <div class="row">
+        ${mine ? `<span class="small">✓ In your list</span>` : `<button class="primary" id="pick-add">＋ Add to my list</button>`}
+        ${live && p.t212_ticker ? `<button class="secondary" id="pick-buy" ${qty > 0 ? "" : "disabled"}>Paper buy ${qty}</button>` : ""}
+        <button class="secondary" id="pick-close" aria-label="Close">✕</button></div></div>
+    <div class="tiles">${tile("Price", money(p.price))}${tile("20d expected", pct(p.expected_20d), sgn(p.expected_20d))}
+      ${tile("Chance up (20d)", pct(p.prob_up_20d, false, 0))}${tile("20d target", money(p.target_20d))}
+      ${tile("Risk (10th pct)", money(p.risk_20d))}${tile("YTD", pct(p.ytd), sgn(p.ytd))}</div>
+    <div class="plan-grid" style="margin-top:12px">
+      <div><h3>What supports or works against it</h3><ul class="checks">${checks}</ul></div>
+      <div><h3>Timing</h3><p class="small"><b>Best entry in the next 45 days:</b> ${p.best_entry ? `${fmtDate(p.best_entry)} (${pct(p.best_entry_return)} avg after)` : "none clear"}<br>
+        <b>Strongest months:</b> ${esc(p.best_months.join(", ") || "–")}<br><b>Trend:</b> ${esc(p.trend)}${p.held ? `<br><b>You hold:</b> ${p.held} shares` : ""}</p>
+        ${tradable}</div></div>
+    ${alternatives.length ? `<details style="margin-top:10px"><summary class="small">Not the stock you meant?</summary><div class="alt-list">${altButtons(alternatives)}</div></details>` : ""}
+    <p class="legend-note">Same four checks as the Bullish plan. Five years gives only five samples per month: treat this as one input, not advice.</p></div>`;
+  $("#pick-close").onclick = () => { el.innerHTML = ""; state.pickCheck = null; };
+  $$(".alt", el).forEach((b) => (b.onclick = () => checkPick(b.dataset.ticker)));
+  const add = $("#pick-add");
+  if (add) add.onclick = () => addMyPick(p);
+  const buy = $("#pick-buy");
+  if (buy) buy.onclick = () => placeOrder(p.ticker, qty, buy);
+}
+
+async function addMyPick(row) {
+  try { setMyPicks((await postJSON("/api/picks/mine", { ticker: row.ticker, years: state.years })).tickers); }
+  catch (e) { return toast(e.message, true); }
+  await reloadPicks();
+  toast(`${row.ticker} added to your list${state.picks ? " and the picks table" : ""}`);
+  renderPickCheck();
+}
+
+async function removeMyPick(ticker) {
+  try { setMyPicks((await api(`/api/picks/mine/${encodeURIComponent(ticker)}`, { method: "DELETE" })).tickers); }
+  catch (e) { return toast(e.message, true); }
+  await reloadPicks();
+  if (state.pickCheck?.row.ticker === ticker) renderPickCheck();
+}
+
 async function runPicks() {
-  const refresh = $("#picks-refresh").checked, extra = $("#extra").value.trim();
+  const refresh = $("#picks-refresh").checked;
   $("#picks-results").innerHTML = "";
   loading($("#picks-status"), "Scoring ~60 stocks on seasonality, trend, macro and momentum… this takes 5–15 seconds.");
   try {
-    state.picks = await api(`/api/picks?years=${state.years}${extra ? `&extra=${encodeURIComponent(extra)}` : ""}${refresh ? "&refresh=1" : ""}`);
+    state.picks = await api(`/api/picks?years=${state.years}${refresh ? "&refresh=1" : ""}`);  // includes your saved list
     $("#picks-status").innerHTML = "";
     renderPicks();
     if (state.account?.configured) renderAccount();
@@ -679,7 +795,7 @@ function renderPicks() {
   }).join("");
   const rows = d.picks.map((p, i) => {
     const qty = sharesFor(budget(), p.price);
-    return [i + 1, { v: p.ticker, num: false }, { v: p.name, num: false }, { html: `<span class="badge ${p.tone}">${TONE[p.tone]}</span>`, num: false },
+    return [i + 1, { html: `${esc(p.ticker)}${p.mine ? ` <span class="tag mine" title="From your list">★</span>` : ""}`, num: false }, { v: p.name, num: false }, { html: `<span class="badge ${p.tone}">${TONE[p.tone]}</span>`, num: false },
       p.score.toFixed(1), { html: `<span class="marks">${marks(p)}</span>`, num: false }, money(p.price), pc(p.expected_20d), pct(p.prob_up_20d, false, 0),
       money(p.target_20d), money(p.risk_20d), { v: p.trend, num: false }, isNum(p.rsi14) ? p.rsi14.toFixed(0) : "–",
       p.best_entry ? `${fmtDate(p.best_entry)} (${pct(p.best_entry_return)})` : "–", p.held ? `${p.held} sh` : "",
@@ -698,7 +814,7 @@ function renderPicks() {
     <div class="card"><h3>All candidates, best first</h3>
       ${table(["#", "Ticker", "Name", "Verdict", "Score", "Outlook · Trend · Month · RSI", "Price", "20d expected", "Chance up", "20d target", "Risk (10th pct)", "Trend", "RSI", "Best entry (45d)", "Held", ""],
         rows, { numFrom: 4, rowClass: (i) => (d.picks[i].tone === "good" ? "fav" : "") })}
-      <p class="legend-note">Hover the ✓ ✗ · marks to see each check. Share counts use your budget per pick ÷ latest price, rounded down to 0.01 shares.
+      <p class="legend-note">★ = from your list. Hover the ✓ ✗ · marks to see each check. Share counts use your budget per pick ÷ latest price, rounded down to 0.01 shares.
         Market orders placed while the US market is closed are queued for the open.</p></div>
     <div class="card"><h3>Macro backdrop</h3>${table(["Indicator", "Latest"], Object.entries(d.macro_now))}</div>`;
   $$("[data-buy]").forEach((b) => (b.onclick = () => placeOrder(b.dataset.buy, parseFloat(b.dataset.qty), b)));
@@ -904,8 +1020,10 @@ function init() {
   $("#analyze-form").onsubmit = (e) => { e.preventDefault(); startLookup($("#q").value.trim()); };
   $("#scan-form").onsubmit = (e) => { e.preventDefault(); runScan(); };
   $("#budget").value = load("budget", "1000");
-  $("#budget").onchange = () => { save("budget", $("#budget").value); if (state.picks) renderPicks(); };
+  $("#budget").onchange = () => { save("budget", $("#budget").value); if (state.picks) renderPicks(); if (state.pickCheck) renderPickCheck(); };
   $("#picks-form").onsubmit = (e) => { e.preventDefault(); runPicks(); };
+  $("#pick-search-form").onsubmit = (e) => { e.preventDefault(); const q = $("#pick-q").value.trim(); if (q) searchPick(q); };
+  loadMyPicks();
   $("#hedge-budget").value = load("hedgeBudget", "1000");
   $("#hedge-n").value = load("hedgeN", "2");
   $("#hedge-budget").onchange = () => save("hedgeBudget", $("#hedge-budget").value);

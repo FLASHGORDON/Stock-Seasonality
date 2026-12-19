@@ -143,6 +143,61 @@ def test_score_ticker_ranks_planted_strength(prices):
     assert "Nov" in row["best_months"]
 
 
+def test_check_ticker_scores_one_searched_stock(monkeypatch, prices):
+    from seasonality import pipeline, web
+
+    ctx = pipeline.MarketContext(pd.DataFrame({"SHOP": prices, "SPY": prices * 1.01}), pd.DataFrame(),
+                                 pd.DataFrame(), pd.DataFrame())
+    monkeypatch.setattr(P, "load_context", lambda tickers, years: ctx)
+    monkeypatch.setattr(P, "_t212_state", lambda: ({"configured": True, "error": None}, {"SHOP": {"ticker": "SHOP_US_EQ"}}, {}))
+    row = P.check_ticker("shop", name="Shopify")
+    assert row["ticker"] == "SHOP" and row["name"] == "Shopify" and row["custom"] and row["tradable"]
+    assert row["t212_ticker"] == "SHOP_US_EQ" and len(row["checks"]) == 4
+    with pytest.raises(ValueError):
+        P.check_ticker("NOPE")
+
+    monkeypatch.setattr(U, "lookup", lambda t: None)
+    c = web.app.test_client()
+    assert c.get("/api/picks/check").status_code == 400
+    assert c.get("/api/picks/check?ticker=ZZZZ").status_code == 404
+    r = c.get("/api/picks/check?ticker=SHOP&refresh=1")
+    assert r.status_code == 404  # not in the built-in universe and lookup says unknown
+    monkeypatch.setattr(U, "lookup", lambda t: U.Company(t, "Shopify Inc."))
+    r = c.get("/api/picks/check?ticker=SHOP&refresh=1").get_json()
+    assert r["name"] == "Shopify Inc." and r["tone"] in ("good", "mixed", "bad") and r["fetched_at"]
+
+
+def test_saved_list_is_shared_and_merged_into_cached_picks(monkeypatch, tmp_path, prices):
+    from seasonality import web
+
+    monkeypatch.setattr(P, "MY_PICKS", tmp_path / "my_picks.json")
+    monkeypatch.setattr(P, "CACHE_DIR", tmp_path)
+    shop = {"ticker": "SHOP", "name": "Shopify", "custom": True, "score": 3, "tone": "good", "expected_20d": 4.0,
+            "prob_up_20d": 70, "tradable": True, "t212": {}}
+    base = [{"ticker": "AAPL", "custom": False, "score": 1, "expected_20d": 1.0, "prob_up_20d": 55}]
+    monkeypatch.setattr(U, "lookup", lambda t: U.Company(t, t) if t == "ASML" else None)
+    monkeypatch.setattr(web, "stock_picks", lambda y, extra: pytest.fail("should reuse the cached ranking"))
+    web._cache.clear()
+    web._cache[web._picks_key(5)] = (__import__("time").time(), P.PicksResult(base, {}, {"configured": False}))
+    web._cache[("pick-check", "SHOP", 5)] = (__import__("time").time(), shop)  # searched first, so the add reuses its score
+    c = web.app.test_client()
+
+    assert c.post("/api/picks/mine", data={"ticker": "SHOP"}).status_code == 415
+    assert c.post("/api/picks/mine", json={"ticker": "shop"}).get_json()["tickers"] == ["SHOP"]
+    assert P.my_tickers() == ["SHOP"]
+    d = c.get("/api/picks").get_json()
+    assert [p["ticker"] for p in d["picks"]] == ["SHOP", "AAPL"] and d["picks"][0]["mine"] and d["mine"] == ["SHOP"]
+
+    assert c.delete("/api/picks/mine/SHOP").get_json()["tickers"] == []
+    assert [p["ticker"] for p in c.get("/api/picks").get_json()["picks"]] == ["AAPL"]
+    assert c.post("/api/picks/mine", json={"ticker": "ZZZZ"}).status_code == 404  # typo: not saved
+    assert c.post("/api/picks/mine", json={"ticker": "ASML"}).status_code == 200    # never searched: saved, scored later
+    assert P.my_tickers() == ["ASML"]
+    monkeypatch.setattr(P, "MAX_MY_PICKS", 1)
+    assert c.post("/api/picks/mine", json={"ticker": "SHOP"}).status_code == 422
+    web._cache.clear()
+
+
 def test_web_order_maps_symbol_to_t212(monkeypatch):
     from seasonality import web
 
@@ -174,3 +229,21 @@ def test_clean_history_keeps_alternating_text_turns():
          {"role": "user", "content": "pending"}, "junk"]
     assert Q.clean_history(h) == [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]
     assert Q.clean_history("nope") == []
+
+
+def test_fred_failure_uses_cache_without_retrying(monkeypatch, tmp_path):
+    from seasonality import macro as M
+
+    (tmp_path / "fred_CPIAUCSL.csv").write_text("DATE,CPIAUCSL\n2025-01-01,300\n2025-02-01,301\n")
+    (tmp_path / "fred_UNRATE.csv").write_text("DATE,UNRATE\n2025-01-01,4.1\n")
+    monkeypatch.setattr(M, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(M, "_fred_down_until", 0.0)
+    calls = []
+
+    def down(url, timeout):
+        calls.append(url)
+        raise OSError("403")
+    monkeypatch.setattr(M.requests, "get", down)
+    assert list(M._fred_series("CPIAUCSL")) == [300, 301]
+    assert list(M._fred_series("UNRATE")) == [4.1]  # straight from the cache, FRED not asked again
+    assert len(calls) == 1

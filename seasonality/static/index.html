@@ -17,6 +17,7 @@
       <button class="mode" data-mode="hot" role="tab">Hot stocks</button>
       <button class="mode" data-mode="hedge" role="tab">Overnight</button>
     </nav>
+    <a class="settings-link" href="/settings" title="API keys">⚙ Settings</a>
     <div id="ticker" class="ticker" hidden aria-label="Hot stocks from the Overnight strategy, live prices"></div>
   </header>
 
@@ -81,15 +82,20 @@
           <label for="budget">Paper budget per pick ($)</label>
           <input id="budget" type="number" min="1" step="any" value="1000" style="width:150px">
         </div>
-        <div class="field grow">
-          <label for="extra">Extra tickers to include (optional)</label>
-          <input id="extra" placeholder="e.g. SHOP, ASML, SMCI">
-        </div>
         <button class="primary" type="submit">Find picks</button>
         <label class="check"><input type="checkbox" id="picks-refresh"> Force fresh download</label>
-        <p class="hint">Ranks ~60 large caps plus your paper holdings, keeping only stocks tradable on Trading 212, using the same
-          checks as the Bullish plan. Orders go to your Trading 212 <b>Practice (paper) account only</b>.</p>
+        <p class="hint">Ranks ~60 large caps plus your paper holdings and your own tickers, keeping only stocks tradable on Trading 212,
+          using the same checks as the Bullish plan. Orders go to your Trading 212 <b>Practice (paper) account only</b>.</p>
       </form>
+      <form id="pick-search-form" class="card form-card" autocomplete="off">
+        <div class="field grow">
+          <label for="pick-q">Search a stock: is it favorable to buy?</label>
+          <input id="pick-q" placeholder="Ticker or company name, e.g. SHOP, ASML, palantir" required>
+        </div>
+        <button class="secondary" type="submit" style="height:38px">Check</button>
+        <div id="my-picks" class="quick"></div>
+      </form>
+      <div id="pick-search"></div>
       <div id="account"></div>
       <div id="picks-status"></div>
       <div id="picks-results"></div>

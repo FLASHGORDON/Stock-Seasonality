@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import time
 from datetime import date
 
 import pandas as pd
@@ -39,19 +40,28 @@ FOMC_DATES = pd.to_datetime([
 ])
 
 
+FRED_RETRY_AFTER = 30 * 60  # after a failed download, use the cached CSVs for this long instead of waiting on FRED again
+_fred_down_until = 0.0
+
+
 def _fred_series(series_id: str) -> pd.Series:
+    global _fred_down_until
     path = CACHE_DIR / f"fred_{series_id}.csv"
     try:
+        if time.time() < _fred_down_until and path.exists():
+            df = pd.read_csv(path, index_col=0, parse_dates=True)
+            return pd.to_numeric(df.iloc[:, 0], errors="coerce").dropna()
         r = requests.get(FRED_CSV.format(series_id), timeout=30)
         r.raise_for_status()
         df = pd.read_csv(io.StringIO(r.text), index_col=0, parse_dates=True)
-        CACHE_DIR.mkdir(exist_ok=True)
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
         df.to_csv(path)
     except Exception as e:
+        _fred_down_until = time.time() + FRED_RETRY_AFTER
         if not path.exists():
             log.warning("FRED %s unavailable: %s", series_id, e)
             return pd.Series(dtype=float)
-        log.warning("FRED %s download failed, using cache", series_id)
+        log.warning("FRED %s download failed (%s), using cache for the next %d minutes", series_id, e, FRED_RETRY_AFTER // 60)
         df = pd.read_csv(path, index_col=0, parse_dates=True)
     return pd.to_numeric(df.iloc[:, 0], errors="coerce").dropna()
 

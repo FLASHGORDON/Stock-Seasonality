@@ -362,7 +362,7 @@ def journal() -> list[dict]:
 
 
 def _save(rows: list[dict]) -> None:
-    CACHE_DIR.mkdir(exist_ok=True)
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
     JOURNAL.write_text(json.dumps(rows, indent=1))
 
 

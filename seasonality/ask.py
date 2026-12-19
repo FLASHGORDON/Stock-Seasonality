@@ -107,7 +107,7 @@ def stream_answer(r: StockResult, question: str, history: list[dict]) -> Iterato
             if stream.get_final_message().stop_reason == "refusal":
                 yield "\n\n⚠️ Claude declined to answer this question."
     except anthropic.AuthenticationError:
-        yield "⚠️ Claude rejected the API key. Check ANTHROPIC_API_KEY in stock_seasonality/.env."
+        yield "⚠️ Claude rejected the API key. Update it in Settings (⚙ in the dashboard)."
     except anthropic.RateLimitError:
         yield "⚠️ Rate limited by the Claude API. Wait a moment and try again."
     except anthropic.APIStatusError as e:
@@ -117,4 +117,4 @@ def stream_answer(r: StockResult, question: str, history: list[dict]) -> Iterato
     except TypeError as e:  # raised by the SDK when no API key or profile can be found
         if "auth" not in str(e).lower() and "api_key" not in str(e).lower():
             raise
-        yield "⚠️ No Claude API key found. Add ANTHROPIC_API_KEY=... to stock_seasonality/.env and restart the dashboard."
+        yield "⚠️ No Claude API key found. Add one in Settings (⚙ in the dashboard)."
