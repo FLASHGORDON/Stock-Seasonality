@@ -154,6 +154,15 @@
     .detail .news a { font-weight: 500; font-size: 12px; }
     .news .more { border: 0; background: none; color: var(--accent); font: 600 10.5px system-ui; cursor: pointer; padding: 0 0 0 6px; }
     .news .more:hover { text-decoration: underline; }
+    .news.broker .t { color: var(--ink); font-weight: 550; }
+    .news.broker .arr { display: inline-block; width: 1.1em; }
+    .news.broker.good .arr { color: var(--pos); } .news.broker.bad .arr { color: var(--neg); }
+    .news .btag { color: #b8a5ff; font-weight: 600; margin-right: 4px; }
+    .bview { background: var(--chip); border-radius: 9px; padding: 8px 10px; margin: 6px 0 8px; font-size: 12px; }
+    .bview .head { display: flex; gap: 6px; align-items: baseline; font-weight: 600; margin-bottom: 4px; }
+    .bview ul { margin: 0; padding-left: 15px; } .bview li { margin: 2px 0; line-height: 1.4; }
+    .bview li.good::marker { color: var(--pos); } .bview li.bad::marker { color: var(--neg); }
+    .mood-warming { color: var(--pos); } .mood-cooling { color: var(--neg); } .mood-mixed, .mood-quiet { color: var(--warn); }
     .news .body { color: var(--ink); font-size: 13.5px; line-height: 1.55; margin: 6px 0 4px; }
     .news .body .src { color: var(--muted); font-size: 11.5px; margin-top: 5px; }
     .news .body .src a { display: inline; color: var(--accent); font-weight: 600; }
@@ -739,8 +748,19 @@ function articleHtml(url) {
     : `<div class="body"><span class="sub">${esc(a.reason || "Couldn't read this one")}.</span>
         <div class="src"><a data-open="${esc(url)}" role="link" tabindex="0">open it at the source ↗</a></div></div>`;
 }
+const ARR = { good: "▲", bad: "▼", neutral: "•" };
+function brokerNewsHtml(n) {
+  return `<div class="news broker ${esc(n.tone)}"><span class="t"><span class="arr">${ARR[n.tone] || "•"}</span>${esc(n.title)}</span>
+      <div class="meta">${n.symbols.map((s) => `<button class="tk" data-filter="${esc(s)}" title="All ${esc(s)} headlines">${esc(s)}</button>`).join("")}<span class="btag">Broker</span>${n.published ? ago(n.published) : ""}</div></div>`;
+}
+function brokerViewHtml(b) {
+  if (!b || b.status !== "ok") return "";
+  const mood = { warming: "warming", cooling: "cooling", mixed: "mixed", quiet: "quiet" }[b.mood] || "quiet";
+  return `<div class="bview"><div class="head">What brokers are saying <span class="mood-${mood}">· ${mood}</span></div>
+    <ul>${b.takeaways.map((l) => `<li class="${esc(l.tone)}">${esc(l.text)}</li>`).join("")}</ul></div>`;
+}
 function newsHtml(items) {
-  return items.map((n) => `<div class="news" data-url="${esc(n.url)}"><a data-open="${esc(n.url)}" role="link" tabindex="0" title="${esc(n.summary)}">${esc(n.title)}</a>
+  return items.map((n) => n.type === "broker" ? brokerNewsHtml(n) : `<div class="news" data-url="${esc(n.url)}"><a data-open="${esc(n.url)}" role="link" tabindex="0" title="${esc(n.summary)}">${esc(n.title)}</a>
       <div class="meta">${n.symbols.map((s) => `<button class="tk" data-filter="${esc(s)}" title="All ${esc(s)} headlines">${esc(s)}</button>`).join("")}${esc(n.publisher)}${n.published ? ` · ${ago(n.published)}` : ""}<button class="more" data-expand="${esc(n.url)}"
         aria-expanded="${reading.open.has(n.url)}" title="Show the story here">${reading.open.has(n.url) ? "hide ▴" : "read ▾"}</button></div>
       ${reading.open.has(n.url) ? articleHtml(n.url) : ""}</div>`).join("");
@@ -1305,7 +1325,7 @@ async function loadNews() {
     return;
   }
   try {
-    const d = await api(`/api/news?limit=80&symbols=${encodeURIComponent(syms.join(","))}`);
+    const d = await api(`/api/news?limit=80&brokers=1&symbols=${encodeURIComponent(syms.join(","))}`);
     Object.assign(news, { items: d.items, key, at: Date.now() });
     renderNews();
     updated("news", d.updated);
@@ -1331,9 +1351,10 @@ async function searchNews(q, isSymbol = false) {
       ({ ticker: sym, name } = hit);
     }
     msg.textContent = `Headlines${/[=^.]/.test(sym) ? "" : " and SEC filings"} for ${sym}…`;
-    const [n, f] = await Promise.all([api(`/api/news?limit=30&symbols=${encodeURIComponent(sym)}`),
-                                      api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null)]);
-    news.search = { sym, name, items: n.items, filings: f };
+    const [n, f, b] = await Promise.all([api(`/api/news?limit=40&brokers=1&symbols=${encodeURIComponent(sym)}`),
+                                         api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null),
+                                         api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)]);
+    news.search = { sym, name, items: n.items, filings: f, brokers: b };
     news.filter = "@search";
     msg.textContent = "";
     $("#news-q").value = "";
@@ -1359,12 +1380,14 @@ function renderNews() {
       + `<button data-filter="all" class="active" title="Back to the tabs' headlines">${esc(x.sym)} ✕</button>`;
     $("#news").className = "";
     $("#news").innerHTML = `${x.name ? `<div class="d-sub">${esc(x.name)}</div>` : ""}`
+      + brokerViewHtml(x.brokers)
       + (x.items.length ? newsHtml(x.items) : `<div class="empty">No recent headlines for ${esc(x.sym)}.</div>`)
       + filingsHtml(x.filings) + (x.filings?.red_flags?.length ? fundamentalsHtml(x.filings) : "");
     return;
   }
   const inGroup = (it, g) => it.symbols.some((s) => groups[g].has(s));
-  const shown = news.items.filter((it) => (f === "all" ? true : groups[f] ? inGroup(it, f) : it.symbols.includes(f)));
+  const shown = news.items.filter((it) => (f === "all" ? true : f === "@brokers" ? it.type === "broker"
+    : groups[f] ? inGroup(it, f) : it.symbols.includes(f)));
   const fresh = news.items.filter((it) => Date.now() - Date.parse(it.published) < 2 * 3600_000).length;
   $("#n-news").textContent = fresh || "";
   $("#n-news").title = fresh ? `${fresh} in the last 2 hours` : "";
@@ -1372,7 +1395,9 @@ function renderNews() {
     const n = k === "all" ? news.items.length : news.items.filter((it) => inGroup(it, k)).length;
     return `<button data-filter="${k}" class="${f === k ? "active" : ""}">${label} <span class="sub">${n}</span></button>`;
   });
-  if (!groups[f] && f !== "all") chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
+  const nb = news.items.filter((it) => it.type === "broker").length;
+  chips.push(`<button data-filter="@brokers" class="${f === "@brokers" ? "active" : ""}" title="Upgrades, downgrades and price-target changes from the last two weeks">Brokers <span class="sub">${nb}</span></button>`);
+  if (!groups[f] && f !== "all" && f !== "@brokers") chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
   $("#news-filters").innerHTML = chips.join("");
   $("#news").className = shown.length ? "" : "empty";
   $("#news").innerHTML = shown.length ? newsHtml(shown) : news.at ? "No recent headlines for these stocks." : "Loading headlines…";

@@ -35,7 +35,7 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 |---|---|
 | [Dashboard](docs/dashboard.md) | analyze a stock (bullish or bearish plan), scan groups, the browser dashboard on your network |
 | [Stock picks and paper trading](docs/picks-and-trading.md) | Buy strength and Buy the dip rankings, SEC fundamentals, search, Trading 212 Practice orders and order limits |
-| [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F, headlines with 8-K filings, and the article reader |
+| [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F, headlines with 8-K filings and broker actions, what brokers are saying about a stock, and the article reader |
 | [Hot stocks and Overnight](docs/hot-stocks-and-overnight.md) | where today's volume is going, and the one-night leveraged ETF strategy |
 | [Ideas: the background analyst](docs/ideas.md) | keeps screening the market and presents a case when it finds an opportunity |
 | [Desktop widget](docs/desktop-widget.md) | the always-on macOS widget and login setup |

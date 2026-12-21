@@ -143,21 +143,57 @@ async function loadNews(sym, name) {
   Object.assign(newsState, { sym, name });
   loading(out, `Headlines${/[=^.]/.test(sym) ? "" : " and SEC filings"} for ${sym}…`);
   try {
-    const [n, f] = await Promise.all([api(`/api/news?limit=40&symbols=${encodeURIComponent(sym)}`),
-                                      api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null)]);
-    const items = n.items.map((it) => `<li style="margin-bottom:8px"><a href="${esc(it.url)}" target="_blank" rel="noopener"><b>${esc(it.title)}</b></a>
+    const [n, f, b] = await Promise.all([api(`/api/news?limit=50&brokers=1&symbols=${encodeURIComponent(sym)}`),
+                                         api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null),
+                                         api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)]);
+    const items = n.items.map((it) => it.type === "broker" ? brokerItemHtml(it) : `<li style="margin-bottom:8px"><a href="${esc(it.url)}" target="_blank" rel="noopener"><b>${esc(it.title)}</b></a>
         <div class="small">${esc(it.publisher)}${it.published ? ` · ${esc(new Date(it.published).toLocaleString())}` : ""}
         ${it.symbols.filter((s) => s !== sym).slice(0, 4).map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         ${it.summary ? `<div class="small">${esc(it.summary.slice(0, 240))}${it.summary.length > 240 ? "…" : ""}</div>` : ""}
         <button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false" style="margin-top:4px">Read ▾</button>
         <div class="article" hidden></div></li>`).join("");
     out.innerHTML = `<div class="card"><div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2>
-        <div class="sub">Yahoo Finance headlines · updated ${esc(n.updated)}</div></div>
+        <div class="sub">Yahoo Finance headlines and broker actions · updated ${esc(n.updated)}</div></div>
         <div class="row"><button class="secondary" data-pick="${esc(sym)}">Check it in Stock picks</button>
           <button class="secondary" data-analyze="${esc(sym)}">Full analysis</button></div></div>
-      ${items ? `<ul style="list-style:none;padding:0;margin:12px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}
+      ${b && b.status === "ok" ? brokersHtml(b) : ""}
+      ${items ? `<h3 style="margin-top:16px">Headlines and broker actions</h3><ul style="list-style:none;padding:0;margin:8px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}
       ${f && f.status !== "not_company" ? fundamentalsHtml(f) : ""}</div>`;
   } catch (e) { errorBox(out, e.message); }
+}
+
+// ---------------------------------------------------------------- what brokers are saying (/api/brokers)
+const MOOD = { warming: ["good", "Warming"], cooling: ["bad", "Cooling"], mixed: ["mixed", "Mixed"], quiet: ["mixed", "Quiet"] };
+const ARROW = { good: "▲", bad: "▼", neutral: "•" };
+function brokerItemHtml(it) {
+  return `<li style="margin-bottom:8px" class="broker-item ${esc(it.tone)}"><b><span class="arrow">${ARROW[it.tone] || "•"}</span> ${esc(it.title)}</b>
+    <div class="small"><span class="tag-broker">Broker</span> ${it.published ? esc(new Date(it.published).toLocaleString()) : ""}</div></li>`;
+}
+function brokersHtml(b) {
+  const [cls, label] = MOOD[b.mood] || MOOD.quiet;
+  const pct = (x, d = 1) => (isNum(x) ? `${x > 0 ? "+" : ""}${x.toFixed(d)}%` : "–");
+  const c = b.consensus || [];
+  const bar = (r) => `<div class="cons-bar" title="${r.strongBuy + r.buy} buy · ${r.hold} hold · ${r.sell + r.strongSell} sell">
+      <span class="buy" style="flex:${r.strongBuy + r.buy}"></span><span class="hold" style="flex:${r.hold}"></span><span class="sell" style="flex:${r.sell + r.strongSell || 0.0001}"></span></div>`;
+  const when = { "0m": "Now", "-1m": "1 month ago", "-2m": "2 months ago", "-3m": "3 months ago" };
+  const est = (b.estimates || []).map((e) => `<tr><td>${esc(e.label)}</td><td>$${e.eps.toFixed(2)}</td>
+      <td class="${e.change_30d_pct > 0 ? "pos" : e.change_30d_pct < 0 ? "neg" : ""}">${pct(e.change_30d_pct)}</td>
+      <td class="${e.change_90d_pct > 0 ? "pos" : e.change_90d_pct < 0 ? "neg" : ""}">${pct(e.change_90d_pct)}</td>
+      <td>${e.up_30d ?? "–"} / ${e.down_30d ?? "–"}</td></tr>`).join("");
+  const sur = (b.surprises || []).map((s) => `<tr><td>${esc(s.quarter)}</td><td>$${s.estimate.toFixed(2)}</td><td>$${s.actual.toFixed(2)}</td>
+      <td class="${s.surprise_pct > 0 ? "pos" : s.surprise_pct < 0 ? "neg" : ""}">${pct(s.surprise_pct)}</td></tr>`).join("");
+  return `<section class="brokers">
+    <div class="result-head"><h3>What brokers are saying</h3><span class="badge ${cls}">${label}</span></div>
+    <ul class="takeaways">${b.takeaways.map((l) => `<li class="${esc(l.tone)}">${esc(l.text)}</li>`).join("")}</ul>
+    <div class="broker-grid">
+      ${c.length ? `<div><h4>Ratings</h4>${c.map((r) => `<div class="cons-row"><span>${when[r.period] || esc(r.period)}</span>${bar(r)}<span>${r.buy_pct.toFixed(0)}% buy</span></div>`).join("")}</div>` : ""}
+      ${est ? `<div><h4>EPS estimates</h4><table class="mini"><tr><th></th><th>Now</th><th>30 days</th><th>90 days</th><th>Raised / cut</th></tr>${est}</table></div>` : ""}
+      ${sur ? `<div><h4>Earnings surprises</h4><table class="mini"><tr><th>Quarter</th><th>Estimate</th><th>Actual</th><th>Surprise</th></tr>${sur}</table></div>` : ""}
+    </div>
+    ${(b.actions || []).length ? `<details><summary>All ${b.actions.length} broker actions in the last 90 days</summary>
+      <ul style="list-style:none;padding:0;margin:8px 0 0">${b.actions.map(brokerItemHtml).join("")}</ul></details>` : ""}
+    <p class="legend-note">${esc(b.source)}. Ratings and targets are the firms' public calls, not their research notes; targets are often wrong.</p>
+  </section>`;
 }
 
 // Expand a headline with the story's opening 300-400 words (/api/article), and collapse it again.

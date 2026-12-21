@@ -21,6 +21,7 @@ NEWS_TTL = 10 * 60
 INFO_TTL = 30 * 60
 SPARK_TTL = 10 * 60
 MAX_SYMBOLS = 40
+BROKER_LIMIT = 40   # broker actions shown in a feed, on top of the headlines
 SYMBOL_RE = re.compile(r"^\^?[A-Z0-9][A-Z0-9.\-]{0,11}(=[XF])?$")  # stocks, ^VIX, GC=F, GBPINR=X, BTC-USD
 
 _cache: dict[tuple, tuple[float, object]] = {}
@@ -91,13 +92,29 @@ def merge(per_symbol: dict[str, list[dict]], limit: int) -> list[dict]:
     return rows[:limit]
 
 
-def news_for(symbols: list[str], limit: int = 40) -> list[dict]:
+def news_for(symbols: list[str], limit: int = 40, brokers: bool = False) -> list[dict]:
+    """Headlines for the symbols, newest first. With brokers, the last two weeks' broker actions (upgrades, downgrades,
+    target changes) are mixed in as items of type "broker" (see brokers.py)."""
     symbols = list(dict.fromkeys(s for s in symbols if valid_symbol(s)))[:MAX_SYMBOLS]
     if not symbols:
         return []
     with ThreadPoolExecutor(max_workers=min(8, len(symbols))) as pool:
         feeds = dict(zip(symbols, pool.map(ticker_news, symbols)))
-    return merge(feeds, limit)
+        if not brokers:
+            return merge(feeds, limit)
+        from seasonality.market import brokers as B
+        actions = dict(zip(symbols, pool.map(B.feed_items, symbols)))
+    # Broker actions get their own allowance: a day of headlines for 30 stocks would otherwise push out two weeks of them.
+    rows = merge(feeds, limit) + merge(actions, BROKER_LIMIT)
+    return sorted(rows, key=lambda r: _when(r["published"]), reverse=True)
+
+
+def _when(iso: str | None) -> float:
+    """Sort key that copes with both "...Z" and "+00:00" timestamps."""
+    try:
+        return datetime.fromisoformat((iso or "").replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0.0
 
 
 # ---------------------------------------------------------------- company facts
