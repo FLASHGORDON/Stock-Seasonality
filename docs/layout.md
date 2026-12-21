@@ -1,0 +1,41 @@
+[← README](../README.md)
+
+# Layout
+
+```
+main.py                         entry point (terminal and dashboard server)
+seasonality/
+  cli.py                        terminal commands (main.py analyze / scan / picks / serve ...)
+  desktop.py                    macOS menu-bar app (entry point of Stock Seasonality.app)
+  desktop_widget.py             the native desktop widget window the menu-bar app draws
+  analyst/    evidence.py       background analyst: candidates, cheap screen, then filings, balance sheet, analysts, news
+              assess.py         the opportunity score and red-flag veto (pure rules)
+              writer.py         the write-up: one Claude Haiku call per new or changed case, or a template
+              store.py, runner.py   cases in cache/opportunities.json; the loop the server runs in the background
+  config/     paths.py          where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
+              settings.py       API keys and SEC contact in .env, behind the Settings page
+  market/     prices.py         yfinance prices (only recent bars downloaded; history kept) + earnings dates
+              articles.py       a news story's opening 300-400 words, for the expandable headlines
+              macro.py          FRED series, regimes, FOMC/CPI/opex calendar
+              universe.py       ticker groups, lookup/search, currency and commodity aliases
+              news.py           Yahoo Finance headlines
+              activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
+  sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
+              edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)
+  analysis/   seasonal.py       seasonality, yearly view, trend state, RSI, macro & event studies
+              forecast.py       outlook, backtest, entry curve
+              strategy.py       bullish / bearish plan, buy-strength and buy-the-dip scoring
+              pipeline.py       fetch + run everything for a stock or a group
+  reports/    charts.py         matplotlib charts
+              pdf.py            PDF reports + summary text
+  strategies/ picks.py          stock picks ranking, style backtest, paper buys
+              hedge.py          Overnight: leveraged-ETF one-night picks, backtest, T212 ETP mapping
+  broker/     trading212.py     Trading 212 Practice (demo) API client
+              risk.py           order limits checked before every buy
+  web/        app.py            Flask API + server (main.py serve)
+              simple.py         Simple view (plain words), ask.py = Ask Claude
+              static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
+                                ideas.html, settings.html; Chart.js vendored, works offline on the LAN
+macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
+tests/                          offline tests (synthetic data and recorded SEC fixtures): uv run pytest
+```

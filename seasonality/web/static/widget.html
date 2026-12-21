@@ -16,8 +16,28 @@
     .panel { background: rgba(22, 22, 24, 0.72); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 10px;
       height: 100%; display: flex; flex-direction: column; position: relative; }
     .native-open { position: absolute; top: 8px; right: 12px; }
+    /* Ideas sits left of Open ↗ (drawn by the native widget's page or by the Übersicht widget), or alone in a browser tab */
+    .ideas-btn { position: absolute; top: 8px; right: 76px; }
+    .ideas-btn.alone { right: 12px; }
+    .ideas-btn.new { background: var(--accent); color: #fff; }
+    .idea { background: var(--chip); border-radius: 9px; padding: 8px 10px; margin: 6px 0; cursor: pointer; }
+    .idea:hover { background: rgba(255, 255, 255, 0.1); }
+    .idea.ended { opacity: 0.6; }
+    .idea .top { display: flex; align-items: baseline; gap: 6px; }
+    .idea .top .t { font-weight: 700; }
+    .idea .top .nm { flex: 1; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .idea .hl { font-size: 12.5px; font-weight: 600; margin-top: 2px; }
+    .idea .th { font-size: 12px; color: var(--ink-2); margin-top: 3px; line-height: 1.45; }
+    .idea .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; align-self: center; }
+    .idea .more { margin-top: 6px; font-size: 12px; cursor: default; }
+    .idea .more h4 { margin: 6px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+    .idea .more ul { margin: 0; padding-left: 16px; } .idea .more li { margin: 1px 0; }
+    .idea .more h4.pro { color: var(--pos); } .idea .more h4.con { color: var(--neg); }
+    .idea .kv { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-variant-numeric: tabular-nums; }
+    .idea .kv span:nth-child(odd) { color: var(--muted); }
+    .conv-high { color: var(--pos); } .conv-medium { color: var(--accent); } .conv-low { color: var(--warn); }
     /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
-    header { display: flex; align-items: baseline; gap: 8px; padding-right: 58px; min-height: 22px; user-select: none; }
+    header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding-right: 150px; min-height: 22px; user-select: none; }
     h1 { font-size: 13px; margin: 0; font-weight: 650; letter-spacing: 0.01em; }
     .sub { color: var(--muted); font-size: 11px; }
     .badge { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
@@ -27,6 +47,7 @@
       border-radius: 6px; cursor: pointer; }
     nav button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
     nav button .n { color: var(--muted); font-weight: 500; margin-left: 3px; }
+    @media (max-width: 400px) { nav button .n { display: none; } nav button { font-size: 11px; } }  /* six tabs in the default 340px widget */
     /* Rows reach 4px past the text on each side (margin: 0 -4px) so the hover highlight has room. The pane widens by the
        same 4px into the panel's padding, so those rows fit inside it and no sideways scrollbar appears unless needed. */
     .pane { overflow-y: auto; overflow-x: auto; flex: 1; min-height: 0; margin: 0 -4px; padding: 0 4px; }
@@ -210,6 +231,7 @@
       <button data-tab="picks" role="tab">Picks<span class="n" id="n-picks"></span></button>
       <button data-tab="investors" role="tab" title="Copy a fund: its 13F holdings from SEC EDGAR">Investors</button>
       <button data-tab="news" role="tab" title="Headlines for the stocks on the other tabs">News<span class="n" id="n-news"></span></button>
+      <button data-tab="ideas" role="tab" title="Opportunities the background analyst found">Ideas<span class="n" id="n-ideas"></span></button>
     </nav>
 
     <div class="pane" id="pane-activity">
@@ -261,6 +283,10 @@
       <div class="search-msg" id="news-msg" aria-live="polite"></div>
       <div class="filters" id="news-filters"></div>
       <div id="news" class="empty">Headlines load once the other tabs have stocks…</div>
+    </div>
+    <div class="pane" id="pane-ideas" hidden>
+      <div class="msg" id="ideas-status">Loading…</div>
+      <div id="ideas"></div>
     </div>
     <div class="pane" id="pane-simple" hidden><div id="simple" class="empty">Loading today's market in plain words…</div></div>
     <div class="detail" id="detail" hidden aria-live="polite"></div>
@@ -318,6 +344,108 @@ function openUrl(url) {
 // The native widget draws only the page, so the page carries the Open button the Übersicht widget used to add.
 if (nativeHost) $(".panel").insertAdjacentHTML("beforeend",
   `<button class="btn native-open" data-open="${esc(location.origin)}/" title="Open the full dashboard">Open ↗</button>`);
+// Ideas: cases from the background analyst (seasonality/analyst), opened in their own browser tab.
+$(".panel").insertAdjacentHTML("beforeend", `<button class="btn ideas-btn ${nativeHost || window.parent !== window ? "" : "alone"}"
+  id="ideas-btn" data-open="${esc(location.origin)}/ideas" title="Opportunities the background analyst found">💡 Ideas</button>`);
+const ideas = { data: null, open: null, full: {}, soon: null };
+const STYLE_NAME = { strength: "Buy strength", dip: "Buy the dip" };
+const atTime = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "–");
+const fix = (x, d = 1) => (isNum(x) ? x.toFixed(d) : "–");
+async function loadIdeas() {
+  try {
+    ideas.data = await (await fetch("/api/ideas")).json();
+  } catch { return; /* the server is restarting; try again next time */ }
+  const d = ideas.data, b = $("#ideas-btn");
+  b.textContent = d.open ? `💡 Ideas ${d.open}` : "💡 Ideas";
+  b.classList.toggle("new", d.new > 0);
+  b.title = d.new ? `${d.new} new case${d.new === 1 ? "" : "s"} from the background analyst` :
+    d.open ? `${d.open} open case${d.open === 1 ? "" : "s"} from the background analyst` : "The background analyst hasn't found a case yet";
+  $("#n-ideas").textContent = d.open || "";
+  renderIdeas();
+  clearTimeout(ideas.soon);
+  if (d.status.running) ideas.soon = setTimeout(loadIdeas, 5000);  // follow a scan in progress
+}
+function ideaMore(c) {
+  const w = c.writeup || {}, ev = c.evidence, sig = ev.signals, co = ev.company || {}, bal = ev.balance || {}, sec = ev.sec || {};
+  const li = (xs) => (xs || []).map((x) => `<li>${esc(x)}</li>`).join("");
+  const money = (x) => (isNum(x) ? `${x < 0 ? "-" : ""}$${(Math.abs(x) / 1e9).toFixed(1)}B` : "–");
+  const plus = (x) => (x > 0 ? "+" : "");
+  const kv = [
+    ["Price", fix(sig.price, 2)],
+    ["20-day outlook", isNum(sig.expected_20d) ? `${plus(sig.expected_20d)}${fix(sig.expected_20d)}%, ${fix(sig.prob_up_20d, 0)}% chance up` : "–"],
+    ["Analysts", isNum(co.target) ? `${esc(co.rating || "")} · target ${fix(co.target, 2)} (${plus(co.upside_pct)}${fix(co.upside_pct, 0)}%)` : "–"],
+    ["Revenue (SEC)", isNum(sec.revenue_yoy) ? `${plus(sec.revenue_yoy)}${fix(sec.revenue_yoy, 0)}% y/y to ${esc(sec.period_end || "")}` : "–"],
+    ["Net cash", money(bal.net_cash)], ["Free cash flow", money(bal.free_cashflow)],
+    ["Next results", ev.earnings_date ? esc(ev.earnings_date) : "–"],
+  ].map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
+  return `<h4 class="pro">For</h4><ul>${li(w.bull_case)}</ul><h4 class="con">Against</h4><ul>${li(w.risks)}</ul>
+    ${(w.watch || []).length ? `<h4>Watch</h4><ul>${li(w.watch)}</ul>` : ""}
+    <h4>Numbers</h4><div class="kv">${kv}</div>
+    <div class="actions"><button class="btn" data-open="${esc(location.origin)}/ideas#${esc(c.ticker)}">Full case ↗</button>
+      <button class="btn" data-open="${esc(location.origin)}/#${esc(c.ticker)}">Full analysis ↗</button></div>
+    <div class="sub">${(c.meta || {}).writer === "claude" ? "Written by Claude" : "Written by the rules"} · evidence ${atTime(ev.as_of)}.
+      Not investment advice.</div>`;
+}
+function ideaHtml(c) {
+  const open = ideas.open === c.ticker, full = ideas.full[c.ticker];
+  return `<div class="idea ${c.active ? "" : "ended"}" data-idea="${esc(c.ticker)}" role="button" tabindex="0" aria-expanded="${open}">
+    <div class="top">${c.active && !c.seen ? '<span class="dot" title="New"></span>' : ""}<span class="t">${esc(c.ticker)}</span>
+      <span class="nm">${esc(c.name)}</span>
+      ${c.conviction ? `<span class="badge conv-${esc(c.conviction)}">${esc(c.conviction)}</span>` : ""}
+      <span class="sub" title="Score (a case needs ${ideas.data.status.qualify})">${fix(c.score)}</span></div>
+    <div class="hl">${esc(c.headline || "")}</div>
+    <div class="sub">${STYLE_NAME[c.style] || ""} · ${c.active ? `since ${atTime(c.first_seen)}` : `ended: ${esc(c.end_reason || "")}`}</div>
+    ${open ? `<div class="th">${esc((full?.writeup || {}).thesis || "")}</div><div class="more">${full ? ideaMore(full) : "Loading…"}</div>` : ""}
+  </div>`;
+}
+function renderIdeas() {
+  const d = ideas.data;
+  if (!d) return;
+  const s = d.status;
+  $("#ideas-status").innerHTML = !s.enabled ? "The background analyst is off (ANALYST=off)." :
+    `${s.running ? "<b>Scanning now…</b>" : `Last scan ${atTime(s.last_run)}${s.next_run ? `, next ${atTime(s.next_run)}` : ""}`}
+     ${s.last_scan ? `· ${s.last_scan.candidates} stocks screened` : ""}
+     ${s.claude_configured ? `· Claude ${s.calls_today}/${s.daily_cap} today` : "· written by the rules"}
+     <button class="btn" id="ideas-run" ${s.running ? "disabled" : ""} style="margin-left:4px">Scan now</button>`;
+  const open = d.cases.filter((c) => c.active), ended = d.cases.filter((c) => !c.active);
+  $("#ideas").innerHTML = (open.length ? open.map(ideaHtml).join("") :
+    `<div class="empty">No open cases. The analyst re-screens about ${s.last_scan ? s.last_scan.candidates : 90} stocks every 30 minutes
+      while the market trades; a case appears when one passes every rule.</div>`)
+    + (ended.length ? `<div class="sub" style="margin-top:8px">Ended</div>${ended.map(ideaHtml).join("")}` : "");
+}
+async function toggleIdea(t) {
+  ideas.open = ideas.open === t ? null : t;
+  renderIdeas();
+  if (!ideas.open || ideas.full[t]) return;
+  try {
+    ideas.full[t] = await (await fetch(`/api/ideas/${encodeURIComponent(t)}`)).json();
+  } catch { return; }
+  const s = ideas.data.cases.find((c) => c.ticker === t);
+  if (s && s.active && !s.seen) {  // opening a case marks it read, as on the Ideas page
+    s.seen = true;
+    ideas.data.new = Math.max(0, ideas.data.new - 1);
+    $("#ideas-btn").classList.toggle("new", ideas.data.new > 0);
+    fetch("/api/ideas/seen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tickers: [t] }) });
+  }
+  renderIdeas();
+}
+$("#pane-ideas").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-open]") || e.target.closest(".more")) return;  // links are handled globally; the text stays selectable
+  if (e.target.id === "ideas-run") {
+    e.target.disabled = true;
+    await fetch("/api/ideas/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).catch(() => {});
+    setTimeout(loadIdeas, 1500);
+    return;
+  }
+  const card = e.target.closest("[data-idea]");
+  if (card) toggleIdea(card.dataset.idea);
+});
+$("#pane-ideas").addEventListener("keydown", (e) => {
+  const card = e.key === "Enter" && e.target.closest("[data-idea]");
+  if (card) { e.preventDefault(); toggleIdea(card.dataset.idea); }
+});
+loadIdeas();
+setInterval(() => { ideas.full = {}; loadIdeas(); }, 2 * 60 * 1000);
 // While the desktop widget's window isn't focused, macOS doesn't deliver scrolls or clicks into this frame, so the
 // widget catches them on a cover above the frame and passes them in here (see macos/stock-seasonality.jsx).
 // Coordinates are already relative to this frame. Only messages from the page that embeds us are accepted.
@@ -354,7 +482,8 @@ document.addEventListener("keydown", (e) => {
 let tab = store.get("widgetTab", "activity");
 let simpleMode = store.get("widgetMode", "pro") === "simple";
 const SOURCES = { activity: "Yahoo most active / gainers / losers", hedge: "21 leveraged ETFs", picks: "Bullish-plan score ≥ 2",
-                  investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance news for the stocks on the other tabs" };
+                  investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance news for the stocks on the other tabs",
+                  ideas: "The background analyst: pick rules, SEC filings, balance sheet, analysts and news" };
 function showTab(t) {
   if (!SOURCES[t]) t = "activity";
   tab = t;
@@ -367,6 +496,7 @@ function showTab(t) {
   $("#updated").textContent = stamp[which] ? `updated ${stamp[which]}` : "";
   renderDetail();
   if (t === "news") loadNews();
+  if (t === "ideas") loadIdeas();
 }
 $$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 

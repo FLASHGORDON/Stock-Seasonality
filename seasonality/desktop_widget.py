@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 
 W, H, MARGIN, TOP = 340, 680, 22, 36      # default size and top-right placement, as in the Übersicht widget
 MIN_W, MIN_H = 280, 320
-HANDLE, OPEN_W, GRIP, RADIUS = 34, 72, 16, 14
+HANDLE, OPEN_W, GRIP, RADIUS = 34, 160, 16, 14   # OPEN_W: header space left clickable for Ideas and Open
 BRIDGE = "stockSeasonality"               # window.webkit.messageHandlers.stockSeasonality in widget.html
 
 # AppKit constants (numeric, so this module needs only the Cocoa and WebKit bindings)

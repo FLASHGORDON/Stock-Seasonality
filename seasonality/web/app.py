@@ -512,6 +512,57 @@ def chart(symbol: str):
     return jsonify(clean(N.chart(symbol, rng)))
 
 
+@app.get("/ideas")
+def ideas_page():
+    """The background analyst's cases, opened in its own tab from the widget's Ideas button or the dashboard."""
+    return app.send_static_file("ideas.html")
+
+
+@app.get("/api/ideas")
+def ideas():
+    """Every case (open ones first) with the analyst's status. `new` = open cases you haven't opened yet."""
+    from seasonality.analyst import runner as AN
+    a = AN.get()
+    cases = a.summaries()
+    return jsonify(clean({"status": a.status(), "cases": cases,
+                          "new": sum(1 for c in cases if c["active"] and not c["seen"]),
+                          "open": sum(1 for c in cases if c["active"])}))
+
+
+@app.get("/api/ideas/<ticker>")
+def idea(ticker: str):
+    from seasonality.analyst import runner as AN
+    c = AN.get().store.cases().get(_ticker_arg(ticker))
+    if c is None:
+        abort(404, f"No case for {ticker}")
+    return jsonify(clean(c))
+
+
+@app.post("/api/ideas/seen")
+def ideas_seen():
+    """Mark cases as read: {"tickers": [...]}, or every case when tickers is left out."""
+    from seasonality.analyst import runner as AN
+    body = _json_body()
+    tickers = body.get("tickers") if isinstance(body, dict) else None
+    if tickers is not None and not (isinstance(tickers, list) and all(isinstance(t, str) for t in tickers)):
+        abort(400, "tickers must be a list of strings")
+    return jsonify({"marked": AN.get().store.mark_seen([t.upper() for t in tickers] if tickers is not None else None)})
+
+
+@app.post("/api/ideas/run")
+def ideas_run():
+    """Scan now instead of waiting for the schedule. Only from this Mac, since a scan can spend Claude calls."""
+    from seasonality.analyst import runner as AN
+    _local_only()
+    _json_body()
+    if not AN.enabled():
+        abort(422, "The analyst is turned off (ANALYST=off).")
+    a = AN.get()
+    a.start()
+    a.run_now()
+    return jsonify({"started": True})
+
+
 @app.get("/widget")
 def widget():
     """Compact panel for the macOS desktop widget (Übersicht) or any small browser window."""
@@ -710,6 +761,12 @@ def lan_ip() -> str:
         s.close()
 
 
+def start_background() -> None:
+    """Work the server does on its own between requests: the background analyst (seasonality/analyst)."""
+    from seasonality.analyst import runner as AN
+    AN.start()
+
+
 def serve(host: str = "0.0.0.0", port: int = 8050) -> None:
     from waitress import serve as waitress_serve
 
@@ -717,4 +774,5 @@ def serve(host: str = "0.0.0.0", port: int = 8050) -> None:
     if host == "0.0.0.0":
         print(f"  other devices:  http://{lan_ip()}:{port}  (same Wi-Fi/network)")
     print("Press Ctrl+C to stop.")
+    start_background()
     waitress_serve(app, host=host, port=port, threads=8)

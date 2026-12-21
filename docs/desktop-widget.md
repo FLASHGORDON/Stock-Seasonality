@@ -1,0 +1,59 @@
+[← README](../README.md)
+
+# macOS desktop widget
+
+```bash
+macos/install.sh      # once; safe to re-run
+macos/uninstall.sh    # undo
+```
+
+This starts Stock Seasonality at login and keeps it running: a LaunchAgent
+(`~/Library/LaunchAgents/com.stockseasonality.app.plist`) runs the menu-bar app, which serves the dashboard on
+**http://127.0.0.1:8060** (this Mac only, reading `.env` like the terminal does) and draws the desktop widget. If it
+crashes, it's started again within 30 seconds. **Quit** from its menu stops it until the next login. Only one copy
+runs at a time. No browser opens at start: the dashboard is under **Open Dashboard** in the menu. The log is
+`~/Library/Logs/Stock Seasonality.log`. After changing the code:
+
+```bash
+launchctl kickstart -k gui/$(id -u)/com.stockseasonality.app
+```
+
+The install script also removes the older setup if it finds it: the server-only login job
+(`com.stockseasonality.dashboard`), the Übersicht widget and Übersicht's login item. **Start at Login** in the menu
+writes or removes the same LaunchAgent, from the installed app or from the source tree.
+
+**The widget** is drawn by the app itself (`seasonality/desktop_widget.py`): the `/widget` page in a borderless panel
+just above the desktop icons, on every Space. Buttons, links and scrolling work on the first click while another app is
+active, and that app stays active. Hover highlights show too. Clicking into a search box gives the widget the keyboard
+without switching apps. Drag the header to move it (double-click: back to the top right), and drag the bottom-right
+corner to resize it (double-click: default size). **Show Desktop Widget**, **Keep Widget Above Windows** and **Reload
+Desktop Widget** are in the menu. Position, size and those choices are kept in `desktop_widget.json`.
+
+**Übersicht (older, optional).** *Use the Übersicht Widget Instead…* in the menu puts the same page in Übersicht.
+Übersicht is a background app, so macOS doesn't pass it clicks until it has been activated; that version activates
+Übersicht when you hover over the widget for a moment.
+
+It has six tabs, and it remembers the last one you opened:
+
+- **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. A green ▲ marks a stock moving
+  up and a red ▼ one moving down. The list is picked from the regular session; in pre-market (04:00–09:30 ET) and after
+  hours (16:00–20:00 ET) each row also shows Yahoo's latest extended-hours price, change vs the close, and the time of that
+  trade, so you can tell whether quotes are still coming in. Refreshes every minute during all of those hours. Filters
+  switch between Hot, All, Gainers, Losers and stocks tradable on Trading 212.
+- **Overnight:** the hot leveraged ETFs (amber dot = tonight's pick, green ring = passes every check), risk on/off, tonight's plan, open overnight trades with *Sell today* flags, and the
+  backtest result. **▶ Execute (paper)** and **Sell due** run the strategy in your Trading 212 Practice account, using the
+  budget and pick count last set on the dashboard (default $1,000, 2 picks).
+- **Picks:** search (stocks, currencies, commodities), your saved stocks, and the favorable picks in either style.
+  The detail panel shows each check, the SEC numbers and red flags, and a **Paper buy** button.
+- **Investors:** search a fund, see its 13F holdings and changes, and score them with your rules.
+- **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings.
+- **Ideas:** the cases the [background analyst](ideas.md) has open. Click one to expand the case for and against, what
+  to watch and the key numbers; **Full case ↗** opens it on the Ideas page. **Scan now** runs a scan straight away.
+
+⚙ **Settings** in the footer opens the keys, SEC contact and trading limits page. Seasonality heatmaps, scan groups, PDF reports
+and Ask Claude stay in the dashboard (**Full analysis ↗**).
+
+**Moving it:** drag the widget by its header (the title row) to put it anywhere on screen. It keeps that position across
+restarts, and double-clicking the header puts it back at the top right. **Open ↗** opens the full dashboard, and **💡 Ideas** next to it opens the
+[Ideas page](ideas.md) in its own browser tab (it turns blue when there's a case you haven't opened). The same panel
+is at `http://127.0.0.1:8060/widget` if you'd rather keep it in a small browser window.

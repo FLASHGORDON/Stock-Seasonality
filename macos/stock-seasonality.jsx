@@ -204,7 +204,7 @@ const panel = (p) => ({
   background: "rgba(22,22,24,0.55)",
 });
 const handle = {
-  position: "absolute", top: 0, left: 0, right: 64, height: HANDLE, cursor: "grab", zIndex: 2,
+  position: "absolute", top: 0, left: 0, right: 160, height: HANDLE, cursor: "grab", zIndex: 2,
 };
 // Bottom-right corner grip: two short diagonal strokes, drawn above the iframe.
 const grip = {
