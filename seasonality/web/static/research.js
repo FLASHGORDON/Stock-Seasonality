@@ -150,7 +150,7 @@ async function loadNews(sym, name) {
         ${it.symbols.filter((s) => s !== sym).slice(0, 4).map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         ${it.summary ? `<div class="small">${esc(it.summary.slice(0, 240))}${it.summary.length > 240 ? "…" : ""}</div>` : ""}
         <button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false" style="margin-top:4px">Read ▾</button>
-        <div class="article small" hidden></div></li>`).join("");
+        <div class="article" hidden></div></li>`).join("");
     out.innerHTML = `<div class="card"><div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2>
         <div class="sub">Yahoo Finance headlines · updated ${esc(n.updated)}</div></div>
         <div class="row"><button class="secondary" data-pick="${esc(sym)}">Check it in Stock picks</button>
@@ -176,7 +176,7 @@ async function toggleArticle(btn) {
   }
   box.dataset.loaded = a.status === "ok" ? "1" : "";
   box.innerHTML = a.status === "ok"
-    ? `<p style="margin:6px 0;line-height:1.55;max-width:75ch">${esc(a.text)}</p>
+    ? `<p style="margin:8px 0;font-size:15px;line-height:1.6;max-width:72ch">${esc(a.text)}</p>
        <p class="legend-note">${a.words} words${a.truncated ? ", the opening of the story" : ""} · <a href="${esc(a.url)}" target="_blank" rel="noopener">Continue at the source ↗</a></p>`
     : `<p class="legend-note">${esc(a.reason || "Couldn't read this one")}. <a href="${esc(btn.dataset.read)}" target="_blank" rel="noopener">Open it at the source ↗</a></p>`;
 }
