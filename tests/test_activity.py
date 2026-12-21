@@ -1,5 +1,5 @@
 """Offline tests for activity-based hot stocks (no network)."""
-from seasonality import activity as AC
+from seasonality.market import activity as AC
 
 
 def q(sym, price, chg, vol, avg, cap=50e9, kind="EQUITY", src="Most active"):
@@ -55,7 +55,7 @@ def test_extended_hours_quote_only_when_newer_than_close():
 
 def test_market_clock_extended_sessions():
     from datetime import datetime
-    from seasonality import hedge as H
+    from seasonality.strategies import hedge as H
     at = lambda h, m, d=17: H.market_clock(datetime(2026, 12, d, h, m, tzinfo=H.ET))["ext_session"]  # Thu 17 Dec 2026
     assert at(5, 0) == "pre" and at(3, 59) is None and at(10, 0) is None
     assert at(16, 0) == "post" and at(19, 59) == "post" and at(20, 0) is None

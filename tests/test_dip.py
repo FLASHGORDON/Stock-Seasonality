@@ -2,9 +2,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from seasonality import analysis as A
-from seasonality import picks as P
-from seasonality.strategy import dip_checks
+from seasonality.analysis import seasonal as A
+from seasonality.strategies import picks as P
+from seasonality.analysis.strategy import dip_checks
 
 MONTH = 3  # score as of March
 

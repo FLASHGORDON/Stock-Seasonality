@@ -96,7 +96,7 @@ There is no login, so anyone on your network can open it. Only run it on network
 ## Stock picks + Trading 212 paper trading
 
 The **Stock picks** tab (and `main.py picks`) ranks ~60 US large caps (the built-in groups, the extra names in
-`PICK_EXTRAS` in `universe.py`, any tickers you add, and your paper holdings). It keeps only stocks you can trade on
+`PICK_EXTRAS` in `seasonality/market/universe.py`, any tickers you add, and your paper holdings). It keeps only stocks you can trade on
 Trading 212 and scores each one with the same four checks as the Bullish plan: 20-day outlook, trend, this month's
 seasonality and RSI. A score of 2 or more is **Favorable**, the same rule the plan card uses. Each row shows the 20-day
 expected move, chance of a gain, target, risk level and the best entry date in the next 45 days.
@@ -113,21 +113,33 @@ expected move, chance of a gain, target, risk level and the best entry date in t
   It's **Favorable** when the stock is above its 200-day average, down at least 5% (and no more than 20%), and scores
   2.5 or more, so RSI or seasonality has to agree. Anything below its 200-day average is Unfavorable.
 
+  **Fundamentals check (SEC):** a dip is only worth buying if the business isn't breaking. For each dip that passes the
+  price checks, and for every stock you search, the app reads the company's latest 10-Q/10-K numbers and 8-K filings from
+  SEC EDGAR (code adapted from the trader-skill pack's *analyst* and *news* skills, in `seasonality/sec/`):
+  - an 8-K red flag in the last 120 days (item 1.03 bankruptcy, 1.05 cybersecurity incident, 2.06 impairment, 3.01
+    delisting notice, 4.02 restatement) makes it Unfavorable
+  - operating margin down more than 5 points on a year ago, or revenue and EPS both shrinking: −1, and Favorable drops to Mixed
+  - revenue growing: +0.5
+
+  SEC asks every program to send a name and email with its requests: enter yours once under ⚙ **Settings → SEC contact**.
+  Without it the check says "not checked" and the dip verdict uses prices alone. ETFs, currencies and futures are skipped.
+
 The table, the verdicts, the search result and *Paper buy top N* all follow the chosen style. **Compare styles
 (backtest)** (or `picks --backtest`) re-scores every stock every 10 trading days over the last two years, using only
 data known on each date. It then shows how the Favorable picks of each style did over the next 20 trading days, against
 simply holding every stock. The signals overlap and the list is today's large caps, so treat small differences as noise.
-The desktop widget's Picks tab still uses Buy strength.
+The desktop widget's Picks tab has the same style switch and *Compare styles*.
 
 **Search a stock** (the box under *Find picks*) takes a ticker or company name and scores just that stock with the same
-checks, in a few seconds. It tells you whether it's Favorable to buy now, why (each check), and where it would rank in the
+checks, in a few seconds. It also takes currencies and commodities in plain words: `GBP to INR`, `gbpinr` or `GBP/INR`
+(→ `GBPINR=X`), `gold` (→ `GC=F`), `silver`, `oil`, `brent`, `natural gas`, `copper`, `bitcoin`, or any Yahoo symbol. It tells you whether it's Favorable to buy now, why (each check), and where it would rank in the
 current picks. **Add to my list** saves it (up to 20 tickers) in `cache/my_picks.json`, so the dashboard and the desktop
 widget share one list: it's included, marked ★, every time the picks are ranked. Remove it with the × on its chip.
 The widget's **Picks** tab has the same search box. The result shows under *Search result · not saved yet* with its
 verdict (click it for the checks); **＋** saves it under *Your stocks*, and **×** on a saved stock removes it. The widget
 remembers your last search, and your saved stocks show as soon as it opens.
 
-**Only paper trading is supported.** The client in `seasonality/trading212.py` only knows the demo server
+**Only paper trading is supported.** The client in `seasonality/broker/trading212.py` only knows the demo server
 (`https://demo.trading212.com/api/v0`), and the live URL isn't in the code.
 
 1. In the Trading 212 app, switch to **Practice** mode, open Settings → API (Beta) and generate a key with the
@@ -144,7 +156,24 @@ remembers your last search, and your saved stocks show as soon as it opens.
 With a key set, the tab shows your paper cash, positions (each with what the analysis says about it now), and pending
 orders. **Paper buy** places a market order for *budget ÷ price* shares, rounded down to 0.01. **Paper buy top N** buys
 the five best favorable picks you don't already hold. **Sell all** and **Cancel** work on positions and orders, and every
-order asks you to confirm first. Orders placed while the US market is closed are queued for the open. Without a key,
+order asks you to confirm first (in the widget: click once to arm the button, again within 6 seconds to send).
+
+**Order limits** (rules adapted from the trader-skill pack's *risk* skill) check every buy from the dashboard, the widget,
+`picks --buy` and the Overnight strategy before it reaches Trading 212, and block it with the reason if it breaks one.
+Set them in ⚙ **Settings → Trading limits** (saved in `limits.json`):
+
+| Limit | Default |
+|---|---|
+| Largest single buy (account currency) | 2,500 |
+| Largest position after the buy | 25% of the account |
+| Cash to keep after every buy | 10% of the account |
+| Buys per day (New York trading day) | 20 |
+| One buy of the same stock per day | on |
+| Never buy these tickers | none |
+
+Prices are converted to the account currency (pence for London ETPs). Pending orders count as filled, so queuing several
+orders can't get round the limits. Sells are never blocked, so you can always get out, and selling more than you hold
+(going short) is refused. The account card shows the limits and how many buys are left today. Orders placed while the US market is closed are queued for the open. Without a key,
 picks still work, but they aren't filtered by Trading 212 availability and orders are disabled.
 
 ```bash
@@ -157,6 +186,34 @@ The order endpoints only accept JSON, so other websites can't submit orders thro
 network who can open the dashboard can still place *paper* orders, so use `--host 127.0.0.1` on networks you don't trust.
 The instrument list is cached in `cache/t212_instruments.json` for a day, because Trading 212 only allows that call
 once every 50 seconds.
+
+## Investors: copy a fund (13F)
+
+The **Investors** tab (and the widget's Investors tab) uses the trader-skill pack's *copycat* reader. Search a fund or a
+person (Berkshire, Buffett, Pershing Square, Ackman, Bridgewater, ARK, Scion…). Famous names come from a bundled list,
+and anything else is searched on SEC EDGAR. Pick the filer to see its latest **13F-HR**:
+- the US-listed stocks it held at the end of the last quarter, as a share of the filing, with share classes combined
+- what's New, Sold out, Added and Trimmed since the quarter before
+
+**Score with my picks rules** runs the top 30 through both pick styles. Click a holding to check it, or add it to your list.
+
+A 13F is up to 45 days late and only covers US long positions (no shorts, cash or foreign shares). When a fund switches
+to 13F-NT notices (another manager reports for it, as Pershing Square did in 2026), the page says the portfolio is out
+of date. Needs your SEC contact in Settings.
+
+## News
+
+The **News** tab takes any stock, currency or commodity (same search as the picks). It shows Yahoo Finance headlines and,
+for companies, their 8-K filings from the last 120 days, with red flags marked and the revenue/EPS trend. The widget's
+News tab shows headlines for every stock on its other tabs, filterable by tab or ticker, and has the same search box.
+
+**Read ▾** under a headline (dashboard and widget, including the widget's detail panel) expands it in place with the
+story's opening 300–400 words, cut at a sentence end, and a link to continue at the source. The app fetches the page
+once, like an ordinary browser visit, and keeps the text for 6 hours (`seasonality/market/articles.py`). It reads the
+article from the page's schema.org data, else its `<article>` paragraphs, else the largest block of paragraphs, and drops
+menus, footers and newsletter or affiliate boilerplate. Paywalled pages and sites that refuse automated requests are not
+worked around: those show "Only a teaser is public" or the site's refusal, plus the link. Only public web addresses are
+fetched, so the server can't be used to reach this Mac or your network.
 
 ## Hot stocks: where today's volume is going
 
@@ -175,7 +232,7 @@ ranks them by:
 - whether it's tradable on Trading 212
 
 You can filter to gainers, losers, hot only or Trading 212 only, and click a row to analyze the stock. The list refreshes
-every minute during US hours. The code is in `seasonality/activity.py`.
+every minute during US hours. The code is in `seasonality/market/activity.py`.
 
 ## Overnight: one-night leveraged ETF trades
 
@@ -184,7 +241,7 @@ sells the next trading day. A position is never held longer than one night.
 
 **What it scans:** 21 US leveraged ETFs. Single stocks at 2x: NVDL, TSLL, MSTU, CONL, AMDL, PLTU, AAPU, MSFU, AMZU,
 GGLL, METU, AVGX, MUU, NFXL. Indexes and sectors at 3x: TQQQ, UPRO, SOXL, TECL, TNA, FAS, LABU. The list is in
-`UNIVERSE` in `seasonality/hedge.py`.
+`UNIVERSE` in `seasonality/strategies/hedge.py`.
 
 **How it picks:**
 
@@ -261,15 +318,23 @@ This sets up three things:
 - **Übersicht:** a free desktop-widget app, installed with Homebrew and added to Login Items.
 - **The widget:** `macos/stock-seasonality.jsx`, copied into Übersicht's widgets folder.
 
-The widget sits on the desktop, behind your windows. It has three tabs, and it remembers the last one you opened:
+The widget sits on the desktop, behind your windows. It has five tabs, and it remembers the last one you opened:
 
 - **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. A green ▲ marks a stock moving
   up and a red ▼ one moving down. The list is picked from the regular session; in pre-market (04:00–09:30 ET) and after
   hours (16:00–20:00 ET) each row also shows Yahoo's latest extended-hours price, change vs the close, and the time of that
-  trade, so you can tell whether quotes are still coming in. Refreshes every minute during all of those hours.
+  trade, so you can tell whether quotes are still coming in. Refreshes every minute during all of those hours. Filters
+  switch between Hot, All, Gainers, Losers and stocks tradable on Trading 212.
 - **Overnight:** the hot leveraged ETFs (amber dot = tonight's pick, green ring = passes every check), risk on/off, tonight's plan, open overnight trades with *Sell today* flags, and the
-  backtest result.
-- **Picks:** the favorable seasonality picks.
+  backtest result. **▶ Execute (paper)** and **Sell due** run the strategy in your Trading 212 Practice account, using the
+  budget and pick count last set on the dashboard (default $1,000, 2 picks).
+- **Picks:** search (stocks, currencies, commodities), your saved stocks, and the favorable picks in either style.
+  The detail panel shows each check, the SEC numbers and red flags, and a **Paper buy** button.
+- **Investors:** search a fund, see its 13F holdings and changes, and score them with your rules.
+- **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings.
+
+⚙ **Settings** in the footer opens the keys, SEC contact and trading limits page. Charts, scan groups, PDF reports and
+Ask Claude stay in the dashboard (**Full analysis ↗**).
 
 **Moving it:** drag the widget by its header (the title row) to put it anywhere on screen. It keeps that position across
 restarts, and double-clicking the header puts it back at the top right. **Open ↗** opens the full dashboard. The same panel
@@ -297,8 +362,10 @@ uv run main.py universe              # list built-in tickers
 Options: `--years N` (default 5), `--no-backtest` (faster), `--no-pdf`, `-v` (progress logs).
 PDFs are written to `reports/`.
 
-Every run downloads fresh prices. `analyze` refreshes the target plus the Mag 7, related stocks
-(same group or sector), SPY, QQQ and VIX. `cache/` is used only if a download fails.
+Every run gets fresh prices, but only the last two weeks are downloaded: the rest of each ticker's five years is kept in
+`cache/prices_*.csv` (and in memory while the server runs) and rescaled when Yahoo re-adjusts for a dividend or split.
+FRED macro data is kept for 6 hours. `analyze` refreshes the target plus the Mag 7, related stocks
+(same group or sector), SPY, QQQ and VIX. If a download fails, the kept prices are used as they are.
 
 ## Ticker universe
 
@@ -309,7 +376,7 @@ Every run downloads fresh prices. `analyze` refreshes the target plus the Mag 7,
 | Mega caps | AVGO BRK-B JPM LLY V MA WMT COST XOM UNH ORCL NFLX |
 | Benchmarks | SPY QQQ (+ ^VIX) |
 
-Edit `seasonality/universe.py` to change them. `analyze` works for any Yahoo symbol, not just these.
+Edit `seasonality/market/universe.py` to change them. `analyze` works for any Yahoo symbol, not just these.
 
 ## What the stock report contains
 
@@ -350,27 +417,36 @@ October), so the backtest never uses figures before they were published.
 ## Layout
 
 ```
-main.py                    entry point
-seasonality/desktop.py     macOS menu-bar app (entry point of Stock Seasonality.app)
-seasonality/paths.py       where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
-seasonality/settings.py    API keys in .env, behind the dashboard's Settings page
-seasonality/universe.py    ticker groups, lookup/search/confirm
-seasonality/data.py        yfinance prices + earnings dates
-seasonality/macro.py       FRED series, regimes, FOMC/CPI/opex calendar
-seasonality/analysis.py    seasonality, yearly view, trend state, macro & event studies
-seasonality/forecast.py    outlook, backtest, entry curve
-seasonality/charts.py      matplotlib charts
-seasonality/report.py      PDF reports + summary text
-seasonality/pipeline.py    fetch + run everything
-seasonality/strategy.py    bullish / bearish plan (shared scoring used by picks)
-seasonality/picks.py       stock picks ranking + paper buys
-seasonality/hedge.py       hedge tab: leveraged ETF overnight picks, backtest, T212 ETP mapping
-seasonality/activity.py    hot stocks tab: most-active/gainers/losers ranked by relative volume
-seasonality/trading212.py  Trading 212 Practice (demo) API client
-seasonality/web.py         Flask API + server (main.py serve)
-seasonality/static/        dashboard frontend (Chart.js vendored, works offline on the LAN); widget.html = compact panel
-macos/                     desktop widget (Übersicht) + login server installer; build_app.sh + app/ = the Mac app
-tests/                     offline tests (synthetic data): uv run pytest
+main.py                         entry point (terminal and dashboard server)
+seasonality/
+  cli.py                        terminal commands (main.py analyze / scan / picks / serve ...)
+  desktop.py                    macOS menu-bar app (entry point of Stock Seasonality.app)
+  config/     paths.py          where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
+              settings.py       API keys and SEC contact in .env, behind the Settings page
+  market/     prices.py         yfinance prices (only recent bars downloaded; history kept) + earnings dates
+              articles.py       a news story's opening 300-400 words, for the expandable headlines
+              macro.py          FRED series, regimes, FOMC/CPI/opex calendar
+              universe.py       ticker groups, lookup/search, currency and commodity aliases
+              news.py           Yahoo Finance headlines
+              activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
+  sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
+              edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)
+  analysis/   seasonal.py       seasonality, yearly view, trend state, RSI, macro & event studies
+              forecast.py       outlook, backtest, entry curve
+              strategy.py       bullish / bearish plan, buy-strength and buy-the-dip scoring
+              pipeline.py       fetch + run everything for a stock or a group
+  reports/    charts.py         matplotlib charts
+              pdf.py            PDF reports + summary text
+  strategies/ picks.py          stock picks ranking, style backtest, paper buys
+              hedge.py          Overnight: leveraged-ETF one-night picks, backtest, T212 ETP mapping
+  broker/     trading212.py     Trading 212 Practice (demo) API client
+              risk.py           order limits checked before every buy
+  web/        app.py            Flask API + server (main.py serve)
+              simple.py         Simple view (plain words), ask.py = Ask Claude
+              static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
+                                settings.html; Chart.js vendored, works offline on the LAN
+macos/                          desktop widget (Übersicht) + login server installer; build_app.sh + app/ = the Mac app
+tests/                          offline tests (synthetic data and recorded SEC fixtures): uv run pytest
 ```
 
-FOMC dates are hard-coded in `macro.py` through Dec 2026. Add each new year's dates from federalreserve.gov.
+FOMC dates are hard-coded in `seasonality/market/macro.py` through Dec 2026. Add each new year's dates from federalreserve.gov.

@@ -1,0 +1,1216 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stock Seasonality · widget</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f3f2ee; --ink-2: #bdbbb4; --muted: #8a8880; --line: rgba(255, 255, 255, 0.09);
+      --pos: #4cc76a; --neg: #ff6b6a; --warn: #fab219; --chip: rgba(255, 255, 255, 0.07); --accent: #5b9cf0;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; background: transparent; height: 100%; }
+    body { font: 12.5px/1.4 system-ui, -apple-system, "SF Pro Text", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+    .panel { background: rgba(22, 22, 24, 0.72); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 10px;
+      height: 100%; display: flex; flex-direction: column; }
+    /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
+    header { display: flex; align-items: baseline; gap: 8px; padding-right: 58px; min-height: 22px; user-select: none; }
+    h1 { font-size: 13px; margin: 0; font-weight: 650; letter-spacing: 0.01em; }
+    .sub { color: var(--muted); font-size: 11px; }
+    .badge { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 99px; background: var(--chip); white-space: nowrap; }
+    .badge.on { color: var(--pos); } .badge.off { color: var(--neg); }
+    nav { display: flex; gap: 2px; margin: 8px 0 2px; background: var(--chip); border-radius: 8px; padding: 2px; }
+    nav button { flex: 1; border: 0; background: none; color: var(--ink-2); font: 600 11.5px system-ui; padding: 4px 0;
+      border-radius: 6px; cursor: pointer; }
+    nav button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
+    nav button .n { color: var(--muted); font-weight: 500; margin-left: 3px; }
+    /* Rows reach 4px past the text on each side (margin: 0 -4px) so the hover highlight has room. The pane widens by the
+       same 4px into the panel's padding, so those rows fit inside it and no sideways scrollbar appears unless needed. */
+    .pane { overflow-y: auto; overflow-x: auto; flex: 1; min-height: 0; margin: 0 -4px; padding: 0 4px; }
+    section { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 7px; }
+    section:first-child { border-top: 0; margin-top: 4px; }
+    h2 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 5px; font-weight: 600; }
+    .row { display: grid; grid-template-columns: 16px 1fr auto 56px; gap: 6px; align-items: baseline; padding: 2px 4px; margin: 0 -4px;
+      border-radius: 5px; }
+    .row.act { grid-template-columns: 16px 1fr auto 52px 40px; }
+    .row[data-sym] { cursor: pointer; }
+    .row[data-sym]:hover { background: rgba(255, 255, 255, 0.05); }
+    .row[data-sym]:focus-visible { outline: 1px solid var(--accent); }
+    .row.sel, .row.sel:hover { background: rgba(91, 156, 240, 0.2); }
+    .row .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row .t small { font-weight: 400; color: var(--muted); margin-left: 4px; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .pos { color: var(--pos); } .neg { color: var(--neg); }
+    .star { color: var(--warn); }
+    /* Row marks: a small triangle for direction, dots for Overnight status (no emoji). */
+    .dir { font-size: 9px; line-height: 1; }
+    .mark { display: inline-block; width: 6px; height: 6px; border-radius: 50%; vertical-align: 1px; }
+    .mark.pick { background: var(--warn); } .mark.hot { box-shadow: inset 0 0 0 1.5px var(--pos); }
+    .mark.good { background: var(--pos); } .mark.mixed { background: var(--warn); } .mark.bad { background: var(--neg); }
+    /* Picks search */
+    .search { display: flex; gap: 6px; }
+    .search input { flex: 1; min-width: 0; height: 24px; border: 1px solid var(--line); border-radius: 7px; padding: 0 8px;
+      background: rgba(255, 255, 255, 0.06); color: var(--ink); font: 12px system-ui; }
+    .search input:focus { outline: 1px solid var(--accent); outline-offset: 0; }
+    .search-msg { margin-top: 4px; font-size: 11px; color: var(--muted); }
+    .search-msg .alt { border: 0; background: var(--chip); color: var(--ink-2); border-radius: 6px; padding: 1px 6px; margin: 2px 3px 0 0;
+      font: 11px system-ui; cursor: pointer; }
+    .search-msg .alt:hover { color: var(--ink); }
+    /* Rows you can add or remove: one more column for the button */
+    .row.own { grid-template-columns: 16px 1fr auto 56px 24px; }
+    .icon { border: 0; background: var(--chip); color: var(--ink-2); border-radius: 6px; width: 22px; height: 18px; padding: 0;
+      font: 600 12px/18px system-ui; cursor: pointer; justify-self: end; }
+    .icon:hover { background: rgba(255, 255, 255, 0.18); color: var(--ink); }
+    .icon.add { color: var(--accent); } .icon.del:hover { color: var(--neg); }
+    .icon:disabled { opacity: 0.4; cursor: default; }
+    /* Pre-market / after-hours quote under an Activity row. */
+    .row .ext { grid-column: 2 / -1; font-size: 10.5px; color: var(--muted); margin-top: -1px; font-variant-numeric: tabular-nums; }
+    .row .ext b { font-weight: 600; color: var(--ink-2); }
+    .rv { color: var(--ink-2); } .rv.hi { color: var(--warn); font-weight: 600; }
+    .flash-up { animation: fu 1.2s ease-out; } .flash-down { animation: fd 1.2s ease-out; }
+    @keyframes fu { from { background: rgba(76, 199, 106, 0.28); } } @keyframes fd { from { background: rgba(255, 107, 106, 0.28); } }
+    .plan { color: var(--ink-2); }
+    .plan b { color: var(--ink); }
+    .trade { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; padding: 2px 0; }
+    .due { color: var(--warn); font-weight: 600; }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 5px 0 1px; }
+    .chip { background: var(--chip); border-radius: 7px; padding: 1px 7px; font-size: 11px; color: var(--ink-2); }
+    .chip.warn { color: var(--warn); } .chip.good { color: var(--pos); } .chip.neg { color: var(--neg); }
+    footer { color: var(--muted); font-size: 10.5px; margin-top: 8px; padding-right: 10px; display: flex; justify-content: space-between; gap: 8px; }
+    .empty { color: var(--muted); }
+
+    /* detail panel for the clicked stock, pinned under the list */
+    .detail { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 7px; max-height: 50%; overflow-y: auto; flex-shrink: 0; }
+    .d-head { display: flex; align-items: baseline; gap: 6px; }
+    .d-head .sym { font-weight: 700; font-size: 13.5px; }
+    .d-head .nm { color: var(--ink-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .d-sub { color: var(--muted); font-size: 11px; }
+    .spark { display: block; width: 100%; height: 34px; margin: 5px 0 1px; }
+    .spark-lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
+    .facts { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 1px 8px; margin: 6px 0 0; font-size: 11.5px; }
+    .facts dt { color: var(--muted); white-space: nowrap; }
+    .facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .range { margin: 7px 0 0; font-size: 10.5px; color: var(--muted); }
+    .range .bar { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.12); margin: 3px 0 2px; }
+    .range .bar i { position: absolute; top: -3px; width: 3px; height: 10px; margin-left: -1px; border-radius: 1px; background: var(--ink); }
+    .range .ends { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+    .checks { margin: 6px 0 0; font-size: 11.5px; color: var(--ink-2); }
+    .checks div { display: grid; grid-template-columns: 12px 1fr; gap: 4px; }
+    .d-h3 { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 8px 0 2px; font-weight: 600; }
+    .actions { display: flex; gap: 6px; margin: 8px 0 2px; }
+    .btn { border: 0; border-radius: 7px; padding: 3px 9px; background: rgba(255, 255, 255, 0.12); color: var(--ink);
+      font: 600 11px system-ui; cursor: pointer; }
+    .btn:hover { background: rgba(255, 255, 255, 0.2); }
+
+    /* news */
+    .news { padding: 5px 0 6px; border-top: 1px solid var(--line); }
+    .news:first-child { border-top: 0; }
+    .news a { color: var(--ink); text-decoration: none; font-weight: 550; display: block; cursor: pointer; }
+    .news a:hover { text-decoration: underline; }
+    .news .meta { color: var(--muted); font-size: 10.5px; margin-top: 2px; }
+    .detail .news a { font-weight: 500; font-size: 12px; }
+    .news .more { border: 0; background: none; color: var(--accent); font: 600 10.5px system-ui; cursor: pointer; padding: 0 0 0 6px; }
+    .news .more:hover { text-decoration: underline; }
+    .news .body { color: var(--ink-2); font-size: 11.5px; line-height: 1.5; margin: 4px 0 2px; }
+    .news .body .src { color: var(--muted); font-size: 10.5px; margin-top: 3px; }
+    .news .body .src a { display: inline; color: var(--accent); font-weight: 600; }
+    .tk { border: 0; font: 600 10.5px system-ui; color: var(--accent); background: rgba(91, 156, 240, 0.13); border-radius: 4px;
+      padding: 0 4px; margin-right: 3px; cursor: pointer; }
+    .tk:hover { background: rgba(91, 156, 240, 0.26); }
+    .filters { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+    .filters button { border: 0; border-radius: 7px; padding: 2px 8px; background: var(--chip); color: var(--ink-2);
+      font: 600 11px system-ui; cursor: pointer; }
+    .filters button.active { background: rgba(255, 255, 255, 0.16); color: var(--ink); }
+
+    /* Simple view: one plain-language page for beginners */
+    body.simple nav, body.simple #risk { display: none; }
+    #pane-simple { font-size: 13px; }
+    .s-mood { display: grid; grid-template-columns: 38px 1fr; gap: 8px; align-items: center; margin-top: 8px; }
+    .s-mood .e { font-size: 28px; line-height: 1; text-align: center; }
+    .s-mood b { font-size: 14.5px; display: block; }
+    .s-mood span { color: var(--ink-2); }
+    .s-card { background: var(--chip); border-radius: 9px; padding: 7px 9px; margin-top: 6px; }
+    .s-card p { margin: 0; color: var(--ink-2); }
+    .s-card .who { display: flex; justify-content: space-between; gap: 8px; font-weight: 650; margin-bottom: 2px; }
+    .s-card .who span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .s-card .hl { display: block; margin-top: 4px; font-size: 11.5px; color: var(--ink-2); cursor: pointer; }
+    .s-card .hl:hover { color: var(--ink); text-decoration: underline; }
+    .s-brief { color: var(--ink); line-height: 1.5; }
+    .s-src { color: var(--muted); font-size: 10.5px; text-transform: none; letter-spacing: 0; font-weight: 500; }
+    .s-ix { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+    .s-ix div { background: var(--chip); border-radius: 8px; padding: 5px 7px; }
+    .s-ix b { display: block; font-size: 11px; color: var(--ink-2); font-weight: 600; }
+    .s-ix span { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .s-row { display: grid; grid-template-columns: 92px 1fr; gap: 6px; margin-top: 5px; }
+    .s-row b { color: var(--ink-2); font-weight: 600; }
+    .s-row span { color: var(--ink-2); }
+    details.s-learn { margin-top: 4px; }
+    details.s-learn summary { cursor: pointer; color: var(--ink); font-weight: 600; padding: 3px 0; }
+    details.s-learn p { margin: 2px 0 6px; color: var(--ink-2); }
+    .s-note { color: var(--muted); font-size: 11px; margin: 10px 0 4px; }
+
+    /* mode switch in the footer */
+    .switch { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: var(--ink-2); font-weight: 600; user-select: none; }
+    .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+    .switch .track { width: 26px; height: 15px; border-radius: 99px; background: rgba(255, 255, 255, 0.18); position: relative; transition: background 0.15s; }
+    .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--ink); transition: transform 0.15s; }
+    .switch input:checked + .track { background: var(--accent); }
+    .switch input:checked + .track::after { transform: translateX(11px); }
+    .switch input:focus-visible + .track { outline: 1px solid var(--accent); outline-offset: 2px; }
+    footer { align-items: center; }
+    footer .gear { color: var(--ink-2); cursor: pointer; text-decoration: none; font-weight: 600; }
+    footer .gear:hover { color: var(--ink); }
+    .btn.armed { background: var(--accent); color: #fff; }
+    .btn:disabled { opacity: 0.5; cursor: default; }
+    .msg { font-size: 11px; color: var(--ink-2); margin: 4px 0; }
+    .msg .neg, .msg.neg { color: var(--neg); }
+    .inv-list .alt { display: block; width: 100%; text-align: left; border: 0; background: var(--chip); color: var(--ink);
+      border-radius: 7px; padding: 4px 8px; margin: 3px 0; font: 600 11.5px system-ui; cursor: pointer; }
+    .inv-list .alt small { display: block; color: var(--muted); font-weight: 500; }
+    .inv-list .alt:hover { background: rgba(255, 255, 255, 0.16); }
+    .chg { display: flex; flex-wrap: wrap; gap: 3px; margin: 3px 0; align-items: center; font-size: 10.5px; color: var(--muted); }
+    .bt-tbl { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .bt-tbl td, .bt-tbl th { padding: 2px 4px; text-align: right; }
+    .bt-tbl td:first-child, .bt-tbl th:first-child { text-align: left; }
+    .bt-tbl th { color: var(--muted); font-weight: 600; }
+    .flags a { color: var(--neg); cursor: pointer; }
+    @media (prefers-reduced-motion: reduce) { .flash-up, .flash-down { animation: none; } .switch .track, .switch .track::after { transition: none; } }
+  </style>
+</head>
+<body>
+  <!-- Tells the desktop widget this frame holds the widget page (see macos/stock-seasonality.jsx). -->
+  <script>if (window.parent !== window) window.parent.postMessage({ type: "stock-seasonality:ready" }, "*");</script>
+  <div class="panel">
+    <header><h1>Stock Seasonality</h1><span id="risk"></span><span class="sub" id="clock"></span></header>
+    <nav role="tablist">
+      <button data-tab="activity" role="tab">Activity<span class="n" id="n-activity"></span></button>
+      <button data-tab="hedge" role="tab">Overnight<span class="n" id="n-hedge"></span></button>
+      <button data-tab="picks" role="tab">Picks<span class="n" id="n-picks"></span></button>
+      <button data-tab="investors" role="tab" title="Copy a fund: its 13F holdings from SEC EDGAR">Investors</button>
+      <button data-tab="news" role="tab" title="Headlines for the stocks on the other tabs">News<span class="n" id="n-news"></span></button>
+    </nav>
+
+    <div class="pane" id="pane-activity">
+      <div class="filters" id="act-filters" role="radiogroup" aria-label="Which stocks">
+        <button type="button" data-act="hot" title="Unusually busy: volume well above normal">Hot</button>
+        <button type="button" data-act="all">All</button>
+        <button type="button" data-act="up">▲ Gainers</button>
+        <button type="button" data-act="down">▼ Losers</button>
+        <button type="button" data-act="t212" title="Tradable on your Trading 212 account">T212</button></div>
+      <section><h2 id="act-h">Hot by activity · volume vs normal</h2><div id="act" class="empty">Loading…</div></section>
+    </div>
+    <div class="pane" id="pane-hedge" hidden>
+      <section><h2>Hot leveraged ETFs · Overnight strategy</h2><div id="hot" class="empty">Loading…</div></section>
+      <section><h2>Tonight</h2><div id="plan" class="plan empty">–</div>
+        <div class="actions"><button class="btn" id="hedge-exec" title="Sell what's due, then buy tonight's picks in your Trading 212 PRACTICE account">▶ Execute (paper)</button>
+          <button class="btn" id="hedge-sell" title="Sell overnight positions bought on an earlier day">Sell due</button></div>
+        <div class="msg" id="hedge-msg" aria-live="polite"></div></section>
+      <section id="trades-sec" hidden><h2>Open overnight trades (paper)</h2><div id="trades"></div></section>
+      <section><h2>Backtest</h2><div id="bt" class="plan">–</div></section>
+    </div>
+    <div class="pane" id="pane-picks" hidden>
+      <section><form class="search" id="pick-search" autocomplete="off">
+          <input id="pick-q" placeholder="Stock, currency or commodity: SHOP, GBP to INR, gold" aria-label="Check a stock, currency or commodity">
+          <button class="btn" type="submit">Check</button></form>
+        <div class="search-msg" id="pick-msg" aria-live="polite"></div></section>
+      <section id="checked-sec" hidden><h2>Search result · not saved yet</h2><div id="checked"></div></section>
+      <section id="mine-sec" hidden><h2>Your stocks · saved, buy now?</h2><div id="mine"></div></section>
+      <section><div class="filters" id="pick-style" role="radiogroup" aria-label="Pick style">
+          <button type="button" data-style="strength" title="Stocks already rising: uptrend, bullish outlook and seasonality">▲ Buy strength</button>
+          <button type="button" data-style="dip" title="Stocks in a long-term uptrend that have pulled back 5–20%">↘ Buy the dip</button></div>
+        <h2 id="picks-h">Seasonality picks · favorable to buy</h2><div id="picks" class="empty">Scoring ~60 stocks…</div></section>
+      <section><div class="actions"><button class="btn" id="pick-bt" title="Backtest both styles over two years">Compare styles</button></div>
+        <div id="pick-bt-out"></div></section>
+    </div>
+    <div class="pane" id="pane-investors" hidden>
+      <section><form class="search" id="inv-search" autocomplete="off">
+          <input id="inv-q" placeholder="Fund or investor: Berkshire, Ackman, ARK" aria-label="Search a fund or investor">
+          <button class="btn" type="submit">Search</button></form>
+        <div class="search-msg" id="inv-msg" aria-live="polite"></div>
+        <div class="inv-list" id="inv-results"></div></section>
+      <section id="inv-sec" hidden><h2 id="inv-h"></h2><div class="msg" id="inv-meta"></div><div id="inv-chg"></div>
+        <div class="actions"><button class="btn" id="inv-score" title="Score these holdings with your picks rules">Score with my rules</button></div>
+        <div id="inv-list"></div><p class="sub" id="inv-foot" style="margin:6px 0 0"></p></section>
+    </div>
+    <div class="pane" id="pane-news" hidden>
+      <form class="search" id="news-search" autocomplete="off">
+        <input id="news-q" placeholder="News for a stock, currency or commodity" aria-label="Search news for a stock, currency or commodity">
+        <button class="btn" type="submit">Search</button></form>
+      <div class="search-msg" id="news-msg" aria-live="polite"></div>
+      <div class="filters" id="news-filters"></div>
+      <div id="news" class="empty">Headlines load once the other tabs have stocks…</div>
+    </div>
+    <div class="pane" id="pane-simple" hidden><div id="simple" class="empty">Loading today's market in plain words…</div></div>
+    <div class="detail" id="detail" hidden aria-live="polite"></div>
+    <footer>
+      <label class="switch" title="Simple view explains the market in plain words, for beginners">
+        <input type="checkbox" id="simple-toggle"><span class="track"></span>Simple view</label>
+      <a class="gear" id="settings-link" role="link" tabindex="0" title="API keys, SEC contact and trading limits">⚙ Settings</a>
+      <span id="updated"></span>
+    </footer>
+  </div>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const pct = (v, d = 1) => (isNum(v) ? `${v > 0 ? "+" : ""}${v.toFixed(d)}%` : "–");
+const sgn = (v) => (isNum(v) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : "");
+const money = (v) => (isNum(v) ? `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "");
+const usd0 = (v) => (isNum(v) ? `${v < 0 ? "−" : "+"}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "–");
+const big = (v) => (!isNum(v) ? "–" : v >= 1e12 ? `$${(v / 1e12).toFixed(1)}T` : v >= 1e9 ? `$${(v / 1e9).toFixed(1)}B` : `$${(v / 1e6).toFixed(0)}M`);
+const shares = (v) => (!isNum(v) ? "–" : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${(v / 1e3).toFixed(0)}K`);
+const num = (v, d = 1) => (isNum(v) ? v.toFixed(d) : "–");
+const day = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "–");
+function ago(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const m = Math.max(0, Math.round((Date.now() - t) / 60_000));
+  return m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+}
+const store = { get: (k, d) => { try { return localStorage.getItem(k) || d; } catch { return d; } },
+                set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } } };
+async function api(path, opts = {}) {
+  const r = await fetch(path, { cache: "no-store", ...opts });
+  const b = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(b.error || `HTTP ${r.status}`);
+  return b;
+}
+const stamp = {};
+function updated(which, time) {
+  stamp[which] = time;
+  const shown = simpleMode ? "simple" : tab;
+  if (which === shown) $("#updated").textContent = `updated ${time}`;
+}
+
+// Links: inside the desktop widget the page sits in an iframe that can't open windows itself, so it asks the
+// widget (macos/stock-seasonality.jsx) to open them in the default browser. In a normal browser tab it opens them directly.
+function openUrl(url) {
+  if (window.parent !== window) window.parent.postMessage({ type: "stock-seasonality:open", url }, "*");
+  else window.open(url, "_blank", "noopener");
+}
+// While the desktop widget's window isn't focused, macOS doesn't deliver scrolls or clicks into this frame, so the
+// widget catches them on a cover above the frame and passes them in here (see macos/stock-seasonality.jsx).
+// Coordinates are already relative to this frame. Only messages from the page that embeds us are accepted.
+function scrollAt(x, y, dx, dy) {
+  for (let el = document.elementFromPoint(x, y); el && el !== document.body; el = el.parentElement) {
+    const oy = getComputedStyle(el).overflowY;
+    if ((oy === "auto" || oy === "scroll") && el.scrollHeight > el.clientHeight) { el.scrollBy(dx, dy); return; }
+  }
+  document.scrollingElement.scrollBy(dx, dy);
+}
+if (window.parent !== window) window.addEventListener("message", (e) => {
+  const d = e.data || {};
+  if (e.source !== window.parent || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return;
+  if (d.type === "stock-seasonality:wheel") scrollAt(d.x, d.y, Number(d.dx) || 0, Number(d.dy) || 0);
+  else if (d.type === "stock-seasonality:click") {
+    const el = document.elementFromPoint(d.x, d.y);
+    if (el) { el.focus?.(); el.click(); }
+  }
+});
+// Links carry their address in data-open, never href, so nothing can navigate this frame away from the widget
+// (news sites refuse to be framed, which would leave the desktop widget blank).
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-open]");
+  if (!el) return;
+  e.preventDefault();
+  openUrl(el.dataset.open);
+});
+document.addEventListener("keydown", (e) => {
+  const el = e.key === "Enter" && e.target.closest("a[data-open]");
+  if (el) { e.preventDefault(); openUrl(el.dataset.open); }
+});
+
+// ------------------------------------------------ tabs
+let tab = store.get("widgetTab", "activity");
+let simpleMode = store.get("widgetMode", "pro") === "simple";
+const SOURCES = { activity: "Yahoo most active / gainers / losers", hedge: "21 leveraged ETFs", picks: "Bullish-plan score ≥ 2",
+                  investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance news for the stocks on the other tabs" };
+function showTab(t) {
+  if (!SOURCES[t]) t = "activity";
+  tab = t;
+  store.set("widgetTab", t);
+  $$("nav [data-tab]").forEach((b) => b.classList.toggle("active", b.dataset.tab === t));
+  $$(".pane").forEach((p) => (p.hidden = simpleMode || p.id !== `pane-${t}`));
+  $("#pane-simple").hidden = !simpleMode;
+  const which = simpleMode ? "simple" : t;
+  $("#updated").title = simpleMode ? "Yahoo Finance prices and news, explained in plain words" : `Source: ${SOURCES[t]}`;
+  $("#updated").textContent = stamp[which] ? `updated ${stamp[which]}` : "";
+  renderDetail();
+  if (t === "news") loadNews();
+}
+$$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+
+let marketOpen = false;
+
+// ------------------------------------------------ selection + detail panel
+// Each list tab remembers which row is selected; the detail panel under the list shows that stock.
+const ROWS = { activity: new Map(), hedge: new Map(), picks: new Map(), investors: new Map() };
+const LIST = { activity: "#act", hedge: "#hot", picks: "#pane-picks", investors: "#inv-list" };
+const stockOf = (which, key, row) => (which === "hedge" ? row.underlying : key);  // Overnight rows are keyed by ETF
+let sel = (() => { try { return JSON.parse(store.get("widgetSel", "{}")) || {}; } catch { return {}; } })();
+
+function setRows(which, rows, key) {
+  ROWS[which] = new Map(rows.map((r) => [key(r), r]));
+  if (!ROWS[which].has(sel[which])) sel[which] = ROWS[which].keys().next().value;  // default to the top row
+  markSelected(which);
+  if (which === tab) renderDetail();
+  newsSymbolsChanged();
+}
+function markSelected(which) {
+  $$(`${LIST[which]} [data-sym]`).forEach((el) => {
+    const on = el.dataset.sym === sel[which];
+    el.classList.toggle("sel", on);
+    el.setAttribute("aria-selected", on);
+  });
+}
+function select(which, key) {
+  sel[which] = key;
+  store.set("widgetSel", JSON.stringify(sel));
+  markSelected(which);
+  renderDetail();
+  $("#detail").scrollTop = 0;
+}
+Object.entries(LIST).forEach(([which, id]) => {
+  const list = $(id);
+  list.addEventListener("click", (e) => {
+    if (e.target.closest("button")) return;  // buttons inside a row (Add / Remove) do their own thing
+    const row = e.target.closest("[data-sym]");
+    if (row) select(which, row.dataset.sym);
+  });
+  list.addEventListener("keydown", (e) => {
+    const row = e.target.closest("[data-sym]");
+    if (!row) return;
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); select(which, row.dataset.sym); }
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = e.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+      if (next?.dataset.sym) { next.focus(); select(which, next.dataset.sym); }
+    }
+  });
+});
+
+const DETAIL_TTL = 5 * 60_000;
+const details = new Map();   // symbol -> { at, data }
+const inflight = new Set();
+
+async function renderDetail() {
+  const box = $("#detail");
+  const rows = ROWS[tab], key = sel[tab], row = rows?.get(key);
+  box.hidden = simpleMode || !row;
+  if (!row || simpleMode) return;
+  const sym = stockOf(tab, key, row);
+  if (tab === "investors") scoreOne(sym);
+  const hit = details.get(sym);
+  box.innerHTML = detailHtml(tab, sym, row, hit?.data);
+  if ((hit && Date.now() - hit.at < DETAIL_TTL) || inflight.has(sym)) return;
+  inflight.add(sym);
+  try {
+    details.set(sym, { at: Date.now(), data: await api(`/api/details/${encodeURIComponent(sym)}`) });
+  } catch (e) {
+    if (!hit?.data?.info) details.set(sym, { at: Date.now() - DETAIL_TTL + 60_000, data: { error: e.message } });  // retry in a minute
+  } finally {
+    inflight.delete(sym);
+  }
+  const now = ROWS[tab]?.get(sel[tab]);
+  if (now && stockOf(tab, sel[tab], now) === sym) box.innerHTML = detailHtml(tab, sym, now, details.get(sym)?.data);
+}
+
+function sparkSvg(closes) {
+  const lo = Math.min(...closes), hi = Math.max(...closes), span = hi - lo || 1, w = 100, h = 30;
+  const pts = closes.map((c, i) => `${((i / (closes.length - 1)) * w).toFixed(2)},${(h - 2 - ((c - lo) / span) * (h - 4)).toFixed(2)}`);
+  const ch = (closes.at(-1) / closes[0] - 1) * 100;
+  const color = ch >= 0 ? "var(--pos)" : "var(--neg)";
+  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Price over the last month: ${pct(ch)}">
+      <polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"
+        stroke-linejoin="round" stroke-linecap="round"/></svg>
+    <div class="spark-lbl"><span>1 month · ${money(lo)}–${money(hi)}</span><span class="${sgn(ch)}">${pct(ch)}</span></div>`;
+}
+
+function facts(which, row, info) {
+  const f = [];
+  if (which === "activity") {
+    f.push(["Volume", `${shares(row.volume)} <span class="sub">vs ${shares(row.avg_volume)}</span>`],
+           ["Rel. vol", `<span class="${row.rvol >= 2.5 ? "rv hi" : ""}">${num(row.rvol)}×</span>`],
+           ["$ volume", big(row.dollar_volume)], ["Mkt cap", big(row.market_cap)],
+           ["vs 50-day", pct(row.from_50d), sgn(row.from_50d)], ["vs 52w high", pct(row.from_52w_high), sgn(row.from_52w_high)]);
+    if (row.ext) f.push([EXT_NAME[row.ext.session], `${money(row.ext.price)} <span class="${sgn(row.ext.change_pct)}">${pct(row.ext.change_pct)}</span>`
+      + ` <span class="sub">${esc(row.ext.time_et)}</span>`]);
+    if (row.earnings) f.push(["Earnings", row.earnings_today ? `<span class="due">today</span>` : day(row.earnings)]);
+  } else if (which === "hedge") {
+    const status = row.pick ? "Tonight's pick" : row.hot ? "Passes all checks" : row.would_pick ? "Pick if risk on" : "Not eligible";
+    f.push(["ETF", `${esc(row.etf)} · ${esc(row.leverage)}×`], ["ETF today", pct(row.etf_change), sgn(row.etf_change)],
+           ["ETF price", money(row.etf_price)], ["Heat", num(row.heat, 0)], ["Status", esc(status), row.pick || row.hot ? "pos" : ""],
+           ["Mkt cap", big(info.market_cap)]);
+  } else if (which === "investors") {
+    const ch = row.change;
+    f.push(["% of 13F", `${num(row.pct, 2)}%`], ["Value", big(row.value)], ["Shares", shares(row.shares)],
+           ["Since last Q", ch ? `${esc(ch.change)}${isNum(ch.change_pct) ? ` <span class="sub">${pct(ch.change_pct, 0)}</span>` : ""}` : "held"]);
+    const v = picks.checks.get(row.ticker);
+    if (v && !v.error) f.push(["Buy strength", TONE[v.tone], TONE_CHIP[v.tone] === "good" ? "pos" : v.tone === "bad" ? "neg" : ""],
+                              ["Buy the dip", TONE[v.dip?.tone] || "–", v.dip?.tone === "good" ? "pos" : v.dip?.tone === "bad" ? "neg" : ""],
+                              ["20-day", pct(v.expected_20d), sgn(v.expected_20d)], ["Off 3m high", pct(v.off_3m_high), sgn(v.off_3m_high)]);
+  } else if (which === "picks") {
+    f.push(["20-day", pct(row.expected_20d), sgn(row.expected_20d)],
+           ["Chance up", isNum(row.prob_up_20d) ? `${Math.round(row.prob_up_20d)}%` : "–"],
+           ["20d target", money(row.target_20d) || "–"], ["20d risk", money(row.risk_20d) || "–"],
+           ["YTD", pct(row.ytd), sgn(row.ytd)], ["1 month", pct(row["1m"]), sgn(row["1m"])],
+           ["RSI 14", num(row.rsi14, 0)], ["Trend", esc(row.trend || "–")],
+           ["Off 3m high", pct(row.off_3m_high), sgn(row.off_3m_high)],
+           ["Best entry", row.best_entry ? `${day(row.best_entry)} <span class="sub">${pct(row.best_entry_return)}</span>` : "–"],
+           ["Mkt cap", big(info.market_cap)]);
+  }
+  if (isNum(info.day_low) && isNum(info.day_high)) f.push(["Day range", `${num(info.day_low, 2)}–${num(info.day_high, 2)}`]);
+  if (isNum(info.pe)) f.push(["P/E", num(info.pe)]);
+  if (isNum(info.forward_pe)) f.push(["Fwd P/E", num(info.forward_pe)]);
+  if (isNum(info.beta)) f.push(["Beta", num(info.beta, 2)]);
+  if (isNum(info.short_float)) f.push(["Short float", `${num(info.short_float)}%`]);
+  if (isNum(info.dividend_yield) && info.dividend_yield > 0) f.push(["Div. yield", `${num(info.dividend_yield, 2)}%`]);
+  if (info.rating) f.push(["Analysts", `${esc(info.rating)}${isNum(info.analysts) ? ` <span class="sub">(${info.analysts})</span>` : ""}`]);
+  if (isNum(info.target)) {
+    const up = isNum(info.price) ? (info.target / info.price - 1) * 100 : null;
+    f.push(["Avg target", `${money(info.target)}${isNum(up) ? ` <span class="${sgn(up)}">${pct(up, 0)}</span>` : ""}`]);
+  }
+  return f;
+}
+
+// Expanded stories: the headline opens to the article's first 300-400 words (/api/article). Kept across re-renders.
+const reading = { open: new Set(), got: new Map(), busy: new Set() };
+function articleHtml(url) {
+  const a = reading.got.get(url);
+  if (!a) return `<div class="body">Reading the article…</div>`;
+  return a.status === "ok"
+    ? `<div class="body">${esc(a.text)}<div class="src">${a.words} words${a.truncated ? ", the opening" : ""} ·
+        <a data-open="${esc(a.url)}" role="link" tabindex="0">continue at the source ↗</a></div></div>`
+    : `<div class="body"><span class="sub">${esc(a.reason || "Couldn't read this one")}.</span>
+        <div class="src"><a data-open="${esc(url)}" role="link" tabindex="0">open it at the source ↗</a></div></div>`;
+}
+function newsHtml(items) {
+  return items.map((n) => `<div class="news" data-url="${esc(n.url)}"><a data-open="${esc(n.url)}" role="link" tabindex="0" title="${esc(n.summary)}">${esc(n.title)}</a>
+      <div class="meta">${n.symbols.map((s) => `<button class="tk" data-filter="${esc(s)}" title="All ${esc(s)} headlines">${esc(s)}</button>`).join("")}${esc(n.publisher)}${n.published ? ` · ${ago(n.published)}` : ""}<button class="more" data-expand="${esc(n.url)}"
+        aria-expanded="${reading.open.has(n.url)}" title="Show the story here">${reading.open.has(n.url) ? "hide ▴" : "read ▾"}</button></div>
+      ${reading.open.has(n.url) ? articleHtml(n.url) : ""}</div>`).join("");
+}
+function redrawStory(url) {
+  $$(".news[data-url]").filter((el) => el.dataset.url === url).forEach((el) => {
+    el.querySelector(".body")?.remove();
+    const b = el.querySelector("[data-expand]"), open = reading.open.has(url);
+    b.textContent = open ? "hide ▴" : "read ▾";
+    b.setAttribute("aria-expanded", open);
+    if (open) el.insertAdjacentHTML("beforeend", articleHtml(url));
+  });
+}
+async function toggleStory(url) {
+  if (reading.open.has(url)) reading.open.delete(url); else reading.open.add(url);
+  redrawStory(url);
+  if (!reading.open.has(url) || reading.got.has(url) || reading.busy.has(url)) return;
+  reading.busy.add(url);
+  try { reading.got.set(url, await api(`/api/article?url=${encodeURIComponent(url)}`)); }
+  catch (e) { reading.got.set(url, { status: "unavailable", reason: e.message }); }
+  reading.busy.delete(url);
+  redrawStory(url);
+}
+// Capture phase, ahead of the panes' own handlers (which treat clicks inside a row as filters or selection).
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-expand]");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  toggleStory(b.dataset.expand);
+}, true);
+
+// The company's own numbers from SEC filings, and any red-flag 8-Ks (restatement, delisting, bankruptcy...).
+function fundamentalsHtml(f) {
+  if (!f) return "";
+  if (f.status !== "ok") return f.status === "not_company" ? "" : `<div class="d-h3">SEC filings</div><div class="msg">${esc(f.note || "not available")}
+    ${f.status === "no_contact" ? ` <a class="gear" data-open="${esc(`${location.origin}/settings`)}">⚙ Settings</a>` : ""}</div>`;
+  const om = isNum(f.operating_margin) ? `${num(f.operating_margin)}%${isNum(f.operating_margin_year_ago) ? ` <span class="sub">${pct(f.operating_margin - f.operating_margin_year_ago)} pts</span>` : ""}` : "–";
+  let h = `<div class="d-h3">SEC filings · quarter to ${day(f.period_end)}</div><dl class="facts">
+    <dt>Revenue y/y</dt><dd class="${sgn(f.revenue_yoy)}">${pct(f.revenue_yoy)}</dd><dt>EPS y/y</dt><dd class="${sgn(f.eps_yoy)}">${pct(f.eps_yoy)}</dd>
+    <dt>Op. margin</dt><dd>${om}</dd><dt>8-Ks (120d)</dt><dd>${f.filings.length}</dd></dl>`;
+  if (f.red_flags.length) h += `<div class="flags">${f.red_flags.map((x) => `<div class="msg neg">⚠ <a data-open="${esc(x.url)}" role="link" tabindex="0">${esc(x.flag)}</a> · 8-K ${day(x.filed)}</div>`).join("")}</div>`;
+  return h;
+}
+function filingsHtml(f) {
+  if (!f || f.status !== "ok" || !f.filings.length) return "";
+  return `<div class="d-h3">SEC 8-K filings · last 120 days</div>` + f.filings.slice(0, 8).map((x) => `<div class="news"><a data-open="${esc(x.url)}" role="link" tabindex="0">
+      ${x.red_flags.length ? "⚠ " : ""}${esc(x.form)} ${esc((x.red_flags.length ? x.red_flags : x.notable.length ? x.notable : x.items).join(", "))}</a>
+      <div class="meta">${esc(f.name || "")} · filed ${day(x.filed)}</div></div>`).join("");
+}
+
+// Two-step buttons: Übersicht can't show confirm() dialogs, so the first click arms the button and the second, within 6 s, runs it.
+function arm(btn, label, run) {
+  if (btn.classList.contains("armed")) {
+    clearTimeout(btn._t);
+    btn.classList.remove("armed");
+    btn.textContent = btn._label;
+    return run();
+  }
+  btn._label = btn.textContent;
+  btn.classList.add("armed");
+  btn.textContent = label;
+  btn._t = setTimeout(() => { btn.classList.remove("armed"); btn.textContent = btn._label; }, 6000);
+}
+const postJSON = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+// Same per-pick budget as the dashboard (shared localStorage when both are open on the same address), else $1000.
+const pickBudget = () => parseFloat(store.get("budget", "1000")) || 1000;
+const sharesFor = (price) => (price > 0 ? Math.floor((pickBudget() / price) * 100) / 100 : 0);
+
+function detailHtml(which, sym, row, d) {
+  const info = d?.info || {};
+  const price = which === "picks" ? (row.price ?? info.price) : which === "investors" ? (picks.checks.get(sym)?.price ?? info.price) : row.price;
+  const chg = which === "activity" ? row.change_pct : which === "hedge" ? row.change : null;
+  const name = info.name || row.name || "";
+  let h = `<div class="d-head"><span class="sym">${esc(sym)}</span><span class="nm" title="${esc(info.summary || name)}">${esc(name)}</span>
+      <span class="num">${money(price)}</span>${isNum(chg) ? `<span class="num ${sgn(chg)}">${pct(chg)}</span>` : ""}</div>`;
+  const sector = [info.sector, info.industry].filter(Boolean).join(" · ");
+  if (sector) h += `<div class="d-sub">${esc(sector)}</div>`;
+
+  const chips = [];
+  if (which === "activity") {
+    chips.push(...row.sources.map((s) => `<span class="chip">${esc(s)}</span>`));
+    if (row.earnings_today) chips.push(`<span class="chip warn">Earnings today</span>`);
+    if (row.hedge) chips.push(`<span class="chip ${row.hedge.hot ? "good" : ""}" title="Leveraged ETF in the Overnight strategy">${esc(row.hedge.leverage)}× ETF ${esc(row.hedge.etf)}${row.hedge.hot ? " · hot" : ""}</span>`);
+    if (row.t212 === true) chips.push(`<span class="chip good">On Trading 212</span>`);
+  } else if (which === "picks") {
+    chips.push(`<span class="chip ${TONE_CHIP[row.tone]}" title="Score ${esc(row.score)}; ${esc(PICK_STYLES[pickStyle].rule)}">${pickStyle === "dip" ? "Buy the dip?" : "Buy now?"} ${TONE[row.tone]}</span>`);
+    if (row.held) chips.push(`<span class="chip good">Held: ${esc(row.held)}</span>`);
+    if (row.tradable === false) chips.push(`<span class="chip warn">Not on Trading 212</span>`);
+    if (row.fundamentals?.red_flags?.length) chips.push(`<span class="chip neg" title="${esc(row.fundamentals.red_flags.map((x) => x.flag).join("; "))}">SEC red flag</span>`);
+  } else if (which === "investors") {
+    if (row.change) chips.push(`<span class="chip ${row.change.change === "NEW" || row.change.change === "ADDED" ? "good" : "warn"}">${esc(row.change.change)} last quarter</span>`);
+    if (row.ticker_check) chips.push(`<span class="chip warn" title="Matched by name, check it">ticker guessed</span>`);
+    const v = picks.checks.get(sym);
+    if (v === null) chips.push(`<span class="chip">scoring…</span>`);
+    else if (v?.error) chips.push(`<span class="chip warn">${esc(v.name)}</span>`);
+    else if (v?.fundamentals?.red_flags?.length) chips.push(`<span class="chip neg">SEC red flag</span>`);
+  }
+  if (chips.length) h += `<div class="chips">${chips.join("")}</div>`;
+
+  if (d?.spark?.length > 1) h += sparkSvg(d.spark);
+  h += `<dl class="facts">${facts(which, row, info).map(([k, v, cls]) => `<dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd>`).join("")}</dl>`;
+
+  const p = isNum(info.price) ? info.price : price;
+  if (isNum(info.low_52w) && isNum(info.high_52w) && info.high_52w > info.low_52w && isNum(p)) {
+    const at = Math.min(Math.max((p - info.low_52w) / (info.high_52w - info.low_52w), 0), 1) * 100;
+    h += `<div class="range" title="Where today's price sits in the 52-week range">52-week range
+        <div class="bar"><i style="left:${at.toFixed(1)}%"></i></div>
+        <div class="ends"><span>${money(info.low_52w)}</span><span>${money(info.high_52w)}</span></div></div>`;
+  }
+  if (which === "picks" && row.checks?.length) {
+    h += `<div class="d-h3">Why it scores ${esc(row.score)}</div><div class="checks">${row.checks.map((c) =>
+      `<div><span class="${c.score > 0 ? "pos" : c.score < 0 ? "neg" : ""}">${c.score > 0 ? "+" : c.score < 0 ? "−" : "·"}</span>
+       <span><b>${esc(c.label)}</b>: ${esc(c.detail)}</span></div>`).join("")}</div>`;
+  }
+  if (which === "picks") h += fundamentalsHtml(row.fundamentals);
+  if (which === "investors") h += fundamentalsHtml(picks.checks.get(sym)?.fundamentals);
+
+  h += `<div class="d-h3">Latest news</div>`;
+  if (!d) h += `<div class="empty">Loading company facts and headlines…</div>`;
+  else if (d.error) h += `<div class="empty">Couldn't load details (${esc(d.error)})</div>`;
+  else h += d.news?.length ? `<div>${newsHtml(d.news)}</div>` : `<div class="empty">No recent headlines.</div>`;
+
+  h += `<div class="actions"><button class="btn" data-open="${esc(`${location.origin}/#${encodeURIComponent(sym)}`)}"
+      title="Seasonality, outlook and backtest in the full dashboard">Full analysis ↗</button>
+    <button class="btn" data-news="${esc(sym)}">All ${esc(sym)} news</button>
+    ${which === "picks" || which === "investors" ? (picks.mine.includes(sym) ? `<button class="btn" data-unmine="${esc(sym)}" title="Remove from your list">Remove</button>`
+      : `<button class="btn" data-mine="${esc(sym)}" title="Keep it in Your stocks; the dashboard ranks it with the picks too">＋ My list</button>`) : ""}
+    ${which === "investors" ? `<button class="btn" data-check="${esc(sym)}" title="Full verdict in the Picks tab">Check in Picks</button>` : ""}
+    ${which === "picks" && row.t212_ticker && row.tradable !== false && sharesFor(row.price) > 0
+      ? `<button class="btn" data-buy="${esc(sym)}" data-qty="${sharesFor(row.price)}" title="Market order in your Trading 212 PRACTICE account, ~$${pickBudget()}; checked against your order limits">Paper buy ${sharesFor(row.price)}</button>` : ""}</div>
+    <div class="msg" id="detail-msg" aria-live="polite"></div>`;
+  return h;
+}
+$("#detail").addEventListener("click", (e) => {
+  const m = e.target.closest("[data-mine], [data-unmine]");
+  if (m) return m.dataset.mine ? addMine(m.dataset.mine, m) : removeMine(m.dataset.unmine, m);
+  const c = e.target.closest("[data-check]");
+  if (c) { showTab("picks"); return checkPick(c.dataset.check); }
+  const buy = e.target.closest("[data-buy]");
+  if (buy) return arm(buy, `Confirm: buy ${buy.dataset.qty} ${buy.dataset.buy}`, () => paperBuy(buy.dataset.buy, parseFloat(buy.dataset.qty), buy));
+  const b = e.target.closest("[data-news], .tk");
+  if (!b) return;
+  const sym = b.dataset.news || b.dataset.filter;
+  showTab("news");
+  if (news.items.some((it) => it.symbols.includes(sym))) { news.filter = sym; renderNews(); }
+  else searchNews(sym, true);  // not one of the tabs' stocks (e.g. an investor's holding): fetch its own headlines
+});
+
+async function paperBuy(ticker, quantity, btn) {
+  const msg = $("#detail-msg");
+  btn.disabled = true;
+  msg.className = "msg";
+  msg.textContent = `Placing a paper buy of ${quantity} ${ticker}…`;
+  try {
+    const r = await postJSON("/api/t212/order", { ticker, quantity });
+    msg.textContent = `Paper buy placed: ${quantity} ${ticker}${r.check?.value ? ` (~${num(r.check.value, 0)} ${esc(r.check.currency || "")})` : ""}. If the market is closed it queues for the open.`;
+  } catch (e) {
+    msg.className = "msg neg";
+    msg.textContent = `${ticker}: ${e.message}`;
+    btn.disabled = false;
+  }
+}
+
+// ------------------------------------------------ activity
+let activityLive = false;
+const EXT_NAME = { pre: "Pre-market", post: "After hours" };
+// Yahoo's latest pre-market / after-hours trade for a row, with its time so you can see whether quotes are still coming in.
+function extLine(x) {
+  if (!x) return "";
+  return `<span class="ext" title="Latest ${EXT_NAME[x.session].toLowerCase()} trade on Yahoo, vs the regular close">${EXT_NAME[x.session]}
+    <b>${money(x.price)}</b> <span class="${sgn(x.change_pct)}">${pct(x.change_pct)}</span> · ${esc(x.time_et)}</span>`;
+}
+const ACT_FILTERS = { hot: ["Hot by activity · volume vs normal", (s) => s.hot], all: ["Most active, gainers and losers", () => true],
+  up: ["Gainers", (s) => s.direction === "up"], down: ["Losers", (s) => s.direction === "down"], t212: ["Tradable on Trading 212", (s) => s.t212 === true] };
+let actFilter = ACT_FILTERS[store.get("widgetAct", "hot")] ? store.get("widgetAct", "hot") : "hot";
+let actStocks = null;
+function setActFilter(f) {
+  actFilter = f;
+  store.set("widgetAct", f);
+  $$("#act-filters [data-act]").forEach((b) => { b.classList.toggle("active", b.dataset.act === f); b.setAttribute("aria-checked", b.dataset.act === f); });
+  $("#act-h").textContent = ACT_FILTERS[f][0];
+  if (actStocks) renderAct();
+}
+function renderAct() {
+  const hot = actStocks.filter(ACT_FILTERS[actFilter][1]).slice(0, actFilter === "hot" ? 12 : 25);
+  $("#n-activity").textContent = actStocks.filter((s) => s.hot).length || "";
+  $("#act").className = hot.length ? "" : "empty";
+  $("#act").innerHTML = hot.map((s) => `<div class="row act" data-sym="${esc(s.symbol)}" tabindex="0" role="option" title="${esc(`${s.name} · ${s.sources.join(", ")}`)}">
+        <span class="dir ${s.direction === "up" ? "pos" : "neg"}" aria-label="${s.direction}">${s.direction === "up" ? "▲" : "▼"}</span>
+        <span class="t">${esc(s.symbol)}<small>${s.hedge ? esc(s.hedge.etf) : esc(s.name)}</small></span>
+        <span class="num">${money(s.price)}</span><span class="num ${sgn(s.change_pct)}">${pct(s.change_pct)}</span>
+        <span class="num rv ${s.rvol >= 2.5 ? "hi" : ""}">${s.rvol.toFixed(1)}×</span>${extLine(s.ext)}</div>`).join("")
+      || (actFilter === "t212" && !actStocks.some((s) => s.t212 != null) ? "Add your Trading 212 keys in ⚙ Settings to see what's tradable." : "Nothing here right now.");
+  setRows("activity", hot, (s) => s.symbol);
+}
+async function activityLoop() {
+  try {
+    const d = await api("/api/hot");
+    activityLive = d.clock.us_open || !!d.clock.ext_session;
+    actStocks = d.stocks;
+    renderAct();
+    updated("activity", d.updated);
+  } catch (e) {
+    $("#act").className = "empty";
+    $("#act").textContent = `Waiting for the dashboard server… (${e.message})`;
+  }
+  // Every minute while US quotes move (regular session, pre-market, after hours), every 10 minutes otherwise.
+  setTimeout(activityLoop, activityLive ? 60_000 : 600_000);
+}
+
+// ------------------------------------------------ hedge
+const last = {};
+async function hedgeLoop() {
+  try {
+    const d = await api("/api/hedge/ticker?n=7");
+    marketOpen = d.clock.us_open;
+    $("#risk").innerHTML = `<span class="badge ${d.risk_on ? "on" : "off"}">${d.risk_on ? "Risk on" : "Risk off"}</span>`;
+    $("#clock").textContent = `${d.clock.now_et} · ${d.clock.us_open ? "live" : d.clock.ext_session ? EXT_NAME[d.clock.ext_session].toLowerCase() : "closed"}`;
+    $("#n-hedge").textContent = d.items.filter((t) => t.hot).length || "";
+    $("#hot").className = "";
+    $("#hot").innerHTML = d.items.map((t) => {
+      const p = last[t.etf], fl = isNum(p) && t.etf_price !== p ? (t.etf_price > p ? "flash-up" : "flash-down") : "";
+      last[t.etf] = t.etf_price;
+      const tag = t.pick ? `<span title="Tonight's pick"><i class="mark pick"></i></span>` : t.hot ? `<span title="Passes every check"><i class="mark hot"></i></span>` : "<span></span>";
+      return `<div class="row ${fl}" data-sym="${esc(t.etf)}" tabindex="0" role="option" title="${esc(`${t.leverage}x ${t.name} · heat ${isNum(t.heat) ? t.heat.toFixed(0) : "–"}`)}">${tag}
+        <span class="t">${esc(t.underlying)}<small>${esc(t.etf)} <span class="${sgn(t.etf_change)}">${pct(t.etf_change)}</span></small></span>
+        <span class="num">${money(t.price)}</span><span class="num ${sgn(t.change)}">${pct(t.change)}</span></div>`;
+    }).join("") || `<span class="empty">No data</span>`;
+    setRows("hedge", d.items, (t) => t.etf);
+    $("#plan").className = "plan";
+    $("#plan").innerHTML = d.picks.length
+      ? `<b>Buy ${d.picks.map((p) => esc(p.etf)).join(" + ")}</b> (~$${Math.round(d.picks[0].alloc)} each), sell next trading day.`
+      : !d.risk_on ? `<b>Stay in cash.</b>${d.would_pick.length ? ` Would pick ${esc(d.would_pick.join(", "))} if the market filter were on.` : ""}`
+      : `<b>Nothing qualifies</b> right now.`;
+    const b = d.backtest;
+    $("#bt").innerHTML = `Last ${b.days_tested} days at $1000/night: <b class="${sgn(b.total_pnl)}">${usd0(b.total_pnl)}</b>
+      vs ${esc(b.baseline)} every night <span class="${sgn(b.baseline_total_pnl)}">${usd0(b.baseline_total_pnl)}</span>`;
+    updated("hedge", d.updated);
+  } catch (e) {
+    $("#hot").className = "empty";
+    $("#hot").textContent = `Waiting for the dashboard server… (${e.message})`;
+  }
+  setTimeout(hedgeLoop, marketOpen ? 30_000 : 300_000);
+}
+
+function hedgeResult(r) {
+  const lines = [...(r.sold || []).map((x) => (x.error ? `Sell ${x.ticker}: ${x.error}` : `Sold ${x.quantity} ${x.ticker}`)),
+                 ...(r.bought || []).map((x) => (x.error ? `Buy ${x.ticker}: ${x.error}` : `Bought ${x.quantity} ${x.ticker}; sell it next trading day`)),
+                 ...(r.results || []).map((x) => (x.error ? `Sell ${x.ticker}: ${x.error}` : `Sold ${x.quantity ?? ""} ${x.ticker}`))];
+  if (!lines.length) lines.push((r.skipped || []).map((x) => x.reason).join("; ") || "Nothing to do.");
+  return lines.map(esc).join("<br>");
+}
+async function hedgeAction(btn, path, body) {
+  const msg = $("#hedge-msg");
+  btn.disabled = true;
+  msg.className = "msg";
+  msg.textContent = "Working…";
+  try { msg.innerHTML = hedgeResult(await postJSON(path, body)); }
+  catch (e) { msg.className = "msg neg"; msg.textContent = e.message; }
+  btn.disabled = false;
+  setTimeout(tradesLoop.now, 1500);
+}
+$("#hedge-exec").onclick = (e) => arm(e.currentTarget, "Confirm: execute in PRACTICE", () => hedgeAction($("#hedge-exec"), "/api/hedge/execute",
+  { budget: parseFloat(store.get("hedgeBudget", "1000")) || 1000, n: parseInt(store.get("hedgeN", "2"), 10) || 2 }));
+$("#hedge-sell").onclick = (e) => arm(e.currentTarget, "Confirm: sell all due", () => hedgeAction($("#hedge-sell"), "/api/hedge/sell", { all_due: true }));
+
+async function tradesLoop() {
+  try {
+    const d = await api("/api/hedge/trades");
+    $("#trades-sec").hidden = !d.trades.length;
+    $("#trades").innerHTML = d.trades.map((t) => `<div class="trade"><span><b>${esc(t.t212_ticker.replace(/l_EQ$/, ""))}</b>
+        <span class="sub">${esc(t.etf)}</span></span><span class="num ${sgn(t.change_pct)}">${pct(t.change_pct)}</span>
+        <span class="${t.due || t.status ? "due" : "sub"}">${esc(t.status || (!t.filled ? "queued" : t.due ? "Sell today" : "Hold"))}</span></div>`).join("");
+  } catch { /* server not up yet */ }
+  clearTimeout(tradesLoop.timer);
+  tradesLoop.timer = setTimeout(tradesLoop, 60_000);
+}
+tradesLoop.now = () => tradesLoop();
+
+// ------------------------------------------------ seasonality picks + your own stocks
+const TONE = { good: "Favorable", mixed: "Mixed", bad: "Unfavorable" };
+const TONE_CHIP = { good: "good", mixed: "warn", bad: "neg" };
+// fav: favorable picks. mine: your saved tickers, kept on the server (cache/my_picks.json) and shared with the dashboard.
+// checks: single-stock scores for searched and saved stocks. checked: the ticker you last searched for (remembered here).
+const picks = { all: [], mine: [], rows: new Map(), checks: new Map(), checked: store.get("widgetChecked", "") || null };
+// Two styles, both scored by the server for every stock; a "dip" verdict lives in row.dip. Same setting as the dashboard.
+const PICK_STYLES = {
+  strength: { heading: "Seasonality picks · favorable to buy", source: "Bullish-plan score ≥ 2", rule: "2+ is favorable",
+              foot: "Expected 20-day move from seasonality, trend, macro and momentum.", none: "Nothing scores as favorable right now." },
+  dip: { heading: "Buy the dip · pullbacks in uptrends", source: "Above 200-day avg, 5–20% below 3-month high, score ≥ 2.5",
+         rule: "needs an uptrend, a 5–20% pullback and 2.5+",
+         foot: "Above their 200-day average and 5–20% below their 3-month high, with RSI or seasonality agreeing.",
+         none: "No stock in an uptrend has a proper dip right now." },
+};
+let pickStyle = PICK_STYLES[store.get("pickStyle", "strength")] ? store.get("pickStyle", "strength") : "strength";
+const styled = (p) => (p && !p.error && pickStyle === "dip" && p.dip ? { ...p, ...p.dip } : p);
+const pickOf = (t) => styled(picks.rows.get(t) || picks.checks.get(t));
+const favPicks = () => picks.all.map(styled).filter((p) => p.tone === "good")
+  .sort((a, b) => (b.score - a.score) || ((b.expected_20d ?? -99) - (a.expected_20d ?? -99))).slice(0, 12);
+function setPickStyle(style) {
+  pickStyle = style;
+  store.set("pickStyle", style);
+  $$("#pick-style [data-style]").forEach((b) => { b.classList.toggle("active", b.dataset.style === style); b.setAttribute("aria-checked", b.dataset.style === style); });
+  $("#picks-h").textContent = PICK_STYLES[style].heading;
+  SOURCES.picks = PICK_STYLES[style].source;
+  if (tab === "picks" && !simpleMode) $("#updated").title = `Source: ${SOURCES.picks}`;
+  renderPicksPane();
+}
+
+async function ensureCheck(t) {
+  if (picks.checks.has(t) || picks.rows.has(t)) return;
+  picks.checks.set(t, null);  // in flight
+  try { picks.checks.set(t, await api(`/api/picks/check?ticker=${encodeURIComponent(t)}`)); }
+  catch (e) { picks.checks.set(t, { ticker: t, name: `Couldn't score: ${e.message}`, error: true, checks: [] }); }
+  renderPicksPane();
+}
+
+function pickRow(t, own) {
+  const p = pickOf(t);
+  const btn = own === "add" ? `<button class="icon add" data-mine="${esc(t)}" title="Save ${esc(t)} to your list" aria-label="Save ${esc(t)}">＋</button>`
+    : own === "del" ? `<button class="icon del" data-unmine="${esc(t)}" title="Remove ${esc(t)} from your list" aria-label="Remove ${esc(t)}">×</button>` : "";
+  if (!p || p.error) {
+    return `<div class="row ${own ? "own" : ""}"><span></span><span class="t">${esc(t)}<small>${p ? esc(p.name) : "scoring…"}</small></span>
+      <span></span><span></span>${btn}</div>`;
+  }
+  return `<div class="row ${own ? "own" : ""}" data-sym="${esc(t)}" tabindex="0" role="option" title="${esc(p.name)} · ${TONE[p.tone]} to buy now · ${isNum(p.prob_up_20d) ? Math.round(p.prob_up_20d) : "–"}% chance up in 20 days">
+      <span title="${TONE[p.tone]}"><i class="mark ${p.tone}"></i></span><span class="t">${esc(t)}<small>${esc(p.name)}</small></span>
+      <span class="num">${money(p.price)}</span><span class="num ${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span>${btn}</div>`;
+}
+
+function renderPicksPane() {
+  const c = picks.checked && !picks.mine.includes(picks.checked) ? picks.checked : null;
+  $("#checked-sec").hidden = !c;
+  $("#checked").innerHTML = c ? pickRow(c, "add") : "";
+  $("#mine-sec").hidden = !picks.mine.length;
+  $("#mine").innerHTML = picks.mine.map((t) => pickRow(t, "del")).join("")
+    + `<p class="sub" style="margin:4px 0 0">× removes a stock. The dashboard ranks these with the picks too.</p>`;
+  picks.mine.forEach(ensureCheck);
+  if (c) ensureCheck(c);
+  const fav = favPicks(), st = PICK_STYLES[pickStyle];
+  if (picks.loaded) {
+    $("#picks").className = fav.length ? "" : "empty";
+    $("#picks").innerHTML = fav.length ? fav.map((p) => pickRow(p.ticker)).join("")
+      + `<p class="sub" style="margin:6px 0 0">${esc(st.foot)}</p>` : esc(st.none);
+  }
+  $("#n-picks").textContent = fav.length || "";
+  const keys = [...new Set([...(c ? [c] : []), ...picks.mine, ...fav.map((p) => p.ticker)])].filter((t) => pickOf(t) && !pickOf(t).error);
+  setRows("picks", keys.map(pickOf), (p) => p.ticker);
+}
+
+async function loadMine() {
+  try { picks.mine = (await api("/api/picks/mine")).tickers; } catch { /* the ranking brings the list too */ }
+  renderPicksPane();
+}
+
+async function picksLoop() {
+  let wait = 15 * 60_000;
+  try {
+    const d = await api("/api/picks");  // includes your saved tickers
+    picks.rows = new Map(d.picks.map((p) => [p.ticker, p]));
+    picks.mine = d.mine || picks.mine;
+    picks.all = d.picks;
+    picks.loaded = true;
+    renderPicksPane();
+    updated("picks", d.fetched_at.slice(11));
+  } catch (e) { $("#picks").textContent = `Unavailable (${e.message})`; wait = 60_000; }
+  clearTimeout(picksLoop.timer);
+  picksLoop.timer = setTimeout(picksLoop, wait);
+}
+
+const altBtns = (alts) => alts.slice(0, 5).map((a) => `<button type="button" class="alt" data-check="${esc(a.ticker)}" title="${esc(a.name)}">${esc(a.ticker)}</button>`).join("");
+
+async function searchPick(q) {
+  const msg = $("#pick-msg");
+  msg.textContent = `Looking up “${q}”…`;
+  try {
+    const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+    if (match) return checkPick(match.ticker, alternatives);
+    msg.innerHTML = alternatives.length ? `Which one? ${altBtns(alternatives)}` : `Nothing found for “${esc(q)}”. Try a ticker, “GBP to INR” or “gold”.`;
+  } catch (e) { msg.textContent = e.message; }
+}
+
+async function checkPick(ticker, alternatives = []) {
+  const msg = $("#pick-msg");
+  msg.textContent = `Scoring ${ticker}…`;
+  try {
+    const row = await api(`/api/picks/check?ticker=${encodeURIComponent(ticker)}`);
+    picks.checks.set(row.ticker, row);
+    picks.checked = row.ticker;
+    store.set("widgetChecked", row.ticker);
+    const v = styled(row);
+    msg.innerHTML = `<b class="${v.tone === "good" ? "pos" : v.tone === "bad" ? "neg" : ""}">${esc(v.ticker)}: ${TONE[v.tone]}${pickStyle === "dip" ? " dip" : ""} to buy now</b>`
+      + ` · score ${esc(v.score)} (${esc(PICK_STYLES[pickStyle].rule)})${row.mine ? " · already saved" : " · ＋ saves it"}${alternatives.length ? `<br>Not it? ${altBtns(alternatives)}` : ""}`;
+    $("#pick-q").value = "";
+    renderPicksPane();
+    select("picks", row.ticker);
+  } catch (e) { msg.textContent = `${ticker}: ${e.message}`; }
+}
+
+async function mineRequest(path, opts, btn, done) {
+  if (btn) btn.disabled = true;
+  try {
+    picks.mine = (await api(path, opts)).tickers;
+    done();
+    renderPicksPane();  // show the change straight away
+    picksLoop();        // the server already merged it into its ranking, so this is quick once a ranking exists
+  } catch (e) { $("#pick-msg").textContent = `Couldn't update your list: ${e.message}`; if (btn) btn.disabled = false; }
+}
+const addMine = (t, btn) => mineRequest("/api/picks/mine", { method: "POST", headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ ticker: t }) }, btn, () => {
+  $("#pick-msg").textContent = `${t} saved to your list.`;
+  if (picks.checked === t) { picks.checked = null; store.set("widgetChecked", ""); }
+});
+const removeMine = (t, btn) => mineRequest(`/api/picks/mine/${encodeURIComponent(t)}`, { method: "DELETE" }, btn,
+  () => { $("#pick-msg").textContent = `${t} removed from your list.`; });
+
+async function picksBacktest(btn) {
+  const out = $("#pick-bt-out");
+  btn.disabled = true;
+  out.innerHTML = `<p class="empty">Testing both styles over two years… up to a minute the first time.</p>`;
+  try {
+    const b = await api("/api/picks/backtest");
+    const row = (name, x) => `<tr><td>${name}</td><td>${x.signals || 0}</td><td class="${sgn(x.avg_return)}">${pct(x.avg_return, 2)}</td>
+      <td>${isNum(x.win_rate) ? `${Math.round(x.win_rate)}%` : "–"}</td><td class="${sgn(x.worst)}">${pct(x.worst, 0)}</td></tr>`;
+    out.innerHTML = `<table class="bt-tbl"><tr><th>Favorable</th><th>Signals</th><th>Avg ${b.hold_days}d</th><th>Rose</th><th>Worst</th></tr>
+      ${row("▲ Strength", b.styles.strength)}${row("↘ Dip", b.styles.dip)}${row("Every stock", b.all)}</table>
+      <p class="sub" style="margin:4px 0 0">${day(b.start)} – ${day(b.end)}, every ${b.step_days} trading days, ${b.stocks} stocks, held ${b.hold_days} days.
+        Today's large caps only and no costs, so every row looks better than real life.</p>`;
+  } catch (e) { out.innerHTML = `<p class="empty">Couldn't run it (${esc(e.message)})</p>`; }
+  btn.disabled = false;
+}
+$("#pick-bt").onclick = (e) => picksBacktest(e.currentTarget);
+
+$("#pick-search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#pick-q").value.trim();
+  if (q) searchPick(q);
+});
+$("#pane-picks").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-check], [data-mine], [data-unmine]");
+  if (!b) return;
+  if (b.dataset.check) checkPick(b.dataset.check);
+  else if (b.dataset.mine) addMine(b.dataset.mine, b);
+  else removeMine(b.dataset.unmine, b);
+});
+
+// ------------------------------------------------ investors: 13F holdings from SEC EDGAR (trader-copycat)
+const inv = { data: null, scored: false };
+async function searchInvestors(q) {
+  const msg = $("#inv-msg");
+  msg.textContent = `Looking for “${q}” among SEC 13F filers…`;
+  $("#inv-results").innerHTML = "";
+  try {
+    const d = await api(`/api/investors?q=${encodeURIComponent(q)}`);
+    if (d.results.length === 1) return loadInvestor(d.results[0].cik);
+    msg.innerHTML = d.results.length ? "Pick the filer:" : `No 13F filers match “${esc(q)}”.${d.note ? ` ${esc(d.note)}` : ""}`;
+    $("#inv-results").innerHTML = d.results.slice(0, 8).map((r) => `<button type="button" class="alt" data-cik="${esc(r.cik)}">${esc(r.name)}
+      <small>${esc(r.person || `CIK ${r.cik.replace(/^0+/, "")}`)}</small></button>`).join("");
+  } catch (e) { msg.textContent = e.message; }
+}
+async function loadInvestor(cik) {
+  const msg = $("#inv-msg");
+  $("#inv-results").innerHTML = "";
+  msg.textContent = "Reading the latest 13F-HR from SEC EDGAR… about 5 seconds the first time.";
+  try {
+    inv.data = await api(`/api/investors/${encodeURIComponent(cik)}`);
+    inv.scored = false;
+    store.set("widgetInvestor", cik);
+    msg.textContent = "";
+    renderInvestor();
+  } catch (e) {
+    msg.innerHTML = `${esc(e.message)}${/settings|name and email/i.test(e.message) ? ` <a class="gear" data-open="${esc(`${location.origin}/settings`)}">⚙ Settings</a>` : ""}`;
+  }
+}
+function renderInvestor() {
+  const h = inv.data, m = h.meta;
+  const change = new Map(Object.entries(h.changes).flatMap(([k, rows]) => rows.filter((r) => r.ticker).map((r) => [r.ticker, { ...r, change: k }])));
+  const rows = h.positions.filter((p) => p.ticker).map((p) => ({ ...p, change: change.get(p.ticker) }));
+  $("#inv-sec").hidden = false;
+  $("#inv-h").textContent = `${m.filer} · top holdings`;
+  $("#inv-meta").innerHTML = `As of ${day(m.period)}, filed ${day(m.filed)} · ${h.positions_count} positions, ${big(h.total)} ·
+    <a class="gear" data-open="${esc(m.info_table_url)}" role="link" tabindex="0">13F ↗</a>`
+    + (m.notes || []).map((n) => `<div class="${/^Out of date/.test(n) ? "neg" : "sub"}">${esc(n)}</div>`).join("");
+  const chips = (label, list, cls) => (list.length ? `<div class="chg"><b>${label}</b>${list.slice(0, 10).map((r) =>
+    `<button class="tk ${cls}" ${r.ticker ? `data-inv="${esc(r.ticker)}"` : "disabled"} title="${esc(r.name)}">${esc(r.ticker || r.name.slice(0, 12))}</button>`).join("")}</div>` : "");
+  $("#inv-chg").innerHTML = m.prior_period ? chips("New", h.changes.NEW, "") + chips("Sold", h.changes["SOLD OUT"], "")
+    + chips("Added", h.changes.ADDED, "") + chips("Trimmed", h.changes.TRIMMED, "") : "";
+  $("#inv-list").innerHTML = rows.map((p) => {
+    const v = picks.checks.get(p.ticker), dip = v?.dip;
+    const mark = v && !v.error ? `<span title="Buy strength: ${TONE[v.tone]} · Buy the dip: ${TONE[dip?.tone] || "–"}"><i class="mark ${v.tone}"></i></span>` : "<span></span>";
+    return `<div class="row" data-sym="${esc(p.ticker)}" tabindex="0" role="option" title="${esc(p.name)}">${mark}
+      <span class="t">${esc(p.ticker)}<small>${esc(p.name)}</small></span>
+      <span class="num">${num(p.pct, 1)}%</span><span class="num sub">${p.change ? esc(p.change.change) : big(p.value)}</span></div>`;
+  }).join("") || `<span class="empty">No stock holdings with tickers.</span>`;
+  $("#inv-foot").textContent = `${inv.scored ? "Dot = your Buy strength verdict; select a row for Buy the dip too. " : ""}${h.caveats[0] || ""}`;
+  setRows("investors", rows, (p) => p.ticker);
+}
+async function scoreInvestor(btn) {
+  const tickers = inv.data.positions.map((p) => p.ticker).filter(Boolean).slice(0, 30);
+  btn.disabled = true;
+  btn.textContent = `Scoring ${tickers.length}… a few seconds`;
+  try {
+    const d = await api(`/api/picks/score?tickers=${encodeURIComponent(tickers.join(","))}`);
+    d.rows.forEach((r) => picks.checks.set(r.ticker, r));
+    inv.scored = true;
+    renderInvestor();
+  } catch (e) { $("#inv-msg").textContent = e.message; }
+  btn.disabled = false;
+  btn.textContent = "Score with my rules";
+}
+// Selecting an unscored holding scores just that one, so its detail shows both verdicts and its SEC numbers.
+async function scoreOne(t) {
+  if (picks.checks.has(t)) return;
+  picks.checks.set(t, null);
+  try { picks.checks.set(t, await api(`/api/picks/check?ticker=${encodeURIComponent(t)}`)); }
+  catch (e) { picks.checks.set(t, { ticker: t, name: `Couldn't score: ${e.message}`, error: true, checks: [] }); }
+  if (inv.data) renderInvestor();
+}
+$("#inv-search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#inv-q").value.trim();
+  if (q) searchInvestors(q);
+});
+$("#pane-investors").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cik], [data-inv], #inv-score");
+  if (!b) return;
+  if (b.dataset.cik) loadInvestor(b.dataset.cik);
+  else if (b.dataset.inv) { if (ROWS.investors.has(b.dataset.inv)) select("investors", b.dataset.inv); else { showTab("picks"); checkPick(b.dataset.inv); } }
+  else scoreInvestor(b);
+});
+
+// ------------------------------------------------ news for every stock on the other tabs
+const NEWS_EVERY = 10 * 60_000;
+const GROUPS = [["all", "All"], ["activity", "Activity"], ["hedge", "Overnight"], ["picks", "Picks"]];
+const news = { items: [], filter: "all", key: "", at: 0, timer: null };
+
+function groupSymbols() {
+  const g = {};
+  // An investor's 30 holdings would swamp the feed; their news is one click away in the detail panel.
+  for (const [which, rows] of Object.entries(ROWS)) if (which !== "investors") g[which] = new Set([...rows].map(([k, r]) => stockOf(which, k, r)));
+  return g;
+}
+function newsSymbolsChanged() {
+  clearTimeout(news.timer);
+  news.timer = setTimeout(loadNews, 3000);  // the lists load one after another; wait for them to settle
+}
+async function loadNews() {
+  clearTimeout(news.timer);
+  const syms = [...new Set(Object.values(groupSymbols()).flatMap((s) => [...s]))];
+  const key = [...syms].sort().join(",");
+  const age = Date.now() - news.at;
+  if (!syms.length || (key === news.key && age < NEWS_EVERY)) {
+    news.timer = setTimeout(loadNews, syms.length ? NEWS_EVERY - age : 30_000);
+    return;
+  }
+  try {
+    const d = await api(`/api/news?limit=80&symbols=${encodeURIComponent(syms.join(","))}`);
+    Object.assign(news, { items: d.items, key, at: Date.now() });
+    renderNews();
+    updated("news", d.updated);
+  } catch (e) {
+    if (!news.items.length) { $("#news").className = "empty"; $("#news").textContent = `Unavailable (${e.message})`; }
+  }
+  clearTimeout(news.timer);
+  news.timer = setTimeout(loadNews, NEWS_EVERY);
+}
+async function searchNews(q, isSymbol = false) {
+  const msg = $("#news-msg");
+  msg.textContent = `Looking up “${q}”…`;
+  try {
+    let sym = q.toUpperCase(), name = "";
+    if (!isSymbol) {
+      const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+      const hit = match || (alternatives.length === 1 ? alternatives[0] : null);
+      if (!hit) {
+        msg.innerHTML = alternatives.length ? `Which one? ${alternatives.slice(0, 5).map((a) => `<button type="button" class="alt" data-nsym="${esc(a.ticker)}" title="${esc(a.name)}">${esc(a.ticker)}</button>`).join("")}`
+          : `Nothing found for “${esc(q)}”. Try a ticker, “GBP to INR” or “gold”.`;
+        return;
+      }
+      ({ ticker: sym, name } = hit);
+    }
+    msg.textContent = `Headlines${/[=^.]/.test(sym) ? "" : " and SEC filings"} for ${sym}…`;
+    const [n, f] = await Promise.all([api(`/api/news?limit=30&symbols=${encodeURIComponent(sym)}`),
+                                      api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null)]);
+    news.search = { sym, name, items: n.items, filings: f };
+    news.filter = "@search";
+    msg.textContent = "";
+    $("#news-q").value = "";
+    renderNews();
+    $("#pane-news").scrollTop = 0;
+  } catch (e) { msg.textContent = e.message; }
+}
+$("#news-search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#news-q").value.trim();
+  if (q) searchNews(q);
+});
+$("#news-msg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-nsym]");
+  if (b) searchNews(b.dataset.nsym, true);
+});
+
+function renderNews() {
+  const groups = groupSymbols(), f = news.filter;
+  if (f === "@search" && news.search) {
+    const x = news.search;
+    $("#news-filters").innerHTML = GROUPS.map(([k, label]) => `<button data-filter="${k}">${label}</button>`).join("")
+      + `<button data-filter="all" class="active" title="Back to the tabs' headlines">${esc(x.sym)} ✕</button>`;
+    $("#news").className = "";
+    $("#news").innerHTML = `${x.name ? `<div class="d-sub">${esc(x.name)}</div>` : ""}`
+      + (x.items.length ? newsHtml(x.items) : `<div class="empty">No recent headlines for ${esc(x.sym)}.</div>`)
+      + filingsHtml(x.filings) + (x.filings?.red_flags?.length ? fundamentalsHtml(x.filings) : "");
+    return;
+  }
+  const inGroup = (it, g) => it.symbols.some((s) => groups[g].has(s));
+  const shown = news.items.filter((it) => (f === "all" ? true : groups[f] ? inGroup(it, f) : it.symbols.includes(f)));
+  const fresh = news.items.filter((it) => Date.now() - Date.parse(it.published) < 2 * 3600_000).length;
+  $("#n-news").textContent = fresh || "";
+  $("#n-news").title = fresh ? `${fresh} in the last 2 hours` : "";
+  const chips = GROUPS.map(([k, label]) => {
+    const n = k === "all" ? news.items.length : news.items.filter((it) => inGroup(it, k)).length;
+    return `<button data-filter="${k}" class="${f === k ? "active" : ""}">${label} <span class="sub">${n}</span></button>`;
+  });
+  if (!groups[f] && f !== "all") chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
+  $("#news-filters").innerHTML = chips.join("");
+  $("#news").className = shown.length ? "" : "empty";
+  $("#news").innerHTML = shown.length ? newsHtml(shown) : news.at ? "No recent headlines for these stocks." : "Loading headlines…";
+}
+$("#pane-news").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-filter]");
+  if (!b) return;
+  news.filter = b.dataset.filter;
+  renderNews();
+  $("#pane-news").scrollTop = 0;
+});
+
+// ------------------------------------------------ simple view (beginners)
+const LEARN = [
+  ["What is a stock?", "A tiny piece of a company. If the company does well, the piece usually becomes worth more; if it does badly, it can lose value."],
+  ["What is the S&P 500?", "A list of 500 big US companies. When people say \"the market is up\", they usually mean this list went up on average."],
+  ["Why do prices jump around?", "Prices move when more people want to buy than sell, or the other way round. News, company results and the economy all change people's minds."],
+  ["What does \"busy trading\" mean?", "Lots of shares changing hands. Usually something happened, like news or results, and many people are reacting at once."],
+  ["What is \"this time of year\"?", "Some companies have tended to do better in certain months, because of things like holiday shopping. Past patterns can help, but they often don't repeat."],
+  ["Should I buy these?", "This panel explains what's happening; it isn't advice. Many beginners start with a low-cost fund that holds hundreds of companies, and invest for years rather than days."],
+];
+let simpleTimer = null;
+
+function signed(v, d = 1) {
+  return isNum(v) ? `<span class="${sgn(v)}">${v > 0 ? "▲" : v < 0 ? "▼" : ""} ${Math.abs(v).toFixed(d)}%</span>` : "–";
+}
+function headlineLink(h) {
+  return h ? `<a class="hl" data-open="${esc(h.url)}" role="link" tabindex="0" title="${esc(h.summary)}">${esc(h.title)}</a>` : "";
+}
+function renderSimple(d) {
+  const ix = d.indexes.map((i) => `<div title="${esc(i.about)}"><b>${esc(i.name)}</b>${signed(i.change_pct)}</div>`).join("");
+  const hot = d.hot.length ? d.hot.map((h) => `<div class="s-card"><div class="who"><span>${esc(h.name)}</span>${signed(h.change_pct)}</div>
+      <p>${esc(h.text)}</p>${headlineLink(h.headline)}</div>`).join("")
+    : `<p class="empty">Nothing unusual: no big company is moving much more than normal.</p>`;
+  const picks = d.picks === null ? `<p class="empty">Checking about 60 well-known companies… a few seconds.</p>`
+    : d.picks.length ? d.picks.map((p) => `<div class="s-card"><div class="who"><span>${esc(p.name)}</span>${signed(p.expected_20d)}</div>
+        <p>${esc(p.text)}</p>${headlineLink(p.headline)}</div>`).join("")
+        + `<p class="s-note">Estimates come from past years' patterns and recent trends. They are often wrong.</p>`
+    : `<p class="empty">None of the companies we follow has a good track record for this time of year right now.</p>`;
+  const news = d.news.length ? d.news.map((n) => `<div class="news"><a data-open="${esc(n.url)}" role="link" tabindex="0" title="${esc(n.summary)}">${esc(n.title)}</a>
+      <div class="meta">${esc(n.publisher)}${n.published ? ` · ${ago(n.published)}` : ""}</div></div>`).join("")
+    : `<p class="empty">No headlines right now.</p>`;
+  $("#simple").className = "";
+  $("#simple").innerHTML = `
+    <div class="s-mood"><span class="e" aria-hidden="true">${esc(d.mood.emoji)}</span><div><b>${esc(d.mood.title)}</b><span>${esc(d.session)}</span></div></div>
+    <section><h2>In a nutshell${d.briefing.source === "claude" ? ` <span class="s-src">· written by Claude from the data below</span>` : ""}</h2>
+      <p class="s-brief" style="margin:0">${esc(d.briefing.text)}</p></section>
+    <section><h2>The market ${esc(d.when)}</h2><div class="s-ix">${ix}</div>
+      <div class="s-row"><b>Mood</b><span>${esc(d.fear.label)}. ${esc(d.fear.text)}</span></div>
+      ${d.trend.text ? `<div class="s-row"><b>Bigger picture</b><span>${esc(d.trend.text)}</span></div>` : ""}</section>
+    <section><h2>What people are trading most</h2>${hot}</section>
+    <section><h2>Often does well this time of year</h2>${picks}</section>
+    <section><h2>In the news</h2>${news}</section>
+    <section><h2>Good to know</h2>${LEARN.map(([q, a]) => `<details class="s-learn"><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join("")}
+      <p class="s-note">This is information, not financial advice. Prices can go down as well as up.</p></section>`;
+}
+async function simpleLoop() {
+  clearTimeout(simpleTimer);
+  if (!simpleMode) return;
+  let wait = 60_000;
+  try {
+    const d = await api("/api/simple");
+    const open = $$("#simple details[open]").map((x) => x.querySelector("summary").textContent);  // keep answers open across refreshes
+    const scroll = $("#pane-simple").scrollTop;
+    renderSimple(d);
+    $$("#simple details").forEach((x) => (x.open = open.includes(x.querySelector("summary").textContent)));
+    $("#pane-simple").scrollTop = scroll;
+    updated("simple", d.updated);
+    wait = d.picks === null ? 20_000 : d.clock.us_open ? 60_000 : 300_000;  // check back soon while picks are still loading
+  } catch (e) {
+    if ($("#simple").classList.contains("empty")) $("#simple").textContent = `Waiting for the dashboard server… (${e.message})`;
+  }
+  if (simpleMode) simpleTimer = setTimeout(simpleLoop, wait);
+}
+function setMode(simple) {
+  simpleMode = simple;
+  store.set("widgetMode", simple ? "simple" : "pro");
+  document.body.classList.toggle("simple", simple);
+  $("#simple-toggle").checked = simple;
+  showTab(tab);
+  if (simple) simpleLoop(); else clearTimeout(simpleTimer);
+}
+$("#simple-toggle").addEventListener("change", (e) => setMode(e.target.checked));
+
+setMode(simpleMode);
+hedgeLoop();
+activityLoop();
+tradesLoop();
+$$("#pick-style [data-style]").forEach((b) => (b.onclick = () => setPickStyle(b.dataset.style)));
+$$("#act-filters [data-act]").forEach((b) => (b.onclick = () => setActFilter(b.dataset.act)));
+setActFilter(actFilter);
+$("#settings-link").dataset.open = `${location.origin}/settings`;
+if (store.get("widgetInvestor", "")) setTimeout(() => loadInvestor(store.get("widgetInvestor", "")), 3000);
+setPickStyle(pickStyle);
+loadMine();                    // your saved stocks show right away, before the slow ranking
+setTimeout(picksLoop, 2000);  // the slowest call; let the others load first
+</script>
+</body>
+</html>

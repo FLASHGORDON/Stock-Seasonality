@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Settings · Stock Seasonality</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    main { max-width: 640px; }
+    .key { display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; }
+    .key .row { display: flex; gap: 8px; }
+    .key input { flex: 1; font-family: ui-monospace, Menlo, monospace; }
+    .key .label { font-weight: 600; font-size: 13px; }
+    .key .help { font-size: 12px; color: var(--muted); }
+    .badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; margin-left: 6px; }
+    .badge.on { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--pos-text); }
+    .badge.off { background: var(--surface-2); color: var(--muted); }
+    #msg { min-height: 20px; font-size: 13px; }
+    #msg.err { color: var(--neg-text); }
+    #msg.ok { color: var(--pos-text); }
+    .where { font-size: 12px; color: var(--muted); word-break: break-all; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Stock Seasonality</div>
+    <nav class="mode-tabs"><a class="mode" href="/">← Back to dashboard</a></nav>
+  </header>
+  <main>
+    <section class="card">
+      <h2>Settings</h2>
+      <p class="hint" style="margin-bottom:16px">Prices and charts work without any keys. These turn on the
+        optional extras. Keys are kept on this Mac only and are never shown again after you save them.</p>
+      <form id="form" autocomplete="off"></form>
+      <div style="display:flex; gap:10px; align-items:center">
+        <button class="primary" form="form" type="submit">Save</button>
+        <span id="msg" role="status"></span>
+      </div>
+      <p class="where" id="where" style="margin-top:14px"></p>
+    </section>
+    <section class="card">
+      <h2>Trading limits</h2>
+      <p class="hint" style="margin-bottom:16px">Every Trading 212 buy placed from the dashboard or the widget is checked against
+        these first, and blocked with the reason if it breaks one. Sells are never blocked, so you can always get out.</p>
+      <form id="limits" autocomplete="off"></form>
+      <div style="display:flex; gap:10px; align-items:center">
+        <button class="primary" form="limits" type="submit">Save limits</button>
+        <span id="lmsg" role="status"></span>
+      </div>
+      <p class="where" id="lwhere" style="margin-top:14px"></p>
+    </section>
+  </main>
+  <script>
+    const form = document.getElementById("form"), msg = document.getElementById("msg");
+    const say = (text, cls = "") => { msg.textContent = text; msg.className = cls; };
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+    async function load() {
+      const r = await fetch("/api/settings");
+      const d = await r.json();
+      if (!r.ok) { form.innerHTML = `<p>${esc(d.error || "Settings can only be changed on the Mac running the app.")}</p>`; return; }
+      form.innerHTML = d.keys.map((k) => `
+        <div class="key">
+          <div><span class="label">${esc(k.label)}</span>
+            <span class="badge ${k.set ? "on" : "off"}">${k.set ? "Saved" : "Not set"}</span></div>
+          <div class="row">
+            <input type="${k.secret ? "password" : "text"}" name="${esc(k.name)}" value="${k.secret ? "" : esc(k.value || "")}"
+                   placeholder="${k.secret ? (k.set ? "•••••••• (leave blank to keep)" : "Paste here") : "Your Name you@example.com"}"
+                   ${k.from_shell ? "disabled title='Set in your shell environment'" : ""}>
+            ${k.set && !k.from_shell ? `<button type="button" class="secondary" data-clear="${esc(k.name)}">Remove</button>` : ""}
+          </div>
+          <div class="help">${esc(k.help)}${k.link ? ` <a href="${esc(k.link)}" target="_blank" rel="noopener">Get one ↗</a>` : ""}
+            ${k.from_shell ? " (set in your shell; change it there)" : ""}</div>
+        </div>`).join("");
+      document.getElementById("where").textContent = `Saved in ${d.file}`;
+    }
+
+    async function save(updates) {
+      say("Saving…");
+      const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+                                               body: JSON.stringify(updates) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { say(d.error || "Couldn't save.", "err"); return; }
+      await load();
+      say("Saved. It takes effect right away.", "ok");
+    }
+
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const updates = {};
+      for (const el of form.querySelectorAll("input[name]")) if (el.value.trim()) updates[el.name] = el.value.trim();
+      if (!Object.keys(updates).length) { say("Nothing to save: paste a key first."); return; }
+      save(updates);
+    });
+    form.addEventListener("click", (e) => {
+      const name = e.target.dataset && e.target.dataset.clear;
+      if (name && confirm("Remove this key?")) save({ [name]: "" });
+    });
+    load();
+
+    const lform = document.getElementById("limits"), lmsg = document.getElementById("lmsg");
+    const lsay = (text, cls = "") => { lmsg.textContent = text; lmsg.className = cls; };
+    function renderLimits(d) {
+      const L = d.limits;
+      const field = (k, input) => `<div class="key"><span class="label">${esc(d.labels[k])}</span><div class="row">${input}</div></div>`;
+      const num = (k, step) => field(k, `<input type="number" min="0" step="${step}" name="${k}" value="${esc(L[k])}">`);
+      lform.innerHTML = num("max_order", "any") + num("max_position_pct", "any") + num("cash_buffer_pct", "any") + num("max_orders_per_day", "1")
+        + `<div class="key"><label class="label"><input type="checkbox" name="one_buy_per_day" ${L.one_buy_per_day ? "checked" : ""}> ${esc(d.labels.one_buy_per_day)}</label></div>`
+        + field("blocked", `<input type="text" name="blocked" value="${esc(L.blocked.join(", "))}" placeholder="e.g. GME, AMC">`);
+      document.getElementById("lwhere").textContent = `${d.today} buys placed today${d.remaining == null ? "" : `, ${d.remaining} left`} · saved in ${d.file}`;
+    }
+    async function loadLimits() {
+      const r = await fetch("/api/limits");
+      if (r.ok) renderLimits(await r.json());
+    }
+    lform.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const v = (n) => lform.elements[n].value;
+      const body = { max_order: Number(v("max_order")), max_position_pct: Number(v("max_position_pct")),
+                     cash_buffer_pct: Number(v("cash_buffer_pct")), max_orders_per_day: Number(v("max_orders_per_day")),
+                     one_buy_per_day: lform.elements.one_buy_per_day.checked,
+                     blocked: v("blocked").split(/[,\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean) };
+      lsay("Saving…");
+      const r = await fetch("/api/limits", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { lsay(d.error || "Couldn't save.", "err"); return; }
+      renderLimits(d);
+      lsay("Saved. The next order uses them.", "ok");
+    });
+    loadLimits();
+  </script>
+</body>
+</html>

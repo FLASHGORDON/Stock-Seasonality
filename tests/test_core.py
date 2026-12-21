@@ -3,9 +3,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from seasonality import analysis as A
-from seasonality import forecast as F
-from seasonality import universe as U
+from seasonality.analysis import seasonal as A
+from seasonality.analysis import forecast as F
+from seasonality.market import universe as U
 
 
 @pytest.fixture
@@ -76,8 +76,8 @@ def test_related_includes_mag7_and_group():
 
 
 # ---------------------------------------------------------------- Trading 212 + picks
-from seasonality import picks as P  # noqa: E402
-from seasonality import trading212 as T  # noqa: E402
+from seasonality.strategies import picks as P  # noqa: E402
+from seasonality.broker import trading212 as T  # noqa: E402
 
 
 def test_symbol_map_us_only():
@@ -144,7 +144,8 @@ def test_score_ticker_ranks_planted_strength(prices):
 
 
 def test_check_ticker_scores_one_searched_stock(monkeypatch, prices):
-    from seasonality import pipeline, web
+    from seasonality.analysis import pipeline
+    from seasonality.web import app as web
 
     ctx = pipeline.MarketContext(pd.DataFrame({"SHOP": prices, "SPY": prices * 1.01}), pd.DataFrame(),
                                  pd.DataFrame(), pd.DataFrame())
@@ -168,7 +169,7 @@ def test_check_ticker_scores_one_searched_stock(monkeypatch, prices):
 
 
 def test_saved_list_is_shared_and_merged_into_cached_picks(monkeypatch, tmp_path, prices):
-    from seasonality import web
+    from seasonality.web import app as web
 
     monkeypatch.setattr(P, "MY_PICKS", tmp_path / "my_picks.json")
     monkeypatch.setattr(P, "CACHE_DIR", tmp_path)
@@ -198,14 +199,30 @@ def test_saved_list_is_shared_and_merged_into_cached_picks(monkeypatch, tmp_path
     web._cache.clear()
 
 
-def test_web_order_maps_symbol_to_t212(monkeypatch):
-    from seasonality import web
+def test_web_order_maps_symbol_to_t212(monkeypatch, tmp_path):
+    from seasonality.broker import risk as R
+    from seasonality.web import app as web
 
     placed = []
+    monkeypatch.setattr(R, "ORDER_LOG", tmp_path / "log.json")
+    monkeypatch.setattr(R, "LIMITS_FILE", tmp_path / "limits.json")
+    monkeypatch.setattr(R, "last_price", lambda s: 200.0)
 
     class Fake:
         def symbol_map(self):
             return {"AAPL": {"ticker": "AAPL_US_EQ"}}
+
+        def summary(self):
+            return {"currency": "USD", "totalValue": 10000, "cash": {"availableToTrade": 10000}}
+
+        def positions(self):
+            return []
+
+        def orders(self):
+            return []
+
+        def instruments(self):
+            return [{"ticker": "AAPL_US_EQ", "currencyCode": "USD"}]
 
         def market_order(self, ticker, qty):
             placed.append((ticker, qty))
@@ -220,7 +237,7 @@ def test_web_order_maps_symbol_to_t212(monkeypatch):
 
 
 # ---------------------------------------------------------------- ask Claude
-from seasonality import ask as Q  # noqa: E402
+from seasonality.web import ask as Q  # noqa: E402
 
 
 def test_clean_history_keeps_alternating_text_turns():
@@ -232,7 +249,7 @@ def test_clean_history_keeps_alternating_text_turns():
 
 
 def test_fred_failure_uses_cache_without_retrying(monkeypatch, tmp_path):
-    from seasonality import macro as M
+    from seasonality.market import macro as M
 
     (tmp_path / "fred_CPIAUCSL.csv").write_text("DATE,CPIAUCSL\n2025-01-01,300\n2025-02-01,301\n")
     (tmp_path / "fred_UNRATE.csv").write_text("DATE,UNRATE\n2025-01-01,4.1\n")

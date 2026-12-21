@@ -7,10 +7,10 @@ import os
 import sys
 import warnings
 
-from . import universe as U
-from .pipeline import analyze_stock, scan_group
-from .report import DISCLAIMER, build_scan_report, build_stock_report, summary_lines
-from .strategy import STRATEGIES, plan
+from seasonality.market import universe as U
+from seasonality.analysis.pipeline import analyze_stock, scan_group
+from seasonality.reports.pdf import DISCLAIMER, build_scan_report, build_stock_report, summary_lines
+from seasonality.analysis.strategy import STRATEGIES, plan
 
 
 def _print_plan(r, strategy: str) -> None:
@@ -90,7 +90,7 @@ TONES = {"good": "Favorable", "bad": "Unfavorable", "mixed": "Mixed"}
 
 
 def cmd_picks_backtest(years: int) -> int:
-    from .picks import backtest
+    from seasonality.strategies.picks import backtest
 
     print("Replaying both pick styles every 10 trading days over the last two years...")
     b = backtest(years)
@@ -110,8 +110,8 @@ def cmd_picks_backtest(years: int) -> int:
 
 
 def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes: bool, style: str = "strength") -> int:
-    from . import trading212 as T
-    from .picks import buy_favorable, ranked, stock_picks
+    from seasonality.broker import trading212 as T
+    from seasonality.strategies.picks import buy_favorable, ranked, stock_picks
 
     label = "buying the dip" if style == "dip" else "the Bullish plan"
     print(f"Scoring stocks for {label}" + (" (filtered to Trading 212 instruments)..." if T.configured() else
@@ -151,8 +151,8 @@ def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes
 
 
 def cmd_hedge(budget: float, n: int, buy: bool, sell_due: bool, assume_yes: bool, execute: bool = False) -> int:
-    from . import hedge as H
-    from . import trading212 as T
+    from seasonality.strategies import hedge as H
+    from seasonality.broker import trading212 as T
 
     if execute:
         if not T.configured():
@@ -242,7 +242,7 @@ def cmd_hedge(budget: float, n: int, buy: bool, sell_due: bool, assume_yes: bool
 
 def cmd_paper_check() -> int:
     """Check the Trading 212 Practice key against each endpoint the app uses, without placing orders."""
-    from . import trading212 as T
+    from seasonality.broker import trading212 as T
 
     key, secret = os.environ.get("T212_API_KEY"), os.environ.get("T212_API_SECRET")
     print(f"T212_API_KEY:    {'set (' + str(len(key.strip())) + ' chars)' if key else 'NOT SET'}")
@@ -287,7 +287,7 @@ def interactive(years: int) -> int:
         elif choice == "6":
             cmd_universe()
         elif choice == "7":
-            from .web import serve
+            from seasonality.web.app import serve
             serve()
         elif choice == "8":
             cmd_picks(years, [], False, 1000, False)
@@ -296,7 +296,7 @@ def interactive(years: int) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    from .settings import load_dotenv
+    from seasonality.config.settings import load_dotenv
 
     load_dotenv()
     parser = argparse.ArgumentParser(description="Stock seasonality, outlook and timing reports.")
@@ -353,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "universe":
         return cmd_universe()
     if args.cmd == "serve":
-        from .web import serve
+        from seasonality.web.app import serve
         serve(args.host, args.port)
         return 0
     return interactive(args.years)

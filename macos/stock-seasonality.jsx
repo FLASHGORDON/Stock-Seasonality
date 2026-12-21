@@ -172,9 +172,12 @@ function coverClick(e) {
   syncCover();
 }
 
+// No backdrop-filter: macOS draws a backdrop blur only while Übersicht's window is active, so the panel used to turn
+// see-through whenever you clicked another app. A fixed tint looks the same focused or not. It sits under the page's
+// own rgba(22,22,24,0.72) panel, giving about 87% opacity in all.
 const panel = (p) => ({
   position: "fixed", left: p.x, top: p.y, width: size.w, height: size.h, borderRadius: 14, overflow: "hidden",
-  WebkitBackdropFilter: "blur(18px) saturate(1.4)", backdropFilter: "blur(18px) saturate(1.4)",
+  background: "rgba(22,22,24,0.55)",
 });
 const handle = {
   position: "absolute", top: 0, left: 0, right: 64, height: HANDLE, cursor: "grab", zIndex: 2,

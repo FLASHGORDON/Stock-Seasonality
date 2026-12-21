@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from seasonality import hedge as H
+from seasonality.strategies import hedge as H
 
 
 def make_px(n=300, seed=1, hot="NVDL"):
@@ -143,6 +143,9 @@ def test_journal_due_and_closed_positions(tmp_path, monkeypatch):
 
 
 def test_execute_sells_due_then_buys_and_skips_already_bought(tmp_path, monkeypatch):
+    from seasonality.broker import risk as R
+    monkeypatch.setattr(R, "ORDER_LOG", tmp_path / "log.json")
+    monkeypatch.setattr(R, "LIMITS_FILE", tmp_path / "limits.json")
     monkeypatch.setattr(H, "JOURNAL", tmp_path / "j.json")
     monkeypatch.setattr(H, "CACHE_DIR", tmp_path)
     today = H.market_clock()["today"]
@@ -166,6 +169,12 @@ def test_execute_sells_due_then_buys_and_skips_already_bought(tmp_path, monkeypa
         def market_order(self, ticker, qty):
             orders.append((ticker, qty))
             return {"id": len(orders)}
+
+        def summary(self):
+            return {"currency": "USD", "totalValue": 100000, "cash": {"availableToTrade": 90000}}
+
+        def orders(self):
+            return []
 
     monkeypatch.setattr(H.T, "client", lambda: FakeClient())
     pick = lambda etf, tk: {"etf": etf, "t212": {"ticker": tk, "quantity": 1.5, "price": 100.0,
