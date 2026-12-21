@@ -23,7 +23,11 @@ stock-seasonality = "seasonality.cli:main"
 [dependency-groups]
 dev = ["pytest"]
 # The macOS menu-bar app and its packaging: macos/build_app.sh
-app = ["rumps>=0.4", "pyinstaller>=6.10"]
+app = [
+    "rumps>=0.4",
+    "pyinstaller>=6.10",
+    "pyobjc-framework-webkit>=12.2.2",
+]
 
 [build-system]
 requires = ["hatchling"]

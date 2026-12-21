@@ -14,7 +14,8 @@
     html, body { margin: 0; background: transparent; height: 100%; }
     body { font: 12.5px/1.4 system-ui, -apple-system, "SF Pro Text", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
     .panel { background: rgba(22, 22, 24, 0.72); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 10px;
-      height: 100%; display: flex; flex-direction: column; }
+      height: 100%; display: flex; flex-direction: column; position: relative; }
+    .native-open { position: absolute; top: 8px; right: 12px; }
     /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
     header { display: flex; align-items: baseline; gap: 8px; padding-right: 58px; min-height: 22px; user-select: none; }
     h1 { font-size: 13px; margin: 0; font-weight: 650; letter-spacing: 0.01em; }
@@ -288,10 +289,16 @@ function updated(which, time) {
 
 // Links: inside the desktop widget the page sits in an iframe that can't open windows itself, so it asks the
 // widget (macos/stock-seasonality.jsx) to open them in the default browser. In a normal browser tab it opens them directly.
+// In the app's native desktop widget (seasonality/desktop_widget.py) links go to the app over its message bridge.
+const nativeHost = window.webkit?.messageHandlers?.stockSeasonality;
 function openUrl(url) {
-  if (window.parent !== window) window.parent.postMessage({ type: "stock-seasonality:open", url }, "*");
+  if (nativeHost) nativeHost.postMessage({ type: "open", url });
+  else if (window.parent !== window) window.parent.postMessage({ type: "stock-seasonality:open", url }, "*");
   else window.open(url, "_blank", "noopener");
 }
+// The native widget draws only the page, so the page carries the Open button the Übersicht widget used to add.
+if (nativeHost) $(".panel").insertAdjacentHTML("beforeend",
+  `<button class="btn native-open" data-open="${esc(location.origin)}/" title="Open the full dashboard">Open ↗</button>`);
 // While the desktop widget's window isn't focused, macOS doesn't deliver scrolls or clicks into this frame, so the
 // widget catches them on a cover above the frame and passes them in here (see macos/stock-seasonality.jsx).
 // Coordinates are already relative to this frame. Only messages from the page that embeds us are accepted.
