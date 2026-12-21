@@ -219,6 +219,18 @@ def picks():
                           "macro_now": r.macro_now, "t212": r.t212}))
 
 
+@app.get("/api/picks/backtest")
+def picks_backtest():
+    """Both pick styles replayed over the last two years. Slow (~15 s) and it only changes daily, so kept 12 hours."""
+    years = int(request.args.get("years", 5))
+    try:
+        bt, ts = _cached(("picks-backtest", years), request.args.get("refresh") == "1",
+                         lambda: P.backtest(years), ttl=12 * 3600)
+    except ValueError as e:
+        abort(422, str(e))
+    return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), **bt}))
+
+
 def _check(ticker: str, years: int, refresh: bool = False) -> tuple[dict, float]:
     def compute():
         known = U.all_known().get(ticker)

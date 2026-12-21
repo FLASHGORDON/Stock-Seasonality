@@ -663,6 +663,31 @@ const PICK_VERDICT = { good: "conditions support buying now.", bad: "wait for th
   mixed: "no strong edge; scale in over a few weeks rather than all at once." };
 const pickOrder = (a, b) => (b.score - a.score) || ((b.expected_20d ?? -99) - (a.expected_20d ?? -99)) || ((b.prob_up_20d ?? 0) - (a.prob_up_20d ?? 0));
 
+// Two pick styles, both scored by the server for every stock. "dip" rows carry their own score/tone/checks in p.dip.
+const PICK_STYLES = {
+  strength: { name: "Buy strength", checks: "Outlook · Trend · Month · RSI", favorable: "score ≥ 2",
+    hint: "Stocks already rising: a bullish 20-day outlook, an uptrend, a strong month and RSI not overbought. The same checks as the Bullish plan.",
+    note: "Same four checks as the Bullish plan." },
+  dip: { name: "Buy the dip", checks: "Trend · Pullback · RSI · Month", favorable: "uptrend + 5–20% pullback + score ≥ 2.5",
+    hint: "Stocks still above their 200-day average that have pulled back 5–20% from their 3-month high, best when RSI is low or the month is usually strong. Stocks below their 200-day average are excluded: those are falling, not dipping.",
+    note: "Buy the dip: a pullback inside a long-term uptrend." },
+};
+const DIP_VERDICT = { good: "a pullback in a long-term uptrend, with RSI or seasonality on its side.",
+  bad: "it's below its 200-day average: a falling stock, not a dip.",
+  mixed: "no proper dip right now (or nothing else agrees); wait for a 5–20% pullback." };
+const TONE_RANK = { good: 2, mixed: 1, bad: 0 };
+const pickStyle = () => state.pickStyle || "strength";
+const styled = (p) => (pickStyle() === "dip" && p.dip ? { ...p, ...p.dip } : p);
+const styledOrder = (a, b) => (pickStyle() === "dip" ? (TONE_RANK[b.tone] - TONE_RANK[a.tone]) : 0) || pickOrder(a, b);
+const styledPicks = () => (state.picks ? state.picks.picks.map(styled).sort(styledOrder) : []);
+function setPickStyle(style) {
+  state.pickStyle = style; save("pickStyle", style);
+  $$("#picks-form [data-style]").forEach((b) => { b.classList.toggle("active", b.dataset.style === style); b.setAttribute("aria-checked", b.dataset.style === style); });
+  $("#picks-hint").innerHTML = `${esc(PICK_STYLES[style].hint)} Ranks ~60 large caps plus your paper holdings and your own tickers, keeping only stocks tradable on Trading 212. Orders go to your Trading 212 <b>Practice (paper) account only</b>.`;
+  if (state.picks) renderPicks();
+  if (state.pickCheck) renderPickCheck();
+}
+
 // Your list lives on the server (cache/my_picks.json), so the dashboard and the desktop widget share it.
 const myPicks = () => state.mine || [];
 function setMyPicks(list) { state.mine = list; renderMyPicks(); }
@@ -723,10 +748,11 @@ async function checkPick(ticker, alternatives = []) {
 }
 
 function renderPickCheck() {
-  const { row: p, alternatives } = state.pickCheck, el = $("#pick-search");
+  const { alternatives } = state.pickCheck, p = styled(state.pickCheck.row), el = $("#pick-search"), st = PICK_STYLES[pickStyle()];
   const live = p.t212.configured && !p.t212.error, qty = sharesFor(budget(), p.price), mine = myPicks().includes(p.ticker);
-  const others = state.picks?.picks.filter((x) => x.ticker !== p.ticker);
-  const rank = others ? others.filter((x) => pickOrder(x, p) < 0).length + 1 : null;
+  const others = state.picks ? styledPicks().filter((x) => x.ticker !== p.ticker) : null;
+  const rank = others ? others.filter((x) => styledOrder(x, p) < 0).length + 1 : null;
+  const verdict = pickStyle() === "dip" ? DIP_VERDICT : PICK_VERDICT;
   const checks = p.checks.map((c) => {
     const [cls, sym] = c.score > 0 ? ["plus", "✓"] : c.score < 0 ? ["minus", "✗"] : ["zero", "·"];
     return `<li><span class="mark ${cls}" aria-label="${cls}">${sym}</span><span><b>${esc(c.label)}</b> — ${esc(c.detail)}</span></li>`;
@@ -735,7 +761,7 @@ function renderPickCheck() {
   el.innerHTML = `<div class="card plan ${p.tone}">
     <div class="result-head"><div>
         <div class="verdict"><span class="badge ${p.tone}">${TONE[p.tone]}</span>${esc(p.ticker)} · ${esc(p.name)}</div>
-        <div class="sub">Buy now? ${TONE[p.tone]}: ${esc(PICK_VERDICT[p.tone])} Score ${p.score.toFixed(1)} (≥ 2 is favorable)
+        <div class="sub">${esc(st.name)}? ${TONE[p.tone]}: ${esc(verdict[p.tone])} Score ${p.score.toFixed(1)} (favorable: ${esc(st.favorable)})
           ${rank ? ` · would rank #${rank} of ${others.length + 1} in the current picks` : ""} · data ${esc(p.fetched_at)}</div></div>
       <div class="row">
         ${mine ? `<span class="small">✓ In your list</span>` : `<button class="primary" id="pick-add">＋ Add to my list</button>`}
@@ -743,14 +769,14 @@ function renderPickCheck() {
         <button class="secondary" id="pick-close" aria-label="Close">✕</button></div></div>
     <div class="tiles">${tile("Price", money(p.price))}${tile("20d expected", pct(p.expected_20d), sgn(p.expected_20d))}
       ${tile("Chance up (20d)", pct(p.prob_up_20d, false, 0))}${tile("20d target", money(p.target_20d))}
-      ${tile("Risk (10th pct)", money(p.risk_20d))}${tile("YTD", pct(p.ytd), sgn(p.ytd))}</div>
+      ${tile("Risk (10th pct)", money(p.risk_20d))}${tile("YTD", pct(p.ytd), sgn(p.ytd))}${tile("Off 3-month high", pct(p.off_3m_high), sgn(p.off_3m_high))}</div>
     <div class="plan-grid" style="margin-top:12px">
       <div><h3>What supports or works against it</h3><ul class="checks">${checks}</ul></div>
       <div><h3>Timing</h3><p class="small"><b>Best entry in the next 45 days:</b> ${p.best_entry ? `${fmtDate(p.best_entry)} (${pct(p.best_entry_return)} avg after)` : "none clear"}<br>
         <b>Strongest months:</b> ${esc(p.best_months.join(", ") || "–")}<br><b>Trend:</b> ${esc(p.trend)}${p.held ? `<br><b>You hold:</b> ${p.held} shares` : ""}</p>
         ${tradable}</div></div>
     ${alternatives.length ? `<details style="margin-top:10px"><summary class="small">Not the stock you meant?</summary><div class="alt-list">${altButtons(alternatives)}</div></details>` : ""}
-    <p class="legend-note">Same four checks as the Bullish plan. Five years gives only five samples per month: treat this as one input, not advice.</p></div>`;
+    <p class="legend-note">${esc(st.note)} Switch the style above the search to see the other verdict. Five years gives only five samples per month: treat this as one input, not advice.</p></div>`;
   $("#pick-close").onclick = () => { el.innerHTML = ""; state.pickCheck = null; };
   $$(".alt", el).forEach((b) => (b.onclick = () => checkPick(b.dataset.ticker)));
   const add = $("#pick-add");
@@ -787,17 +813,17 @@ async function runPicks() {
 }
 
 function renderPicks() {
-  const d = state.picks, live = d.t212.configured && !d.t212.error;
-  const fav = d.picks.filter((p) => p.tone === "good"), toBuy = fav.filter((p) => !p.held).slice(0, 5);
+  const d = state.picks, live = d.t212.configured && !d.t212.error, list = styledPicks(), st = PICK_STYLES[pickStyle()];
+  const fav = list.filter((p) => p.tone === "good"), toBuy = fav.filter((p) => !p.held).slice(0, 5);
   const marks = (p) => p.checks.map((c) => {
     const [cls, sym] = c.score > 0 ? ["plus", "✓"] : c.score < 0 ? ["minus", "✗"] : ["zero", "·"];
     return `<span class="mark ${cls}" title="${esc(`${c.label}: ${c.detail}`)}">${sym}</span>`;
   }).join("");
-  const rows = d.picks.map((p, i) => {
+  const rows = list.map((p, i) => {
     const qty = sharesFor(budget(), p.price);
     return [i + 1, { html: `${esc(p.ticker)}${p.mine ? ` <span class="tag mine" title="From your list">★</span>` : ""}`, num: false }, { v: p.name, num: false }, { html: `<span class="badge ${p.tone}">${TONE[p.tone]}</span>`, num: false },
       p.score.toFixed(1), { html: `<span class="marks">${marks(p)}</span>`, num: false }, money(p.price), pc(p.expected_20d), pct(p.prob_up_20d, false, 0),
-      money(p.target_20d), money(p.risk_20d), { v: p.trend, num: false }, isNum(p.rsi14) ? p.rsi14.toFixed(0) : "–",
+      money(p.target_20d), money(p.risk_20d), { v: p.trend, num: false }, pc(p.off_3m_high), isNum(p.rsi14) ? p.rsi14.toFixed(0) : "–",
       p.best_entry ? `${fmtDate(p.best_entry)} (${pct(p.best_entry_return)})` : "–", p.held ? `${p.held} sh` : "",
       live && p.t212_ticker ? { html: `<button class="${p.tone === "good" ? "primary sm" : "secondary sm"}" data-buy="${esc(p.ticker)}" data-qty="${qty}" ${qty > 0 ? "" : "disabled"}>Paper buy ${qty}</button>`, num: false } : ""];
   });
@@ -805,15 +831,15 @@ function renderPicks() {
   const note = d.t212.error ? `<div class="card error">Trading 212: ${esc(d.t212.error)}. Showing picks without availability check.</div>`
     : !d.t212.configured ? `<p class="small">Trading 212 not connected: picks are not filtered by availability and orders are disabled.</p>` : "";
   $("#picks-results").innerHTML = `${note}
-    <div class="card"><div class="result-head"><div><h2>Favorable to buy now: ${fav.length} of ${d.picks.length}</h2>
-        <div class="sub">Data fetched ${esc(d.fetched_at)} · scored with the Bullish plan's checks (score ≥ 2 = favorable)</div></div>
+    <div class="card"><div class="result-head"><div><h2>${esc(st.name)}: ${fav.length} of ${list.length} favorable now</h2>
+        <div class="sub">Data fetched ${esc(d.fetched_at)} · favorable = ${esc(st.favorable)}</div></div>
         ${live && toBuy.length ? `<button class="primary" id="buy-all">Paper buy top ${toBuy.length} (~$${budget().toLocaleString()} each)</button>` : ""}</div>
       ${fav.length ? `<div class="windows" style="margin-top:10px">${fav.slice(0, 10).map((p) => `<span class="window"><b>${esc(p.ticker)}</b> <span class="${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span> · ${pct(p.prob_up_20d, false, 0)} up</span>`).join("")}</div>`
-        : `<p class="small" style="margin-top:8px">Nothing scores as favorable right now; the best-ranked names below are the closest.</p>`}
+        : `<p class="small" style="margin-top:8px">${pickStyle() === "dip" ? "No stock in an uptrend has a proper dip right now; the closest are at the top below." : "Nothing scores as favorable right now; the best-ranked names below are the closest."}</p>`}
       ${skipped}</div>
     <div class="card"><h3>All candidates, best first</h3>
-      ${table(["#", "Ticker", "Name", "Verdict", "Score", "Outlook · Trend · Month · RSI", "Price", "20d expected", "Chance up", "20d target", "Risk (10th pct)", "Trend", "RSI", "Best entry (45d)", "Held", ""],
-        rows, { numFrom: 4, rowClass: (i) => (d.picks[i].tone === "good" ? "fav" : "") })}
+      ${table(["#", "Ticker", "Name", "Verdict", "Score", st.checks, "Price", "20d expected", "Chance up", "20d target", "Risk (10th pct)", "Trend", "Off 3m high", "RSI", "Best entry (45d)", "Held", ""],
+        rows, { numFrom: 4, rowClass: (i) => (list[i].tone === "good" ? "fav" : "") })}
       <p class="legend-note">★ = from your list. Hover the ✓ ✗ · marks to see each check. Share counts use your budget per pick ÷ latest price, rounded down to 0.01 shares.
         Market orders placed while the US market is closed are queued for the open.</p></div>
     <div class="card"><h3>Macro backdrop</h3>${table(["Indicator", "Latest"], Object.entries(d.macro_now))}</div>`;
@@ -825,6 +851,32 @@ function renderPicks() {
     all.disabled = true;
     for (const [t, q] of list) await placeOrder(t, q, $(`[data-buy="${t}"]`), { confirmFirst: false });
   };
+}
+
+const YMD = { month: "short", day: "numeric", year: "numeric" };
+async function runPicksBacktest() {
+  const el = $("#picks-bt-out");
+  loading(el, "Replaying both styles every 10 trading days over the last two years… about 15–30 seconds the first time.");
+  try { state.picksBt = await api(`/api/picks/backtest?years=${state.years}`); renderPicksBacktest(); }
+  catch (e) { errorBox(el, e.message); }
+}
+
+function renderPicksBacktest() {
+  const b = state.picksBt, el = $("#picks-bt-out");
+  const row = (name, s) => (s.signals ? [{ v: name, num: false }, s.signals.toLocaleString(), pc(s.avg_return), pc(s.median_return),
+    pct(s.win_rate, false, 0), pc(s.worst)] : [{ v: name, num: false }, "0", "–", "–", "–", "–"]);
+  const s = b.styles, edge = (x) => (x.signals ? x.avg_return - b.all.avg_return : NaN);
+  el.innerHTML = `<div class="card"><div class="result-head"><div><h3>How each style did: ${fmtDate(b.start, YMD)} – ${fmtDate(b.end, YMD)}</h3>
+      <div class="sub">Every ${b.step_days} trading days (${b.dates} dates) each of ${b.stocks} stocks was scored with only the data known that day,
+        then held ${b.hold_days} trading days. Computed ${esc(b.fetched_at)}.</div></div>
+      <button class="secondary" id="picks-bt-close" aria-label="Close">✕</button></div>
+    ${table(["Picks", "Signals", `Avg ${b.hold_days}-day return`, "Median", "Rose", "Worst"],
+      [row("▲ Buy strength: favorable", s.strength), row("↘ Buy the dip: favorable", s.dip), row("Every stock, every date (baseline)", b.all)])}
+    <p class="small" style="margin-top:8px">Versus simply holding every stock: Buy strength <b class="${sgn(edge(s.strength))}">${pct(edge(s.strength))}</b>,
+      Buy the dip <b class="${sgn(edge(s.dip))}">${pct(edge(s.dip))}</b> per ${b.hold_days}-day trade on average.</p>
+    <p class="legend-note">Two years is a short test, and the signals overlap (the same stock is often picked on back-to-back dates), so small differences are noise.
+      The stocks are today's large caps, which flatters every row: companies that shrank or disappeared aren't in the list. No trading costs.</p></div>`;
+  $("#picks-bt-close").onclick = () => { el.innerHTML = ""; };
 }
 
 // ---------------------------------------------------------------- hedge: one-night leveraged ETF trades
@@ -1022,6 +1074,9 @@ function init() {
   $("#budget").value = load("budget", "1000");
   $("#budget").onchange = () => { save("budget", $("#budget").value); if (state.picks) renderPicks(); if (state.pickCheck) renderPickCheck(); };
   $("#picks-form").onsubmit = (e) => { e.preventDefault(); runPicks(); };
+  $$("#picks-form [data-style]").forEach((b) => (b.onclick = () => setPickStyle(b.dataset.style)));
+  setPickStyle(PICK_STYLES[load("pickStyle", "strength")] ? load("pickStyle", "strength") : "strength");
+  $("#picks-bt").onclick = runPicksBacktest;
   $("#pick-search-form").onsubmit = (e) => { e.preventDefault(); const q = $("#pick-q").value.trim(); if (q) searchPick(q); };
   loadMyPicks();
   $("#hedge-budget").value = load("hedgeBudget", "1000");

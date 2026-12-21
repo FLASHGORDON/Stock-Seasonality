@@ -79,13 +79,20 @@
     <section id="picks-mode" hidden>
       <form id="picks-form" class="card form-card" autocomplete="off">
         <div class="field">
+          <span class="label">Style</span>
+          <div class="segmented" role="radiogroup" aria-label="Pick style">
+            <button type="button" data-style="strength" title="Stocks already rising: uptrend, bullish outlook and seasonality">▲ Buy strength</button>
+            <button type="button" data-style="dip" title="Stocks in a long-term uptrend that have pulled back 5–20%">↘ Buy the dip</button>
+          </div>
+        </div>
+        <div class="field">
           <label for="budget">Paper budget per pick ($)</label>
           <input id="budget" type="number" min="1" step="any" value="1000" style="width:150px">
         </div>
         <button class="primary" type="submit">Find picks</button>
         <label class="check"><input type="checkbox" id="picks-refresh"> Force fresh download</label>
-        <p class="hint">Ranks ~60 large caps plus your paper holdings and your own tickers, keeping only stocks tradable on Trading 212,
-          using the same checks as the Bullish plan. Orders go to your Trading 212 <b>Practice (paper) account only</b>.</p>
+        <button class="secondary" type="button" id="picks-bt" style="height:38px" title="Replay both styles over the last two years">Compare styles (backtest)</button>
+        <p class="hint" id="picks-hint"></p>
       </form>
       <form id="pick-search-form" class="card form-card" autocomplete="off">
         <div class="field grow">
@@ -97,6 +104,7 @@
       </form>
       <div id="pick-search"></div>
       <div id="account"></div>
+      <div id="picks-bt-out"></div>
       <div id="picks-status"></div>
       <div id="picks-results"></div>
     </section>

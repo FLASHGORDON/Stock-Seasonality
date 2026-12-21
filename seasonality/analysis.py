@@ -106,11 +106,16 @@ def ytd_average(paths: pd.DataFrame) -> pd.Series:
     return full.mean(axis=1).dropna().rolling(5, min_periods=1).mean()
 
 
-def rsi(prices: pd.Series, n: int = 14) -> float:
+def rsi_series(prices: pd.Series, n: int = 14) -> pd.Series:
+    """RSI for every day; each value uses only prices up to that day."""
     d = prices.diff()
     up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
     down = -d.clip(upper=0).ewm(alpha=1 / n, adjust=False).mean()
-    return float(100 - 100 / (1 + up.iloc[-1] / down.iloc[-1]))
+    return 100 - 100 / (1 + up / down)
+
+
+def rsi(prices: pd.Series, n: int = 14) -> float:
+    return float(rsi_series(prices, n).iloc[-1])
 
 
 def current_state(prices: pd.Series) -> dict:
@@ -139,6 +144,7 @@ def current_state(prices: pd.Series) -> dict:
         "ret_3m": ret(63),
         "ret_ytd": (last / ytd_base.iloc[-1] - 1) * 100 if len(ytd_base) else np.nan,
         "off_52w_high": (last / p.iloc[-252:].max() - 1) * 100,
+        "off_3m_high": (last / p.iloc[-63:].max() - 1) * 100,
         "vol_20d": daily.iloc[-20:].std() * np.sqrt(252) * 100,
         "trend": trend,
     }

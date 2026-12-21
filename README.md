@@ -101,6 +101,24 @@ Trading 212 and scores each one with the same four checks as the Bullish plan: 2
 seasonality and RSI. A score of 2 or more is **Favorable**, the same rule the plan card uses. Each row shows the 20-day
 expected move, chance of a gain, target, risk level and the best entry date in the next 45 days.
 
+**Two styles** (the switch at the top of the tab; the terminal uses `picks --dip`):
+
+- **▲ Buy strength** (default): the checks above. It favors stocks that are already rising.
+- **↘ Buy the dip:** a pullback inside a long-term uptrend. Each stock is scored on
+  - long-term trend: above its 200-day average +1, below −1 (a falling stock, not a dip)
+  - pullback from its 3-month high: 5–20% +1, 3–5% +0.5, over 20% −0.5
+  - RSI: 30 or below +1, 40 or below +0.5, 70 or above −0.5
+  - this month's seasonality: ±1
+
+  It's **Favorable** when the stock is above its 200-day average, down at least 5% (and no more than 20%), and scores
+  2.5 or more, so RSI or seasonality has to agree. Anything below its 200-day average is Unfavorable.
+
+The table, the verdicts, the search result and *Paper buy top N* all follow the chosen style. **Compare styles
+(backtest)** (or `picks --backtest`) re-scores every stock every 10 trading days over the last two years, using only
+data known on each date. It then shows how the Favorable picks of each style did over the next 20 trading days, against
+simply holding every stock. The signals overlap and the list is today's large caps, so treat small differences as noise.
+The desktop widget's Picks tab still uses Buy strength.
+
 **Search a stock** (the box under *Find picks*) takes a ticker or company name and scores just that stock with the same
 checks, in a few seconds. It tells you whether it's Favorable to buy now, why (each check), and where it would rank in the
 current picks. **Add to my list** saves it (up to 20 tickers) in `cache/my_picks.json`, so the dashboard and the desktop

@@ -23,14 +23,16 @@ def _windows(entry: pd.Series, best: bool, n: int = 3, gap_days: int = 10) -> li
     return [{"date": d, "avg_return": v} for d, v in sorted(picks)]
 
 
-def score_checks(o20, s: dict, stats: pd.DataFrame, strategy: str) -> tuple[list[dict], float]:
+def score_checks(o20, s: dict, stats: pd.DataFrame, strategy: str,
+                 month: int | None = None) -> tuple[list[dict], float]:
     """Score the 20-day outlook, trend, this month's seasonality and RSI for a strategy.
 
     Shared by the per-stock plan and the stock-picks ranking so both use the same rules.
+    `month` (1-12) defaults to the current month; the picks backtest passes past months.
     """
     bull = strategy == "bullish"
     sign = 1 if bull else -1
-    this_m = MONTHS[pd.Timestamp.today().month - 1]
+    this_m = MONTHS[(month or pd.Timestamp.today().month) - 1]
     month_view = stats.loc[this_m, "view"]
     uptrend, downtrend = s["trend"].startswith("Uptrend"), s["trend"].startswith("Downtrend")
 
@@ -52,6 +54,49 @@ def score_checks(o20, s: dict, stats: pd.DataFrame, strategy: str) -> tuple[list
           f"RSI {rsi:.0f} — " + ("oversold, bounces are common" if rsi < 30 else
                                  "overbought, pullbacks are common" if rsi > 70 else "neutral"))
     return checks, sum(c["score"] for c in checks)
+
+
+# ---------------------------------------------------------------- buy the dip
+# A pullback inside a long-term uptrend: still above the 200-day average, but 5-20% below its recent high.
+# A stock below its 200-day average isn't a dip; it's a falling stock, and those tend to keep falling for weeks.
+DIP_MIN, DIP_SOFT, DIP_MAX = 5.0, 3.0, 20.0   # % below the 3-month high
+DIP_FAVORABLE = 2.5
+
+
+def dip_checks(s: dict, stats: pd.DataFrame, month: int | None = None) -> tuple[list[dict], float, str]:
+    """Score a stock for buying the dip. Returns (checks, score, tone).
+
+    Long-term trend +1 / -1, pullback depth +1 (5-20% off the 3-month high, +0.5 for 3-5%, -0.5 past 20%),
+    RSI +1 at 30 or below, +0.5 at 40 or below, -0.5 at 70 or above, and this month's seasonality +1 / -1.
+    Favorable needs the uptrend, a pullback of at least 5% and a score of 2.5 or more (so RSI or seasonality
+    has to agree too). Anything below its 200-day average is Unfavorable.
+    """
+    this_m = MONTHS[(month or pd.Timestamp.today().month) - 1]
+    checks = []
+
+    def check(label: str, score: float, detail: str):
+        checks.append({"label": label, "score": score, "detail": detail})
+
+    above = s["price"] > s["ma200"]
+    check("Long-term trend", 1 if above else -1,
+          f"{'above' if above else 'below'} its 200-day average ({(s['price'] / s['ma200'] - 1) * 100:+.1f}%)"
+          + ("" if above else ": a falling stock, not a dip"))
+    off = -s["off_3m_high"]
+    depth = (1 if DIP_MIN <= off <= DIP_MAX else 0.5 if DIP_SOFT <= off < DIP_MIN else -0.5 if off > DIP_MAX else 0)
+    check("Pullback", depth, f"{off:.1f}% below its 3-month high — " + (
+        "a real dip" if depth == 1 else "a small dip" if depth == 0.5 else
+        "a deep drop; something may have changed" if depth < 0 else "no dip yet"))
+    rsi = s["rsi14"]
+    rsi_score = 1 if rsi <= 30 else 0.5 if rsi <= 40 else -0.5 if rsi >= 70 else 0
+    check("Momentum (RSI)", rsi_score, f"RSI {rsi:.0f} — " + (
+        "oversold" if rsi <= 30 else "weak, near oversold" if rsi <= 40 else "overbought" if rsi >= 70 else "neutral"))
+    view = stats.loc[this_m, "view"]
+    check(f"{this_m} seasonality", {"Bullish": 1, "Bearish": -1}.get(view, 0),
+          f"{view}: avg {stats.loc[this_m, 'mean']:+.1f}%, up {stats.loc[this_m, 'win_rate']:.0f}% of years")
+    score = sum(c["score"] for c in checks)
+    tone = ("bad" if not above else
+            "good" if off >= DIP_MIN and depth > 0 and score >= DIP_FAVORABLE else "mixed")
+    return checks, score, tone
 
 
 def tone_of(score: float) -> str:

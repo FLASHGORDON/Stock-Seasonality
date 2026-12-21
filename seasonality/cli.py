@@ -89,28 +89,52 @@ def cmd_scan(group: str, years: int, pdf: bool) -> int:
 TONES = {"good": "Favorable", "bad": "Unfavorable", "mixed": "Mixed"}
 
 
-def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes: bool) -> int:
-    from . import trading212 as T
-    from .picks import buy_favorable, stock_picks
+def cmd_picks_backtest(years: int) -> int:
+    from .picks import backtest
 
-    print("Scoring stocks for the Bullish plan" + (" (filtered to Trading 212 instruments)..." if T.configured() else
-                                                   " (Trading 212 not configured, so no availability filter)..."))
+    print("Replaying both pick styles every 10 trading days over the last two years...")
+    b = backtest(years)
+    print(f"\n  {b['start']:%b %d %Y} – {b['end']:%b %d %Y}: {b['dates']} dates × {b['stocks']} stocks, "
+          f"each held {b['hold_days']} trading days\n")
+    print(f"  {'Picks':<36} {'Signals':>7}  {'Avg':>7}  {'Median':>7}  {'Rose':>5}  {'Worst':>7}")
+    for name, s in [("Buy strength: favorable", b["styles"]["strength"]), ("Buy the dip: favorable", b["styles"]["dip"]),
+                    ("Every stock, every date (baseline)", b["all"])]:
+        if not s["signals"]:
+            print(f"  {name:<36} {0:>7}")
+            continue
+        print(f"  {name:<36} {s['signals']:>7}  {s['avg_return']:+6.2f}%  {s['median_return']:+6.2f}%  "
+              f"{s['win_rate']:4.0f}%  {s['worst']:+6.1f}%")
+    print("\n  Signals overlap and today's large caps flatter every row (survivorship); small differences are noise.")
+    print(f"  {DISCLAIMER}")
+    return 0
+
+
+def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes: bool, style: str = "strength") -> int:
+    from . import trading212 as T
+    from .picks import buy_favorable, ranked, stock_picks
+
+    label = "buying the dip" if style == "dip" else "the Bullish plan"
+    print(f"Scoring stocks for {label}" + (" (filtered to Trading 212 instruments)..." if T.configured() else
+                                          " (Trading 212 not configured, so no availability filter)..."))
     r = stock_picks(years, extra)
+    picks = ranked(r, style)
     if r.t212["error"]:
         print(f"Trading 212: {r.t212['error']}")
-    print(f"\n  {'#':>2}  {'Ticker':<7} {'Verdict':<12} Score  20d exp  P(up)  {'Trend':<11} RSI  Best entry  Held")
-    for i, p in enumerate(r.picks, 1):
+    print(f"\n  {'#':>2}  {'Ticker':<7} {'Verdict':<12} Score  20d exp  P(up)  {'Trend':<11} Off 3m  RSI  Best entry  Held")
+    for i, p in enumerate(picks, 1):
         entry = f"{p['best_entry']:%b %d}" if p["best_entry"] is not None else "–"
         print(f"  {i:>2}  {p['ticker']:<7} {TONES[p['tone']]:<12} "
               f"{p['score']:+5.1f}  {p['expected_20d']:+6.1f}%  {p['prob_up_20d']:4.0f}%  {p['trend']:<11} "
-              f"{p['rsi14']:3.0f}  {entry:<10}  {p['held'] or ''}")
+              f"{p['off_3m_high']:+5.1f}%  {p['rsi14']:3.0f}  {entry:<10}  {p['held'] or ''}")
+    if style == "dip":
+        print("\n  Favorable dip = above the 200-day average, 5–20% below the 3-month high, and RSI or seasonality agrees.")
     if r.t212["skipped"]:
         print(f"\n  Not on Trading 212 (skipped): {', '.join(r.t212['skipped'])}")
     if buy:
         if not T.configured():
             print("\nSet T212_API_KEY and T212_API_SECRET (Practice-mode key) to place paper orders.")
             return 1
-        targets = [p for p in r.picks if p["tone"] == "good" and not p["held"] and p["t212_ticker"]][:5]
+        targets = [p for p in picks if p["tone"] == "good" and not p["held"] and p["t212_ticker"]][:5]
         if not targets:
             print("\nNo favorable picks that you don't already hold.")
             return 0
@@ -120,7 +144,7 @@ def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes
         if not assume_yes and input("Place these paper market orders? [y/N] ").strip().lower() not in ("y", "yes"):
             print("Cancelled.")
             return 0
-        for o in buy_favorable(r, budget):
+        for o in buy_favorable(r, budget, style=style):
             print(f"  {o['ticker']}: " + (f"order {o['order_id']} placed" if not o["error"] else o["error"]))
     print(f"\n  {DISCLAIMER}")
     return 0
@@ -293,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
     k.add_argument("--buy", action="store_true", help="place paper market buys for the top 5 favorable picks")
     k.add_argument("--budget", type=float, default=1000, help="$ per paper buy (default 1000)")
     k.add_argument("-y", "--yes", action="store_true", help="don't ask before placing paper orders")
+    k.add_argument("--dip", action="store_true", help="buy the dip: pullbacks in long-term uptrends, not rising stocks")
+    k.add_argument("--backtest", action="store_true", help="compare both styles over the last two years")
     h = sub.add_parser("overnight", aliases=["hedge"], help="one-night leveraged ETF trades on the hottest names")
     h.add_argument("--budget", type=float, default=1000, help="$ to spread across tonight's picks (default 1000)")
     h.add_argument("--picks", type=int, default=2, choices=[1, 2, 3], help="how many ETFs to split it across")
@@ -316,7 +342,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "scan":
         return cmd_scan(args.group, args.years, not args.no_pdf)
     if args.cmd == "picks":
-        return cmd_picks(args.years, [x.upper() for x in args.extra], args.buy, args.budget, args.yes)
+        if args.backtest:
+            return cmd_picks_backtest(args.years)
+        return cmd_picks(args.years, [x.upper() for x in args.extra], args.buy, args.budget, args.yes,
+                         "dip" if args.dip else "strength")
     if args.cmd in ("overnight", "hedge"):
         return cmd_hedge(args.budget, args.picks, args.buy, args.sell_due, args.yes, args.execute)
     if args.cmd == "paper-check":
