@@ -69,7 +69,8 @@ def _port_free() -> bool:
 def _serve() -> None:
     from waitress import serve
 
-    from seasonality.web.app import app
+    from seasonality.web.app import app, start_background
+    start_background()
     serve(app, host=HOST, port=PORT, threads=8)
 
 

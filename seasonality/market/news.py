@@ -110,6 +110,13 @@ INFO_FIELDS = {
     "target": ("targetMeanPrice",), "analysts": ("numberOfAnalystOpinions",),
     "short_float": ("shortPercentOfFloat",), "summary": ("longBusinessSummary",),
     "price": ("currentPrice", "regularMarketPrice"), "currency": ("currency",),
+    # balance sheet, cash flow and the analysts' forecast, for the background analyst (seasonality/analyst)
+    "target_low": ("targetLowPrice",), "target_high": ("targetHighPrice",),
+    "total_cash": ("totalCash",), "total_debt": ("totalDebt",), "debt_to_equity": ("debtToEquity",),
+    "current_ratio": ("currentRatio",), "free_cashflow": ("freeCashflow",), "operating_cashflow": ("operatingCashflow",),
+    "revenue_growth": ("revenueGrowth",), "earnings_growth": ("earningsGrowth",), "profit_margin": ("profitMargins",),
+    "roe": ("returnOnEquity",), "earnings_ts": ("earningsTimestampStart", "earningsTimestamp"),
+    "quote_type": ("quoteType",),
 }
 
 

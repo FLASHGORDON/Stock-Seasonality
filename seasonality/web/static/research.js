@@ -192,3 +192,18 @@ $("#news-mode").addEventListener("click", (e) => {
   else if (b.dataset.pick) showPick(b.dataset.pick);
   else if (b.dataset.analyze) { $('.mode[data-mode="analyze"]').click(); $("#q").value = b.dataset.analyze; runAnalyze(b.dataset.analyze); }
 });
+
+// ---------------------------------------------------------------- Ideas link: open cases from the background analyst
+async function refreshIdeasLink() {
+  const a = document.getElementById("ideas-link");
+  if (!a) return;
+  try {
+    const d = await (await fetch("/api/ideas")).json();
+    a.textContent = d.open ? `💡 Ideas ${d.open}` : "💡 Ideas";
+    a.classList.toggle("new", d.new > 0);
+    a.title = d.new ? `${d.new} new case${d.new === 1 ? "" : "s"} from the background analyst`
+      : "Opportunities the background analyst found";
+  } catch { /* server restarting */ }
+}
+refreshIdeasLink();
+setInterval(refreshIdeasLink, 2 * 60 * 1000);
