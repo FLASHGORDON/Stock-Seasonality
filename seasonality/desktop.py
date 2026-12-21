@@ -21,8 +21,8 @@ from pathlib import Path
 
 import rumps
 
-from .paths import APP_NAME, FROZEN, HOME, REPORT_DIR
-from .settings import load_dotenv
+from seasonality.config.paths import APP_NAME, FROZEN, HOME, REPORT_DIR
+from seasonality.config.settings import load_dotenv
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("STOCK_SEASONALITY_PORT", 8060))  # the desktop widget expects 8060
@@ -71,7 +71,7 @@ def _port_free() -> bool:
 def _serve() -> None:
     from waitress import serve
 
-    from .web import app
+    from seasonality.web.app import app
     serve(app, host=HOST, port=PORT, threads=8)
 
 
@@ -200,6 +200,9 @@ def _setup_logging() -> None:
 
 
 def main() -> None:
+    if FROZEN and not os.environ.get("SSL_CERT_FILE"):  # the bundled Python has no system CA list for urllib (SEC)
+        import certifi
+        os.environ["SSL_CERT_FILE"] = certifi.where()
     HOME.mkdir(parents=True, exist_ok=True)
     _setup_logging()
     load_dotenv()

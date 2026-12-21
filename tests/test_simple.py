@@ -3,7 +3,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from seasonality import simple as S
+from seasonality.web import simple as S
 
 CLOCK = {"today": "2026-12-18", "phase": "closed"}
 

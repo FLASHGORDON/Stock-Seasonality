@@ -2,8 +2,8 @@ import os
 
 import pytest
 
-from seasonality import settings as ST
-from seasonality import web
+from seasonality.config import settings as ST
+from seasonality.web import app as web
 
 
 @pytest.fixture

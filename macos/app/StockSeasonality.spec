@@ -10,13 +10,17 @@ ICONS = Path(os.environ["SS_ICONS"])
 VERSION = os.environ.get("SS_VERSION", "0.1.0")
 
 datas = [
-    (str(ROOT / "seasonality" / "static"), "seasonality/static"),
+    (str(ROOT / "seasonality" / "web" / "static"), "seasonality/web/static"),
+    (str(ROOT / "seasonality" / "sec" / "filers.json"), "seasonality/sec"),        # trader-copycat's data files
+    (str(ROOT / "seasonality" / "sec" / "share_classes.json"), "seasonality/sec"),
+    (str(ROOT / "seasonality" / "sec" / "LICENSE"), "seasonality/sec"),
     (str(ROOT / "macos" / "stock-seasonality.jsx"), "macos"),
     (str(ICONS / "menubar.png"), "macos"),
 ]
 datas += collect_data_files("reportlab")      # fonts used by the PDF reports
 datas += collect_data_files("yfinance")
 datas += collect_data_files("curl_cffi")
+datas += collect_data_files("certifi")         # CA bundle for the SEC requests (urllib)
 
 a = Analysis(
     [str(ROOT / "macos" / "app" / "launcher.py")],
