@@ -501,6 +501,17 @@ def details(symbol: str):
     return jsonify(clean(N.details(symbol)))
 
 
+@app.get("/api/chart/<symbol>")
+def chart(symbol: str):
+    """Closes for the widget's price chart; ?range=3d|1w|1m|3m|6m."""
+    symbol, rng = symbol.strip().upper(), request.args.get("range", "1m").lower()
+    if not N.valid_symbol(symbol):
+        abort(400, "Not a ticker symbol")
+    if rng not in N.CHART_RANGES:
+        abort(400, f"range must be one of {', '.join(N.CHART_RANGES)}")
+    return jsonify(clean(N.chart(symbol, rng)))
+
+
 @app.get("/widget")
 def widget():
     """Compact panel for the macOS desktop widget (Übersicht) or any small browser window."""

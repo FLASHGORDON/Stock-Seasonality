@@ -23,7 +23,10 @@ The menu-bar icon has everything else:
 | Open Compact Panel | the widget's panel in a browser tab |
 | Settings (API keys)… | paste optional keys: Claude ("Ask Claude"), FRED (CPI dates), Trading 212 Practice (paper trading) |
 | Open Reports Folder | PDFs you downloaded, in Documents → Stock Seasonality Reports |
-| Add Desktop Widget… | puts the widget on your desktop (needs the free Übersicht app; it walks you through it) |
+| Show Desktop Widget | the widget on your desktop, behind your windows (on by default; ⌘W in the menu toggles it) |
+| Keep Widget Above Windows | float it over your windows instead |
+| Reload Desktop Widget | reload its page |
+| Use the Übersicht Widget Instead… | the older widget, run by the free Übersicht app |
 | Start at Login | start the app when you log in |
 | Show Log | the app's log, for troubleshooting |
 
@@ -307,18 +310,36 @@ straight through the stop.
 
 ```bash
 macos/install.sh      # once; safe to re-run
-macos/uninstall.sh    # undo (leaves the Übersicht app; brew uninstall --cask ubersicht removes it)
+macos/uninstall.sh    # undo
 ```
 
-This sets up three things:
+This starts Stock Seasonality at login and keeps it running: a LaunchAgent
+(`~/Library/LaunchAgents/com.stockseasonality.app.plist`) runs the menu-bar app, which serves the dashboard on
+**http://127.0.0.1:8060** (this Mac only, reading `.env` like the terminal does) and draws the desktop widget. If it
+crashes, it's started again within 30 seconds. **Quit** from its menu stops it until the next login. Only one copy
+runs at a time. No browser opens at start: the dashboard is under **Open Dashboard** in the menu. The log is
+`~/Library/Logs/Stock Seasonality.log`. After changing the code:
 
-- **Login server:** a LaunchAgent (`~/Library/LaunchAgents/com.stockseasonality.dashboard.plist`) starts the dashboard at
-  login on **http://127.0.0.1:8060**, reachable from this Mac only, and restarts it if it crashes. It reads `.env` like
-  the terminal does. The log is `~/Library/Logs/stock-seasonality.log`.
-- **Übersicht:** a free desktop-widget app, installed with Homebrew and added to Login Items.
-- **The widget:** `macos/stock-seasonality.jsx`, copied into Übersicht's widgets folder.
+```bash
+launchctl kickstart -k gui/$(id -u)/com.stockseasonality.app
+```
 
-The widget sits on the desktop, behind your windows. It has five tabs, and it remembers the last one you opened:
+The install script also removes the older setup if it finds it: the server-only login job
+(`com.stockseasonality.dashboard`), the Übersicht widget and Übersicht's login item. **Start at Login** in the menu
+writes or removes the same LaunchAgent, from the installed app or from the source tree.
+
+**The widget** is drawn by the app itself (`seasonality/desktop_widget.py`): the `/widget` page in a borderless panel
+just above the desktop icons, on every Space. Buttons, links and scrolling work on the first click while another app is
+active, and that app stays active. Hover highlights show too. Clicking into a search box gives the widget the keyboard
+without switching apps. Drag the header to move it (double-click: back to the top right), and drag the bottom-right
+corner to resize it (double-click: default size). **Show Desktop Widget**, **Keep Widget Above Windows** and **Reload
+Desktop Widget** are in the menu. Position, size and those choices are kept in `desktop_widget.json`.
+
+**Übersicht (older, optional).** *Use the Übersicht Widget Instead…* in the menu puts the same page in Übersicht.
+Übersicht is a background app, so macOS doesn't pass it clicks until it has been activated; that version activates
+Übersicht when you hover over the widget for a moment.
+
+It has five tabs, and it remembers the last one you opened:
 
 - **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. A green ▲ marks a stock moving
   up and a red ▼ one moving down. The list is picked from the regular session; in pre-market (04:00–09:30 ET) and after
@@ -343,7 +364,7 @@ is at `http://127.0.0.1:8060/widget` if you'd rather keep it in a small browser 
 After changing the code, restart the login server:
 
 ```bash
-launchctl kickstart -k gui/$(id -u)/com.stockseasonality.dashboard
+launchctl kickstart -k gui/$(id -u)/com.stockseasonality.app
 ```
 
 ## Terminal usage
@@ -421,6 +442,7 @@ main.py                         entry point (terminal and dashboard server)
 seasonality/
   cli.py                        terminal commands (main.py analyze / scan / picks / serve ...)
   desktop.py                    macOS menu-bar app (entry point of Stock Seasonality.app)
+  desktop_widget.py             the native desktop widget window the menu-bar app draws
   config/     paths.py          where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
               settings.py       API keys and SEC contact in .env, behind the Settings page
   market/     prices.py         yfinance prices (only recent bars downloaded; history kept) + earnings dates
@@ -445,7 +467,7 @@ seasonality/
               simple.py         Simple view (plain words), ask.py = Ask Claude
               static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
                                 settings.html; Chart.js vendored, works offline on the LAN
-macos/                          desktop widget (Übersicht) + login server installer; build_app.sh + app/ = the Mac app
+macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
 tests/                          offline tests (synthetic data and recorded SEC fixtures): uv run pytest
 ```
 

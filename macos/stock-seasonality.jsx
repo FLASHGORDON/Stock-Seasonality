@@ -236,7 +236,7 @@ export const render = ({ output }) => {
                       borderRadius: 14, height: "100%" }}>
           <b style={{ color: "#f3f2ee" }}>Stock Seasonality</b><br />
           Waiting for the dashboard server on {URL}…<br />
-          <span style={{ fontSize: 11 }}>Log: ~/Library/Logs/stock-seasonality.log</span>
+          <span style={{ fontSize: 11 }}>Log: ~/Library/Logs/Stock Seasonality.log</span>
         </div>
       )}
       <div style={grip} onMouseDown={startResize} onDoubleClick={resetSize}

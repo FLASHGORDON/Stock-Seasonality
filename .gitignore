@@ -5,3 +5,7 @@ __pycache__/
 .env
 build/
 dist/
+# local app state when run from source (in ~/Library/Application Support in the app)
+limits.json
+desktop_widget.json
+.desktop.lock

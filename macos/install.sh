@@ -1,73 +1,57 @@
 #!/bin/bash
-# Set up the Stock Seasonality desktop widget on macOS:
-#   1. a LaunchAgent that starts the dashboard server at login (127.0.0.1:8060, this Mac only)
-#   2. Übersicht (free desktop-widget app, via Homebrew) + the widget, also started at login
+# Set up Stock Seasonality on this Mac from the source tree:
+#   1. the app's packages (menu bar + native desktop widget)
+#   2. a LaunchAgent that starts the menu-bar app at login and restarts it if it crashes. The app runs the dashboard
+#      server (127.0.0.1:8060, this Mac only) and draws the desktop widget. Quit from its menu to stop it.
+#   3. removes the older setup: the server-only LaunchAgent and the Übersicht widget and login item
 # Re-running is safe. Undo with macos/uninstall.sh.
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PORT="${PORT:-8060}"
-LABEL="com.stockseasonality.dashboard"
+LABEL="com.stockseasonality.app"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-LOG="$HOME/Library/Logs/stock-seasonality.log"
-WIDGETS="$HOME/Library/Application Support/Übersicht/widgets"
+OLD_LABEL="com.stockseasonality.dashboard"
+OLD_PLIST="$HOME/Library/LaunchAgents/$OLD_LABEL.plist"
+OLD_WIDGET="$HOME/Library/Application Support/Übersicht/widgets/stock-seasonality.jsx"
+LOG="$HOME/Library/Logs/Stock Seasonality.log"
 PY="$APP_DIR/.venv/bin/python"
+DOMAIN="gui/$(id -u)"
 
-if [ ! -x "$PY" ]; then
-  echo "No virtualenv at $APP_DIR/.venv. Run uv sync first (see README → Setup)." >&2
-  exit 1
+stop() {  # bootout returns before the job is gone; bootstrapping too early fails with "5: Input/output error"
+  launchctl bootout "$DOMAIN/$1" 2>/dev/null || true
+  for _ in $(seq 1 20); do
+    launchctl print "$DOMAIN/$1" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+}
+
+echo "1/3  Packages (menu bar + desktop widget)"
+if ! "$PY" -c "import rumps, WebKit" 2>/dev/null; then
+  if ! command -v uv >/dev/null; then
+    echo "Install uv first (see README → Setup), then run this again." >&2
+    exit 1
+  fi
+  (cd "$APP_DIR" && uv sync --group app)
 fi
 
-echo "1/3  Dashboard server at login → http://127.0.0.1:$PORT"
-mkdir -p "$HOME/Library/LaunchAgents" "$HOME/Library/Logs"
-cat > "$PLIST" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$PY</string><string>main.py</string><string>serve</string>
-    <string>--host</string><string>127.0.0.1</string><string>--port</string><string>$PORT</string>
-  </array>
-  <key>WorkingDirectory</key><string>$APP_DIR</string>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>30</integer>
-  <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>$LOG</string>
-  <key>StandardErrorPath</key><string>$LOG</string>
-</dict>
-</plist>
-PLIST
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-# bootout returns before the old job is gone; bootstrapping too early fails with "5: Input/output error".
-for _ in $(seq 1 20); do
-  launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || break
-  sleep 0.5
-done
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
+echo "2/3  Remove the older setup (server-only login job, Übersicht widget)"
+stop "$OLD_LABEL"
+rm -f "$OLD_PLIST"
+[ -f "$OLD_WIDGET" ] && mv "$OLD_WIDGET" "$HOME/.Trash/stock-seasonality.jsx" && echo "     Moved the Übersicht widget to the Trash."
+osascript -e 'tell application "System Events" to if exists login item "Übersicht" then delete login item "Übersicht"' >/dev/null 2>&1 \
+  && echo "     Übersicht no longer starts at login." \
+  || echo "     Couldn't check Übersicht's login item; untick 'Launch Übersicht when I login' in its menu if it's on."
+pkill -x "Übersicht" 2>/dev/null && echo "     Quit Übersicht (still installed; brew uninstall --cask ubersicht removes it)." || true
 
-echo "2/3  Übersicht"
-if [ ! -d "/Applications/Übersicht.app" ]; then
-  brew install --cask ubersicht
-fi
-mkdir -p "$WIDGETS"
-sed "s#http://127.0.0.1:8060#http://127.0.0.1:$PORT#" "$APP_DIR/macos/stock-seasonality.jsx" > "$WIDGETS/stock-seasonality.jsx"
-
-echo "3/3  Start Übersicht at login"
-osascript <<'OSA' || echo "     Couldn't add the login item automatically. In Übersicht's menu-bar icon, tick 'Launch Übersicht when I login'."
-tell application "System Events"
-  if not (exists login item "Übersicht") then
-    make login item at end with properties {path:"/Applications/Übersicht.app", hidden:true}
-  end if
-end tell
-OSA
-open -a "Übersicht"
+echo "3/3  Start Stock Seasonality at login and keep it running"
+stop "$LABEL"
+pkill -f "python -m seasonality.desktop" 2>/dev/null || true   # a copy started by hand
+STOCK_SEASONALITY_PORT="$PORT" "$PY" -m seasonality.desktop --login on >/dev/null
+launchctl bootstrap "$DOMAIN" "$PLIST"
 
 echo
-echo "Done. The widget appears at the top right of your desktop within ~30 seconds."
-echo "  Full dashboard: http://127.0.0.1:$PORT     Widget page: http://127.0.0.1:$PORT/widget"
-echo "  Server log:     $LOG"
-echo "  After code changes: launchctl kickstart -k gui/$(id -u)/$LABEL"
+echo "Done. The menu-bar icon and the desktop widget appear in a few seconds."
+echo "  Full dashboard: http://127.0.0.1:$PORT   (or Open Dashboard in the menu)"
+echo "  Log:            $LOG"
+echo "  After code changes: launchctl kickstart -k $DOMAIN/$LABEL"
