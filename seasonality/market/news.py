@@ -146,6 +146,37 @@ def spark(symbol: str) -> list[float]:
     return _cached(("spark", symbol), SPARK_TTL, compute)
 
 
+# Price chart ranges for the widget: (Yahoo period, bar interval, trading days kept, cache seconds).
+CHART_RANGES = {
+    "3d": ("5d", "15m", 3, 120),
+    "1w": ("5d", "30m", None, 120),
+    "1m": ("1mo", "60m", None, 300),
+    "3m": ("3mo", "1d", None, 600),
+    "6m": ("6mo", "1d", None, 600),
+}
+
+
+def chart(symbol: str, rng: str = "1m") -> dict:
+    """Closes for the widget's chart: {"range", "interval", "intraday", "points": [[ISO time, close], ...]}.
+    Intraday bars are regular-session only; the 3-day range keeps the last three trading days of a 5-day pull."""
+    period, interval, days, ttl = CHART_RANGES[rng]
+
+    def compute():
+        try:
+            closes = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True,
+                                               prepost=False)["Close"].dropna()
+        except Exception as e:
+            log.warning("Chart %s %s failed: %s", symbol, rng, e)
+            return {"range": rng, "interval": interval, "intraday": not interval.endswith("d"), "points": []}
+        if days and len(closes):
+            keep = sorted(set(closes.index.date))[-days:]
+            closes = closes[[d in keep for d in closes.index.date]]
+        intraday = not interval.endswith("d")
+        pts = [[(t.isoformat() if intraday else t.date().isoformat()), round(float(v), 4)] for t, v in closes.items()]
+        return {"range": rng, "interval": interval, "intraday": intraday, "points": pts}
+    return _cached(("chart", symbol, rng), ttl, compute)
+
+
 def details(symbol: str, n_news: int = 4) -> dict:
     with ThreadPoolExecutor(max_workers=3) as pool:
         info, line, news = pool.submit(company_info, symbol), pool.submit(spark, symbol), pool.submit(ticker_news, symbol)

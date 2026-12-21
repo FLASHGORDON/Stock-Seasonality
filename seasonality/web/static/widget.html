@@ -83,13 +83,32 @@
     .empty { color: var(--muted); }
 
     /* detail panel for the clicked stock, pinned under the list */
+    /* Very thin scrollbars (WebKit: the native widget, Safari, Chrome/Edge): a 3px rounded thumb, no track. */
+    ::-webkit-scrollbar { width: 3px; height: 3px; }
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.22); border-radius: 3px; min-height: 24px; }
+    ::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: rgba(255, 255, 255, 0.45); }
     .detail { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 7px; max-height: 50%; overflow-y: auto; flex-shrink: 0; }
     .d-head { display: flex; align-items: baseline; gap: 6px; }
     .d-head .sym { font-weight: 700; font-size: 13.5px; }
     .d-head .nm { color: var(--ink-2); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .d-sub { color: var(--muted); font-size: 11px; }
-    .spark { display: block; width: 100%; height: 34px; margin: 5px 0 1px; }
-    .spark-lbl { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
+    /* price chart in the detail panel */
+    .chart { margin: 7px 0 2px; }
+    .chart-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; }
+    .ranges { display: flex; gap: 1px; }
+    .ranges button { border: 0; background: none; color: var(--muted); font: 600 10.5px system-ui; padding: 1px 6px;
+      border-radius: 5px; cursor: pointer; }
+    .ranges button:hover { color: var(--ink); }
+    .ranges button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
+    .chart-read { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .chart-plot { position: relative; height: 96px; cursor: crosshair; }
+    .chart-plot svg { display: block; width: 100%; height: 100%; }
+    .chart-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; transform: translate(-50%, -50%);
+      pointer-events: none; box-shadow: 0 0 0 2px rgba(22, 22, 24, 0.9); }
+    .chart-empty { height: 96px; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
+    .chart-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; margin-top: 2px;
+      font-variant-numeric: tabular-nums; }
     .facts { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 1px 8px; margin: 6px 0 0; font-size: 11.5px; }
     .facts dt { color: var(--muted); white-space: nowrap; }
     .facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -426,16 +445,111 @@ async function renderDetail() {
   if (now && stockOf(tab, sel[tab], now) === sym) box.innerHTML = detailHtml(tab, sym, now, details.get(sym)?.data);
 }
 
-function sparkSvg(closes) {
-  const lo = Math.min(...closes), hi = Math.max(...closes), span = hi - lo || 1, w = 100, h = 30;
-  const pts = closes.map((c, i) => `${((i / (closes.length - 1)) * w).toFixed(2)},${(h - 2 - ((c - lo) / span) * (h - 4)).toFixed(2)}`);
-  const ch = (closes.at(-1) / closes[0] - 1) * 100;
-  const color = ch >= 0 ? "var(--pos)" : "var(--neg)";
-  return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Price over the last month: ${pct(ch)}">
-      <polyline points="${pts.join(" ")}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"
-        stroke-linejoin="round" stroke-linecap="round"/></svg>
-    <div class="spark-lbl"><span>1 month · ${money(lo)}–${money(hi)}</span><span class="${sgn(ch)}">${pct(ch)}</span></div>`;
+// ------------------------------------------------ price chart (detail panel): 3D / 1W / 1M / 3M / 6M
+const RANGES = [["3d", "3D", "3 days"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"], ["3m", "3M", "3 months"], ["6m", "6M", "6 months"]];
+const CHART_TTL = { "3d": 120_000, "1w": 120_000, "1m": 300_000, "3m": 600_000, "6m": 600_000 };
+let chartRange = RANGES.some(([k]) => k === store.get("widgetRange", "1m")) ? store.get("widgetRange", "1m") : "1m";
+const charts = new Map();      // "SYM|range" -> { at, data } or { at, error }
+const chartsBusy = new Set();
+const VW = 300, VH = 100, PAD = 6;   // SVG drawing units; the plot stretches to the panel's width
+const fmtET = (o) => new Intl.DateTimeFormat(undefined, { timeZone: "America/New_York", ...o });
+const ET_TIME = fmtET({ weekday: "short", hour: "numeric", minute: "2-digit" });
+const ET_DAY = fmtET({ month: "short", day: "numeric" });
+const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+const DAY_Y = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
+// Daily ranges show the year only when they cross New Year, so "Dec 21" never reads like a price or a count.
+const spansYears = (data) => data.points[0][0].slice(0, 4) !== data.points.at(-1)[0].slice(0, 4);
+function chartTime(t, intraday, withYear = false) {
+  return intraday ? `${ET_TIME.format(new Date(t))} ET` : (withYear ? DAY_Y : DAY).format(new Date(`${t}T12:00:00`));
 }
+
+async function loadChart(sym, rng) {
+  const key = `${sym}|${rng}`;
+  if (chartsBusy.has(key)) return;
+  chartsBusy.add(key);
+  try { charts.set(key, { at: Date.now(), data: await api(`/api/chart/${encodeURIComponent(sym)}?range=${rng}`) }); }
+  catch (e) { charts.set(key, { at: Date.now() - CHART_TTL[rng] + 30_000, error: e.message }); }   // retry in 30 s
+  chartsBusy.delete(key);
+  const box = $("#chart");
+  if (box && box.dataset.sym === sym && rng === chartRange) box.outerHTML = chartBlock(sym);
+}
+
+function chartBlock(sym) {
+  const key = `${sym}|${chartRange}`, hit = charts.get(key);
+  if (!hit || Date.now() - hit.at > CHART_TTL[chartRange]) loadChart(sym, chartRange);
+  const pts = hit?.data?.points || [];
+  const buttons = RANGES.map(([k, label, title]) => `<button type="button" data-range="${k}" class="${k === chartRange ? "active" : ""}"
+      title="${title}" aria-pressed="${k === chartRange}">${label}</button>`).join("");
+  const body = pts.length > 1 ? chartSvg(hit.data)
+    : `<div class="chart-empty">${hit?.error ? `Chart unavailable (${esc(hit.error)})` : hit?.data ? "No prices for this range" : "Loading chart…"}</div>`;
+  return `<div class="chart" id="chart" data-sym="${esc(sym)}"><div class="chart-top"><div class="ranges" role="group" aria-label="Chart range">${buttons}</div>
+    <span class="chart-read" id="chart-read">${pts.length > 1 ? chartReadout(hit.data, pts.length - 1) : ""}</span></div>${body}</div>`;
+}
+
+function chartGeom(data) {
+  const c = data.points.map((p) => p[1]);
+  const lo = Math.min(...c), hi = Math.max(...c), span = hi - lo || 1;
+  const x = (i) => (i / (c.length - 1)) * VW;
+  const y = (v) => VH - PAD - ((v - lo) / span) * (VH - 2 * PAD);
+  return { c, lo, hi, x, y };
+}
+
+function chartReadout(data, i) {
+  const c = data.points.map((p) => p[1]), ch = (c[i] / c[0] - 1) * 100;
+  return `<b>${money(c[i])}</b> <span class="${sgn(ch)}">${pct(ch, 2)}</span> · ${esc(chartTime(data.points[i][0], data.intraday, spansYears(data)))}`;
+}
+
+function chartSvg(data) {
+  const { c, lo, hi, x, y } = chartGeom(data);
+  const up = c.at(-1) >= c[0], color = up ? "var(--pos)" : "var(--neg)";
+  const line = c.map((v, i) => `${x(i).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
+  // Faint lines where a new trading day starts (3D / 1W / 1M): bars are evenly spaced, so nights and weekends take no room.
+  const days = data.intraday ? data.points.map((p, i) => [i, p[0].slice(0, 10)])
+    .filter(([i, d], k, a) => k > 0 && d !== a[k - 1][1]).map(([i]) => i) : [];
+  const sep = days.length <= 8 ? days.map((i) => `<line x1="${x(i).toFixed(2)}" x2="${x(i).toFixed(2)}" y1="0" y2="${VH}"
+      stroke="rgba(255,255,255,0.07)" vector-effect="non-scaling-stroke"/>`).join("") : "";
+  const first = data.points[0][0], last = data.points.at(-1)[0];
+  const fmt = data.intraday ? (t) => ET_DAY.format(new Date(t)) : (t) => chartTime(t, false, spansYears(data));
+  return `<div class="chart-plot" id="chart-plot"><svg viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" role="img"
+      aria-label="Price over ${esc(RANGES.find(([k]) => k === data.range)[2])}: ${pct((c.at(-1) / c[0] - 1) * 100)}">
+      <defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="${color}" stop-opacity="0.28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+      ${sep}
+      <line x1="0" x2="${VW}" y1="${y(c[0]).toFixed(2)}" y2="${y(c[0]).toFixed(2)}" stroke="rgba(255,255,255,0.22)"
+        stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+      <polygon points="0,${VH} ${line} ${VW},${VH}" fill="url(#chart-fill)"/>
+      <polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"
+        stroke-linejoin="round" stroke-linecap="round"/>
+      <line id="chart-cursor" x1="0" x2="0" y1="0" y2="${VH}" stroke="rgba(255,255,255,0.35)" vector-effect="non-scaling-stroke" visibility="hidden"/>
+    </svg><div class="chart-dot" id="chart-dot" hidden style="background:${color}"></div></div>
+    <div class="chart-axis"><span>${esc(fmt(first))}</span><span>L ${money(lo)} · H ${money(hi)}</span><span>${esc(fmt(last))}</span></div>`;
+}
+
+// Hover: the readout above the chart follows the pointer (price, change since the start of the range, time).
+function chartHover(e) {
+  const plot = e.target.closest("#chart-plot"), box = $("#chart");
+  const hit = box && charts.get(`${box.dataset.sym}|${chartRange}`);
+  if (!plot || !hit?.data) return;
+  const n = hit.data.points.length, r = plot.getBoundingClientRect();
+  const i = Math.round(Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * (n - 1));
+  const { c, x, y } = chartGeom(hit.data);
+  const cur = $("#chart-cursor"), dot = $("#chart-dot");
+  cur.setAttribute("x1", x(i)); cur.setAttribute("x2", x(i)); cur.setAttribute("visibility", "visible");
+  dot.hidden = false;
+  dot.style.left = `${(x(i) / VW) * 100}%`;
+  dot.style.top = `${(y(c[i]) / VH) * 100}%`;
+  $("#chart-read").innerHTML = chartReadout(hit.data, i);
+}
+function chartLeave(e) {
+  if (!e.target.closest?.("#chart-plot")) return;
+  const box = $("#chart"), hit = box && charts.get(`${box.dataset.sym}|${chartRange}`);
+  if (!hit?.data) return;
+  $("#chart-cursor")?.setAttribute("visibility", "hidden");
+  if ($("#chart-dot")) $("#chart-dot").hidden = true;
+  $("#chart-read").innerHTML = chartReadout(hit.data, hit.data.points.length - 1);
+}
+$("#detail").addEventListener("mousemove", chartHover);
+$("#detail").addEventListener("mouseout", (e) => { if (!e.relatedTarget?.closest?.("#chart-plot")) chartLeave(e); });
 
 function facts(which, row, info) {
   const f = [];
@@ -597,7 +711,7 @@ function detailHtml(which, sym, row, d) {
   }
   if (chips.length) h += `<div class="chips">${chips.join("")}</div>`;
 
-  if (d?.spark?.length > 1) h += sparkSvg(d.spark);
+  h += chartBlock(sym);
   h += `<dl class="facts">${facts(which, row, info).map(([k, v, cls]) => `<dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd>`).join("")}</dl>`;
 
   const p = isNum(info.price) ? info.price : price;
@@ -632,6 +746,13 @@ function detailHtml(which, sym, row, d) {
   return h;
 }
 $("#detail").addEventListener("click", (e) => {
+  const rb = e.target.closest("[data-range]");
+  if (rb) {
+    chartRange = rb.dataset.range;
+    store.set("widgetRange", chartRange);
+    $("#chart").outerHTML = chartBlock($("#chart").dataset.sym);
+    return;
+  }
   const m = e.target.closest("[data-mine], [data-unmine]");
   if (m) return m.dataset.mine ? addMine(m.dataset.mine, m) : removeMine(m.dataset.unmine, m);
   const c = e.target.closest("[data-check]");
