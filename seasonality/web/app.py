@@ -477,8 +477,21 @@ def news():
         limit = min(max(int(request.args.get("limit", 40)), 1), 100)
     except ValueError:
         abort(400, "limit must be a number")
+    brokers = request.args.get("brokers") == "1"
     return jsonify(clean({"updated": datetime.now().strftime("%H:%M:%S"), "symbols": symbols[:N.MAX_SYMBOLS],
-                          "items": N.news_for(symbols, limit)}))
+                          "items": N.news_for(symbols, limit, brokers)}))
+
+
+@app.get("/api/brokers/<symbol>")
+def brokers(symbol: str):
+    """What brokers and analysts are saying: rating and target changes, consensus drift, estimate revisions,
+    earnings surprises, and plain-English takeaways."""
+    from seasonality.market import brokers as B
+
+    symbol = symbol.strip().upper()
+    if not N.valid_symbol(symbol):
+        abort(400, "Not a ticker symbol")
+    return jsonify(clean(B.view(symbol)))
 
 
 @app.get("/api/article")

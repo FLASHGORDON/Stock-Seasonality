@@ -22,6 +22,24 @@ The **News** tab takes any stock, currency or commodity (same search as the pick
 for companies, their 8-K filings from the last 120 days, with red flags marked and the revenue/EPS trend. The widget's
 News tab shows headlines for every stock on its other tabs, filterable by tab or ticker, and has the same search box.
 
+**What brokers are saying.** Searching a stock in the News tab (dashboard or widget) also shows the Wall Street side of
+the conversation, from Yahoo Finance's analyst data (`seasonality/market/brokers.py`, `/api/brokers/<symbol>`):
+
+- **broker actions** from the last 90 days: each firm's upgrade, downgrade, new coverage, or price-target raise or cut,
+  e.g. "Wells Fargo cuts target to $200 from $250 (-20%), keeps Overweight"
+- **ratings:** how many analysts say buy, hold or sell, now and over the last three months
+- **targets:** the mean target against the price, and its range
+- **EPS estimates:** how this quarter's, next quarter's, this year's and next year's estimates moved in 30 and 90 days,
+  and how many analysts raised or cut them
+- **earnings surprises:** actual EPS against the estimate for the last four quarters
+- **takeaways** in plain English, with a mood (warming, cooling, mixed). Where the signals disagree, it says so: for example,
+  firms cutting targets after a fall without downgrading, or raising targets without upgrading.
+
+The headline feeds (the dashboard's News tab and the widget's News tab) also mix in the last two weeks' broker actions
+for every stock on screen, marked **Broker** with ▲ or ▼. The widget's **Brokers** filter shows only those. These are the
+firms' public rating and target calls, delayed. The research notes behind them and earnings-call transcripts are paid
+products and aren't included. Currencies, futures and indexes have no analyst coverage.
+
 **Read ▾** under a headline (dashboard and widget, including the widget's detail panel) expands it in place with the
 story's opening 300–400 words, cut at a sentence end, and a link to continue at the source. The app fetches the page
 once, like an ordinary browser visit, and keeps the text for 6 hours (`seasonality/market/articles.py`). It reads the

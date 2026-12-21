@@ -18,7 +18,8 @@ seasonality/
               articles.py       a news story's opening 300-400 words, for the expandable headlines
               macro.py          FRED series, regimes, FOMC/CPI/opex calendar
               universe.py       ticker groups, lookup/search, currency and commodity aliases
-              news.py           Yahoo Finance headlines
+              news.py           Yahoo Finance headlines (broker actions mixed in with brokers=1)
+              brokers.py        what brokers say: rating/target changes, consensus, estimate revisions, surprises
               activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
   sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
               edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)
