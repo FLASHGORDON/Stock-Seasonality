@@ -157,6 +157,30 @@ for (const t of ["focus", "blur"]) {
 }
 window.__stockSeasonalityOnFocus = onFocusChange;
 
+// Hover to activate. Übersicht is a background app, so macOS only makes it active when you click it, and until then
+// clicks never reach the page. Pointing at the widget for a moment now activates Übersicht (NSRunningApplication, not
+// an Apple event, so no permission prompt), so the first click lands on the button under it.
+const ACTIVATE = `osascript -l JavaScript -e 'ObjC.import("AppKit"); `
+  + `const a = $.NSRunningApplication.runningApplicationsWithBundleIdentifier("tracesOf.Uebersicht"); `
+  + `if (a.count) a.objectAtIndex(0).activateWithOptions(0);'`;
+const HOVER_MS = 150;  // a pointer just passing over doesn't take focus from the app you're typing in
+let hoverTimer = null, lastActivate = 0;
+function onHover() {
+  focused = document.hasFocus();  // re-check: a stale "focused" left the cover off while clicks weren't arriving
+  syncCover();
+  if (focused || hoverTimer) return;
+  hoverTimer = setTimeout(() => {
+    hoverTimer = null;
+    if (document.hasFocus() || Date.now() - lastActivate < 1500) return;
+    lastActivate = Date.now();
+    Promise.resolve(run(ACTIVATE)).catch(() => {}).then(() => { window.focus(); onFocusChange(); });
+  }, HOVER_MS);
+}
+function onLeave() {
+  clearTimeout(hoverTimer);
+  hoverTimer = null;
+}
+
 function toFrame(e, msg) {
   const frame = e.currentTarget.parentElement.querySelector("iframe");
   if (!frame || !frame.contentWindow) return;
@@ -197,7 +221,7 @@ const btn = {
 export const render = ({ output }) => {
   const up = String(output || "").trim() === "200";
   return (
-    <div style={panel(pos)}>
+    <div style={panel(pos)} onMouseEnter={onHover} onMouseLeave={onLeave}>
       <div style={handle} onMouseDown={startDrag} onDoubleClick={resetPos}
            title="Drag to move · double-click to reset position" />
       {up ? (
@@ -205,7 +229,7 @@ export const render = ({ output }) => {
                 style={{ border: 0, width: "100%", height: "100%", background: "transparent", colorScheme: "dark" }} />
       ) : null}
       {up ? (
-        <div id="stock-seasonality-cover" onWheel={coverWheel} onMouseDown={coverClick}
+        <div id="stock-seasonality-cover" onWheel={coverWheel} onMouseDown={coverClick} onMouseMove={onHover}
              style={{ position: "absolute", inset: 0, zIndex: 1, display: focused ? "none" : "block" }} />
       ) : (
         <div style={{ padding: 16, color: "#bdbbb4", font: "12.5px system-ui", background: "rgba(22,22,24,0.72)",
