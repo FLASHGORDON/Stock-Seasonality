@@ -576,6 +576,36 @@ def ideas_run():
     return jsonify({"started": True})
 
 
+@app.get("/api/live")
+def live_channels():
+    """The widget's Live tab: official 24/7 news streams with their live status, then your own streams."""
+    from seasonality.market import live as LV
+    return jsonify({"channels": LV.channels(), "updated": datetime.now().strftime("%H:%M:%S")})
+
+
+@app.post("/api/live/custom")
+def live_add():
+    """Save a stream of your own: {"name": ..., "url": a YouTube link, .m3u8 or video URL}. Only from this Mac."""
+    from seasonality.market import live as LV
+    _local_only()
+    body = _json_body()
+    if not isinstance(body, dict) or not isinstance(body.get("url"), str):
+        abort(400, "Send {name, url}")
+    try:
+        return jsonify(LV.add_custom(str(body.get("name") or ""), body["url"]))
+    except ValueError as e:
+        abort(422, str(e))
+
+
+@app.delete("/api/live/custom/<item_id>")
+def live_remove(item_id: str):
+    from seasonality.market import live as LV
+    _local_only()
+    if not LV.remove_custom(item_id):
+        abort(404, "No such stream")
+    return jsonify({"removed": item_id})
+
+
 @app.get("/widget")
 def widget():
     """Compact panel for the macOS desktop widget (Übersicht) or any small browser window."""

@@ -20,6 +20,7 @@ seasonality/
               universe.py       ticker groups, lookup/search, currency and commodity aliases
               news.py           Yahoo Finance headlines (broker actions mixed in with brokers=1)
               brokers.py        what brokers say: rating/target changes, consensus, estimate revisions, surprises
+              live.py           the widget's Live tab: official 24/7 news streams (YouTube) + your own streams
               activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
   sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
               edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)

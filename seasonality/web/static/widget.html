@@ -47,7 +47,47 @@
       border-radius: 6px; cursor: pointer; }
     nav button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
     nav button .n { color: var(--muted); font-weight: 500; margin-left: 3px; }
-    @media (max-width: 400px) { nav button .n { display: none; } nav button { font-size: 11px; } }  /* six tabs in the default 340px widget */
+    @media (max-width: 400px) { nav button .n { display: none; } nav button { font-size: 10.5px; padding: 4px 2px; } nav button .rec { margin-right: 2px; } }  /* seven tabs in the default 340px widget */
+    nav button .rec { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--neg); margin-right: 3px; vertical-align: 1px; }
+    /* Live: the outlets' own 24/7 streams, played in the page (YouTube's embed player, or <video> for HLS / mp4) */
+    .player { position: relative; aspect-ratio: 16 / 9; width: 100%; background: #000; border-radius: 9px; overflow: hidden; margin-top: 6px; flex: none; }
+    .player iframe, .player video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+    .player .off { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 6px; color: var(--muted); font-size: 12px; text-align: center; padding: 10px; background: rgba(255, 255, 255, 0.04); }
+    /* Our own controls: YouTube's linger and can't be timed from outside its frame, so its are off and a cover over the
+       video catches the mouse. The bar fades out ~1s after the mouse stops (stays while paused or hovered). */
+    .player .cover { position: absolute; inset: 0; z-index: 1; cursor: pointer; outline: none; }
+    .player:not(.show) .cover { cursor: none; }
+    .player .bar { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 2px;
+      padding: 16px 6px 5px; background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); opacity: 0; pointer-events: none;
+      transition: opacity 0.18s; }
+    .player.show .bar { opacity: 1; pointer-events: auto; }
+    .player .bar button { border: 0; background: none; color: #fff; width: 26px; height: 22px; padding: 0; border-radius: 5px;
+      cursor: pointer; display: grid; place-items: center; }
+    .player .bar button:hover, .player .bar button:focus-visible { background: rgba(255, 255, 255, 0.18); outline: none; }
+    .player .bar input[type=range] { -webkit-appearance: none; appearance: none; width: 52px; height: 3px; margin: 0 4px;
+      background: rgba(255, 255, 255, 0.35); border-radius: 2px; outline: none; cursor: pointer; }
+    .player .bar input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 10px; border-radius: 50%; background: #fff; }
+    .player .bar .lv { color: #fff; font: 700 9.5px system-ui; letter-spacing: 0.04em; background: var(--neg); border-radius: 3px;
+      padding: 1px 4px; margin-left: 4px; }
+    .player.paused .bar .lv { background: rgba(255, 255, 255, 0.3); }
+    .player .bar .sp { flex: 1; }
+    .player .bar .cc { width: auto; padding: 0 5px; font: 700 10px system-ui; letter-spacing: 0.03em; }
+    .player .bar .cc[aria-pressed=false] { opacity: 0.5; text-decoration: line-through; }
+    .player:fullscreen { border-radius: 0; aspect-ratio: auto; }
+    .player:-webkit-full-screen { border-radius: 0; aspect-ratio: auto; }
+    .live-now { display: flex; align-items: baseline; gap: 6px; margin: 5px 0 2px; font-size: 11.5px; }
+    .live-now .ttl { flex: 1; min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .live-now .ttl b { color: var(--ink); font-weight: 650; }
+    .live-now a { color: var(--accent); cursor: pointer; white-space: nowrap; font-size: 11px; }
+    .chans h2 { margin: 8px 0 4px; }
+    .chans .filters { margin: 0; }
+    .chans button .rec { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--neg); margin-right: 4px; vertical-align: 1px; }
+    .chans button.offair { opacity: 0.45; }
+    .chans button.offair .rec { background: var(--muted); }
+    .chans .x { margin-left: 4px; color: var(--muted); } .chans .x:hover { color: var(--neg); }
+    #live-add summary { cursor: pointer; color: var(--ink-2); font-size: 11.5px; margin: 10px 0 4px; }
+    #live-add .search { flex-wrap: wrap; } #live-add .search input[name=sname] { flex: 0 0 34%; }
     /* Rows reach 4px past the text on each side (margin: 0 -4px) so the hover highlight has room. The pane widens by the
        same 4px into the panel's padding, so those rows fit inside it and no sideways scrollbar appears unless needed. */
     .pane { overflow-y: auto; overflow-x: auto; flex: 1; min-height: 0; margin: 0 -4px; padding: 0 4px; }
@@ -241,6 +281,7 @@
       <button data-tab="investors" role="tab" title="Copy a fund: its 13F holdings from SEC EDGAR">Investors</button>
       <button data-tab="news" role="tab" title="Headlines for the stocks on the other tabs">News<span class="n" id="n-news"></span></button>
       <button data-tab="ideas" role="tab" title="Opportunities the background analyst found">Ideas<span class="n" id="n-ideas"></span></button>
+      <button data-tab="live" role="tab" title="Live TV news: the channels' own free 24/7 streams"><span class="rec"></span>Live</button>
     </nav>
 
     <div class="pane" id="pane-activity">
@@ -296,6 +337,19 @@
     <div class="pane" id="pane-ideas" hidden>
       <div class="msg" id="ideas-status">Loading…</div>
       <div id="ideas"></div>
+    </div>
+    <div class="pane" id="pane-live" hidden>
+      <div class="player" id="live-player"><div class="off">Loading channels…</div></div>
+      <div class="live-now" id="live-now"></div>
+      <div class="chans" id="live-chans"></div>
+      <details id="live-add"><summary>+ Add your own stream</summary>
+        <form class="search" id="live-form" autocomplete="off">
+          <input name="sname" placeholder="Name" aria-label="Stream name" maxlength="40">
+          <input name="surl" placeholder="YouTube, .m3u8 or .mp4 link" aria-label="Stream link" required>
+          <button class="btn" type="submit">Add</button></form>
+        <div class="search-msg" id="live-msg" aria-live="polite">A YouTube video or channel link, an HLS stream (.m3u8) or a video file
+          you're allowed to watch. Kept on this Mac only.</div>
+      </details>
     </div>
     <div class="pane" id="pane-simple" hidden><div id="simple" class="empty">Loading today's market in plain words…</div></div>
     <div class="detail" id="detail" hidden aria-live="polite"></div>
@@ -487,12 +541,230 @@ document.addEventListener("keydown", (e) => {
   if (el) { e.preventDefault(); openUrl(el.dataset.open); }
 });
 
+// ------------------------------------------------ live TV news (seasonality/market/live.py)
+// Plays in the page: YouTube's own embed player for the channels' 24/7 streams, <video> for HLS / mp4 links you add
+// (WebKit plays HLS natively, so these work in the desktop widget and Safari). Nothing plays while another tab is open.
+const live = { data: null, cur: store.get("widgetLive", "markets"), playing: null, timer: null };
+const canHls = () => !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
+const watchUrl = (c) => (c.video_id ? `https://www.youtube.com/watch?v=${encodeURIComponent(c.video_id)}` : c.page || c.url);
+async function loadLive() {
+  clearTimeout(live.timer);
+  try {
+    live.data = await api("/api/live");
+    renderChans();
+    if (tab === "live" && !simpleMode) playLive(live.cur);
+    updated("live", live.data.updated);
+  } catch (e) {
+    if (!live.data) $("#live-player").innerHTML = `<div class="off">Couldn't load channels (${esc(e.message)})</div>`;
+  }
+  if (tab === "live" && !simpleMode) live.timer = setTimeout(loadLive, 10 * 60 * 1000);  // streams end and restart with new IDs
+}
+function renderChans() {
+  const groups = {};
+  for (const c of live.data.channels) (groups[c.group] ||= []).push(c);
+  $("#live-chans").innerHTML = Object.entries(groups).map(([g, cs]) => `<h2>${esc(g)}</h2><div class="filters" role="radiogroup" aria-label="${esc(g)}">${
+    cs.map((c) => `<button data-live="${esc(c.id)}" role="radio" aria-checked="${c.id === live.cur}" class="${c.id === live.cur ? "active" : ""} ${c.live ? "" : "offair"}"
+      title="${esc(c.live ? c.title || c.name : `${c.name}: off air${c.note ? ` (${c.note})` : ""}`)}"><span class="rec"></span>${esc(c.name)}${
+      c.custom ? `<span class="x" data-live-del="${esc(c.id)}" title="Remove this stream" role="button" aria-label="Remove ${esc(c.name)}">×</span>` : ""}</button>`).join("")
+  }</div>`).join("");
+}
+function playLive(id) {
+  const chans = live.data?.channels || [];
+  const c = chans.find((x) => x.id === id) || chans.find((x) => x.live) || chans[0];
+  if (!c) return;
+  if (c.id !== live.cur) { live.cur = c.id; store.set("widgetLive", c.id); renderChans(); }
+  const key = `${c.id}|${c.video_id || c.url || ""}|${c.live}`;
+  const now = $("#live-now");
+  now.innerHTML = `<span class="ttl"><b>${esc(c.name)}</b>${c.title ? ` · ${esc(c.title)}` : ""}</span>${
+    c.live ? `<a data-open="${esc(watchUrl(c))}" title="Watch in the browser">Pop out ↗</a>` : ""}`;
+  if (live.playing === key) return;  // a list refresh doesn't restart what's on
+  live.playing = key;
+  const box = $("#live-player");
+  if (!c.live) {
+    box.innerHTML = `<div class="off"><span>${esc(c.name)} isn't streaming right now${c.note ? ` (${esc(c.note)})` : ""}.</span>
+      <a class="btn" data-open="${esc(c.page || c.url)}">Check on YouTube ↗</a></div>`;
+  } else if (c.kind === "youtube" && c.video_id) {
+    // Muted so it can start on its own; unmute on the bar. The page's origin goes as the referrer, which YouTube's embed
+    // player needs to play. controls=0 + enablejsapi: our bar drives it through YouTube's postMessage API.
+    const q = new URLSearchParams({ autoplay: 1, mute: 1, playsinline: 1, rel: 0, controls: 0, disablekb: 1, fs: 0,
+                                    iv_load_policy: 3, enablejsapi: 1, origin: location.origin });
+    box.innerHTML = `<iframe src="https://www.youtube.com/embed/${encodeURIComponent(c.video_id)}?${q}" title="${esc(c.name)} live"
+      allow="autoplay; encrypted-media; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>${controlsHtml(true, true)}`;
+    const f = box.querySelector("iframe");
+    f.onload = () => { ytListen(); setTimeout(ytListen, 1000); };
+    startControls();
+  } else if (c.kind === "hls" && !canHls()) {
+    box.innerHTML = `<div class="off"><span>This browser can't play HLS streams; the desktop widget and Safari can.</span>
+      <a class="btn" data-open="${esc(c.url)}">Open the link ↗</a></div>`;
+  } else {
+    box.innerHTML = `<video src="${esc(c.url)}" autoplay muted playsinline></video>${controlsHtml(c.kind === "hls")}`;
+    const v = box.querySelector("video");
+    v.onplay = v.onpause = v.onvolumechange = () => {
+      Object.assign(ctl, { paused: v.paused, muted: v.muted, volume: Math.round(v.volume * 100) });
+      syncBar();
+    };
+    startControls();
+    v.onerror = () => {
+      box.innerHTML = `<div class="off"><span>That stream didn't play (it may be offline, or need a sign-in).</span>
+        <a class="btn" data-open="${esc(c.url)}">Open the link ↗</a></div>`;
+      live.playing = null;
+    };
+  }
+}
+// The player's control bar (see .player .bar in the styles). One state object for whichever player is showing.
+const HIDE_MS = 1000;
+const ctl = { paused: false, muted: true, volume: 100, hide: null, click: null };
+const ICON = {
+  play: '<path fill="currentColor" d="M4 2.5l9.5 5.5L4 13.5z"/>',
+  pause: '<path fill="currentColor" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/>',
+  vol: '<path fill="currentColor" d="M1.5 6h3l4-3.5v11l-4-3.5h-3z"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M11 5.5a3.5 3.5 0 0 1 0 5M12.8 3.6a6.2 6.2 0 0 1 0 8.8"/>',
+  mute: '<path fill="currentColor" d="M1.5 6h3l4-3.5v11l-4-3.5h-3z"/><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" d="M11 6l4 4M15 6l-4 4"/>',
+  full: '<path fill="none" stroke="currentColor" stroke-width="1.6" d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/>',
+};
+const icon = (k) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${ICON[k]}</svg>`;
+const controlsHtml = (isLive, yt = false) => `<div class="cover" data-act="toggle" tabindex="0" role="button" aria-label="Play or pause (double-click: full screen)"></div>
+  <div class="bar"><button data-act="toggle" aria-label="Pause">${icon("pause")}</button><button data-act="mute" aria-label="Unmute">${icon("mute")}</button>
+  <input type="range" min="0" max="100" value="0" data-act="vol" aria-label="Volume">${isLive ? `<span class="lv">LIVE</span>` : ""}
+  <span class="sp"></span>${yt ? `<button data-act="cc" class="cc" aria-label="Captions" aria-pressed="true">CC</button>` : ""}<button data-act="full" aria-label="Full screen">${icon("full")}</button></div>`;
+const YT = "https://www.youtube.com";
+function ytPost(msg) { $("#live-player iframe")?.contentWindow?.postMessage(JSON.stringify(msg), YT); }
+const yt = (func, ...args) => ytPost({ event: "command", func, args });
+const ytListen = () => ytPost({ event: "listening", id: "live", channel: "widget" });  // asks the player to report its state
+function startControls() {
+  Object.assign(ctl, { paused: false, muted: true, volume: 100 });
+  syncBar();
+  showBar(1500);  // a moment on screen so you know the controls are there
+}
+function syncBar() {
+  const box = $("#live-player"), bar = box.querySelector(".bar");
+  if (!bar) return;
+  const [play, mute] = bar.querySelectorAll("button");
+  play.innerHTML = icon(ctl.paused ? "play" : "pause");
+  play.setAttribute("aria-label", ctl.paused ? "Play" : "Pause");
+  const silent = ctl.muted || !ctl.volume;
+  mute.innerHTML = icon(silent ? "mute" : "vol");
+  mute.setAttribute("aria-label", silent ? "Unmute" : "Mute");
+  bar.querySelector("input").value = silent ? 0 : ctl.volume;
+  box.classList.toggle("paused", ctl.paused);
+}
+function showBar(ms = HIDE_MS) {
+  const box = $("#live-player");
+  if (!box.querySelector(".bar")) return;
+  box.classList.add("show");
+  clearTimeout(ctl.hide);
+  ctl.hide = setTimeout(hideBar, ms);
+}
+function hideBar() {
+  const box = $("#live-player");
+  if (ctl.paused || box.querySelector(".bar:hover") || box.querySelector(".bar :focus-visible")) return showBar();
+  box.classList.remove("show");
+}
+function act(a, value) {
+  const v = $("#live-player video");
+  if (a === "toggle") {
+    ctl.paused = !ctl.paused;
+    if (v) ctl.paused ? v.pause() : v.play().catch(() => {});
+    else yt(ctl.paused ? "pauseVideo" : "playVideo");
+  } else if (a === "mute" || a === "vol") {
+    if (a === "mute") { ctl.muted = !ctl.muted; if (!ctl.muted && !ctl.volume) ctl.volume = 50; }
+    else { ctl.volume = Number(value) || 0; ctl.muted = ctl.volume === 0; }
+    if (v) { v.muted = ctl.muted; v.volume = ctl.volume / 100; }
+    else { yt(ctl.muted ? "mute" : "unMute"); if (!ctl.muted) yt("setVolume", ctl.volume); }
+  } else if (a === "cc") {    // YouTube shows captions while muted; with its own controls off, this is the switch
+    const b = $("#live-player .cc"), on = b.getAttribute("aria-pressed") !== "true";
+    b.setAttribute("aria-pressed", String(on));
+    yt(on ? "loadModule" : "unloadModule", "captions");
+  } else if (a === "full") {
+    const box = $("#live-player");
+    if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else (box.requestFullscreen || box.webkitRequestFullscreen)?.call(box);
+  }
+  syncBar();
+}
+const playerBox = $("#live-player");
+playerBox.addEventListener("mousemove", () => showBar());
+playerBox.addEventListener("mouseleave", () => { if (playerBox.classList.contains("show")) showBar(250); });
+playerBox.addEventListener("focusin", () => showBar());
+playerBox.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.dataset.act === "vol") return;
+  if (el.classList.contains("cover")) {  // wait a beat, in case this is the first click of a double-click
+    clearTimeout(ctl.click);
+    ctl.click = setTimeout(() => act("toggle"), 220);
+  } else act(el.dataset.act);
+  showBar();
+});
+playerBox.addEventListener("dblclick", (e) => {
+  if (!e.target.classList.contains("cover")) return;
+  clearTimeout(ctl.click);
+  act("full");
+});
+playerBox.addEventListener("input", (e) => { if (e.target.dataset.act === "vol") { act("vol", e.target.value); showBar(); } });
+playerBox.addEventListener("keydown", (e) => {
+  if (!playerBox.querySelector(".bar") || e.target.matches("input") || e.metaKey || e.ctrlKey) return;
+  const a = { " ": "toggle", k: "toggle", m: "mute", f: "full" }[e.key.toLowerCase()];
+  if (!a || (e.key === " " && e.target.matches("button"))) return;
+  e.preventDefault();
+  act(a);
+  showBar();
+});
+// What the YouTube player reports (only from the frame we put there): playing or paused, muted, volume.
+window.addEventListener("message", (e) => {
+  const f = $("#live-player iframe");
+  if (e.origin !== YT || !f || e.source !== f.contentWindow) return;
+  let d;
+  try { d = typeof e.data === "string" ? JSON.parse(e.data) : e.data; } catch { return; }
+  if (d?.event === "onStateChange" && isNum(d.info)) ctl.paused = d.info === 2;
+  const info = d?.info;
+  if (info && typeof info === "object") {
+    if (isNum(info.playerState)) ctl.paused = info.playerState === 2;
+    if (typeof info.muted === "boolean") ctl.muted = info.muted;
+    if (isNum(info.volume)) ctl.volume = info.volume;
+  }
+  syncBar();
+});
+function stopLive() {
+  clearTimeout(live.timer);
+  clearTimeout(ctl.hide);
+  if (!live.playing) return;
+  live.playing = null;
+  $("#live-player").innerHTML = `<div class="off">Paused while you're on another tab</div>`;
+}
+$("#live-chans").addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-live-del]");
+  if (del) {
+    e.stopPropagation();
+    await api(`/api/live/custom/${encodeURIComponent(del.dataset.liveDel)}`, { method: "DELETE" }).catch((err) => ($("#live-msg").textContent = err.message));
+    if (live.cur === del.dataset.liveDel) live.playing = null;
+    loadLive();
+    return;
+  }
+  const b = e.target.closest("[data-live]");
+  if (b) playLive(b.dataset.live);
+});
+$("#live-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, msg = $("#live-msg");
+  try {
+    const item = await api("/api/live/custom", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: f.sname.value, url: f.surl.value }) });
+    f.reset();
+    msg.textContent = `Added ${item.name}.`;
+    live.cur = item.id;
+    store.set("widgetLive", item.id);
+    loadLive();
+  } catch (err) {
+    msg.textContent = err.message;
+  }
+});
+
 // ------------------------------------------------ tabs
 let tab = store.get("widgetTab", "activity");
 let simpleMode = store.get("widgetMode", "pro") === "simple";
 const SOURCES = { activity: "Yahoo most active / gainers / losers", hedge: "21 leveraged ETFs", picks: "Bullish-plan score ≥ 2",
                   investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance news for the stocks on the other tabs",
-                  ideas: "The background analyst: pick rules, SEC filings, balance sheet, analysts and news" };
+                  ideas: "The background analyst: pick rules, SEC filings, balance sheet, analysts and news",
+                  live: "The channels' own live streams on YouTube, plus streams you add" };
 function showTab(t) {
   if (!SOURCES[t]) t = "activity";
   tab = t;
@@ -506,6 +778,7 @@ function showTab(t) {
   renderDetail();
   if (t === "news") loadNews();
   if (t === "ideas") loadIdeas();
+  if (t === "live" && !simpleMode) loadLive(); else stopLive();
 }
 $$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 

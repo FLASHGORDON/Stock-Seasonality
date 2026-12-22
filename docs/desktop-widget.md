@@ -33,7 +33,7 @@ Desktop Widget** are in the menu. Position, size and those choices are kept in `
 Übersicht is a background app, so macOS doesn't pass it clicks until it has been activated; that version activates
 Übersicht when you hover over the widget for a moment.
 
-It has six tabs, and it remembers the last one you opened:
+It has seven tabs, and it remembers the last one you opened:
 
 - **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. A green ▲ marks a stock moving
   up and a red ▼ one moving down. The list is picked from the regular session; in pre-market (04:00–09:30 ET) and after
@@ -49,6 +49,16 @@ It has six tabs, and it remembers the last one you opened:
 - **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings.
 - **Ideas:** the cases the [background analyst](ideas.md) has open. Click one to expand the case for and against, what
   to watch and the key numbers; **Full case ↗** opens it on the Ideas page. **Scan now** runs a scan straight away.
+- **Live:** TV news playing right in the widget: Bloomberg and Yahoo Finance; CBS News 24/7, ABC News Live, NBC News
+  NOW, LiveNOW from FOX, Scripps News and Reuters; Sky News, Al Jazeera English, DW News, France 24 and Euronews. These
+  are the channels' own free 24/7 streams, played in YouTube's embed player. Every 10 minutes the app checks which
+  channels are on air (a grey chip means off air). Streams start muted. The player has its own slim control bar (play/pause, sound, volume, CC, full
+  screen) that fades about a second after the mouse stops. Click the video to pause, double-click for full screen, or press
+  Space, M or F. **Pop out ↗** opens
+  the stream in your browser. The player stops when you switch tabs. **+ Add your own stream** takes a YouTube video
+  or channel link, or an HLS (`.m3u8`) or video (`.mp4`) link you're entitled to watch. These are kept in
+  `cache/live_custom.json` on this Mac only, and the widget plays them directly. Paid channels such as CNBC, Fox Business
+  and CNN don't offer a free stream, so they aren't included.
 
 ⚙ **Settings** in the footer opens the keys, SEC contact and trading limits page. Seasonality heatmaps, scan groups, PDF reports
 and Ask Claude stay in the dashboard (**Full analysis ↗**).
