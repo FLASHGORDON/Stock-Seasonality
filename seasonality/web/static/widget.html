@@ -35,6 +35,20 @@
     .idea .more h4.pro { color: var(--pos); } .idea .more h4.con { color: var(--neg); }
     .idea .kv { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-variant-numeric: tabular-nums; }
     .idea .kv span:nth-child(odd) { color: var(--muted); }
+    /* Ideas → intraday predictor: each tracked stock's live price against the forecast locked before the open */
+    .pred { display: grid; grid-template-columns: 1fr 112px; gap: 2px 10px; align-items: center; background: var(--chip);
+            border-radius: 9px; padding: 7px 10px; margin: 6px 0; cursor: pointer; }
+    .pred:hover { background: rgba(255, 255, 255, 0.1); }
+    .pred .top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .pred .top .t { font-weight: 700; }
+    .pred .top .px { font-variant-numeric: tabular-nums; }
+    .pred .top .dev { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+    .pred .info { grid-column: 1; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .pred svg { grid-column: 2; grid-row: 1 / span 2; width: 112px; height: 34px; }
+    .pred-key { display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); margin: 2px 0 0; }
+    .pred-key i { display: inline-block; width: 14px; height: 0; border-top: 1.5px solid var(--accent); vertical-align: 3px; margin-right: 4px; }
+    .pred-key i.fc { border-top: 1.5px dashed #e76624; }
+    h2 .open { float: right; text-transform: none; letter-spacing: 0; color: var(--accent); cursor: pointer; font-weight: 500; }
     .conv-high { color: var(--pos); } .conv-medium { color: var(--accent); } .conv-low { color: var(--warn); }
     /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
     header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; padding-right: 150px; min-height: 22px; user-select: none; }
@@ -337,6 +351,14 @@
       <div id="news" class="empty">Headlines load once the other tabs have stocks…</div>
     </div>
     <div class="pane" id="pane-ideas" hidden>
+      <section><h2 title="Each stock's day is forecast before the open (locked at 09:25 ET), then followed live">Intraday predictor
+          <a class="open" data-open="" id="pred-open" title="The full predictor: chart, checkpoints, scored days and the model">Open ↗</a></h2>
+        <div id="pred" class="empty">Loading…</div>
+        <form class="search" id="pred-add" autocomplete="off" style="margin-top:6px">
+          <input id="pred-q" placeholder="Track a stock: NVDA" aria-label="Track a stock with the intraday predictor" maxlength="10">
+          <button class="btn" type="submit">Track</button></form>
+        <div class="search-msg" id="pred-msg" aria-live="polite"></div></section>
+      <h2 style="margin-top:10px">Background analyst · cases</h2>
       <div class="msg" id="ideas-status">Loading…</div>
       <div id="ideas"></div>
     </div>
@@ -471,8 +493,7 @@ function renderIdeas() {
     `${s.running ? "<b>Scanning now…</b>" : `Last scan ${atTime(s.last_run)}${s.next_run ? `, next ${atTime(s.next_run)}` : ""}`}
      ${s.last_scan ? `· ${s.last_scan.candidates} stocks screened` : ""}
      ${s.claude_configured ? `· Claude ${s.calls_today}/${s.daily_cap} today` : "· written by the rules"}
-     <button class="btn" id="ideas-run" ${s.running ? "disabled" : ""} style="margin-left:4px">Scan now</button>
-     <button class="btn" data-open="${esc(location.origin)}/ideas/predict" title="Forecast a stock's day before the open and follow it live">📈 Intraday predictor ↗</button>`;
+     <button class="btn" id="ideas-run" ${s.running ? "disabled" : ""} style="margin-left:4px">Scan now</button>`;
   const open = d.cases.filter((c) => c.active), ended = d.cases.filter((c) => !c.active);
   $("#ideas").innerHTML = (open.length ? open.map(ideaHtml).join("") :
     `<div class="empty">No open cases. The analyst re-screens about ${s.last_scan ? s.last_scan.candidates : 90} stocks every 30 minutes
@@ -512,6 +533,77 @@ $("#pane-ideas").addEventListener("keydown", (e) => {
 });
 loadIdeas();
 setInterval(() => { ideas.full = {}; loadIdeas(); }, 2 * 60 * 1000);
+
+// ------------------------------------------------ Ideas → intraday predictor (seasonality/predictor)
+// Each tracked stock: the live price against the forecast locked at 09:25 ET, and a mini chart of the two.
+const pred = { busy: false };
+$("#pred-open").dataset.open = `${location.origin}/ideas/predict`;
+const usd = (x) => (isNum(x) ? `$${x.toFixed(2)}` : "–");
+const spct = (x, d = 2) => (isNum(x) ? `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(d)}%` : "–");
+function predSpark(v) {
+  const f = v.forecast, W = 112, H = 34, x0 = 570, x1 = v.close === "13:00" ? 780 : 960;
+  const act = (v.actual.points || []).filter((p) => p[0] >= x0 && p[0] <= x1 + 1);
+  const ys = [...f.path.flatMap((p) => [p.lo, p.hi]), ...act.map((p) => p[1])];
+  const lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
+  const X = (m) => ((m - x0) / (x1 - x0) * (W - 2) + 1).toFixed(1), Y = (y) => ((hi - y) / span * (H - 4) + 2).toFixed(1);
+  const band = [...f.path.map((p) => `${X(p.minute)},${Y(p.hi)}`), ...f.path.slice().reverse().map((p) => `${X(p.minute)},${Y(p.lo)}`)].join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><polygon points="${band}" fill="#e76624" fill-opacity="0.16"/>
+    <polyline points="${f.path.map((p) => `${X(p.minute)},${Y(p.price)}`).join(" ")}" fill="none" stroke="#e76624" stroke-width="1.5" stroke-dasharray="4 3"/>
+    ${act.length > 1 ? `<polyline points="${act.map((p) => `${X(p[0])},${Y(p[1])}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>` : ""}</svg>`;
+}
+function predRow(t, v) {
+  const open = `${location.origin}/ideas/predict#${encodeURIComponent(t.ticker)}`;
+  if (!v || !v.forecast) {
+    const why = !v ? "couldn't load" : v.status === "early_close" ? "early close today: no forecast" : v.error || `forecast locks at ${v.forecast_at} ET`;
+    return `<div class="pred" data-open="${esc(open)}" role="button" tabindex="0"><div class="top"><span class="t">${esc(t.ticker)}</span>
+      <span class="dev">${esc(why)}</span></div></div>`;
+  }
+  const f = v.forecast, d = v.deviation || {}, now = d.now, close = f.path.at(-1);
+  const state = v.status === "preview" ? `preview, locks ${v.forecast_at}` : f.late ? `late ${f.made_at.slice(11, 16)}` : `locked ${f.made_at.slice(11, 16)}`;
+  const top = now
+    ? `<span class="px">${usd(now.price)}</span><span class="dev" title="Live price against the forecast at this time">${spct(now.err_pct)} vs forecast${now.in_band === false ? " · outside range" : ""}</span>`
+    : `<span class="px">${usd(f.pm_price)}</span><span class="dev">pre-market</span>`;
+  const low = isNum(d.low_so_far) ? ` (${d.final ? "was" : "so far"} ${usd(d.low_so_far)})` : "";
+  const err = isNum(d.mae_pct) ? ` · error ${Math.abs(d.mae_pct).toFixed(2)}% vs ${Math.abs(d.naive_mae_pct).toFixed(2)}% baseline` : "";
+  return `<div class="pred" data-open="${esc(open)}" role="button" tabindex="0" title="${esc(t.name)}: open the full predictor">
+    <div class="top"><span class="t">${esc(t.ticker)}</span>${top}</div>
+    <div class="info">close ${usd(close.price)} · low ${usd(f.low.price)}${low}${err} · ${state}${v.is_today ? "" : ` · ${esc(v.session)}`}</div>
+    ${predSpark(v)}</div>`;
+}
+async function loadPredictor() {
+  if (pred.busy) return;
+  pred.busy = true;
+  try {
+    const r = await fetch("/api/predict").catch(() => null);
+    if (!r || r.status === 404) {
+      $("#pred").innerHTML = r ? "Restart Stock Seasonality (menu bar → Quit, then open it again) to load the intraday predictor." : "";
+      return;
+    }
+    const d = await r.json();
+    if (!d.tracked.length) { $("#pred").innerHTML = "Track a stock: its day is forecast before the open, then followed live."; return; }
+    const views = await Promise.all(d.tracked.map((t) => fetch(`/api/predict/${encodeURIComponent(t.ticker)}`)
+      .then((x) => (x.ok ? x.json() : null)).catch(() => null)));
+    $("#pred").classList.remove("empty");
+    $("#pred").innerHTML = d.tracked.map((t, i) => predRow(t, views[i])).join("")
+      + `<div class="pred-key"><span><i></i>price</span><span><i class="fc"></i>forecast, 80% range shaded</span></div>`;
+  } finally { pred.busy = false; }
+}
+$("#pred-add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const t = $("#pred-q").value.trim().toUpperCase();
+  if (!t) return;
+  $("#pred-msg").textContent = `Adding ${t}: its model trains on two years of hourly prices…`;
+  const r = await fetch("/api/predict/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticker: t }) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  $("#pred-msg").textContent = r && r.ok ? "" : d.error || (r && r.status === 404 ? "Restart Stock Seasonality to load the predictor." : "Couldn't add it.");
+  if (r && r.ok) { $("#pred-q").value = ""; loadPredictor(); }
+});
+$("#pane-ideas").addEventListener("keydown", (e) => {
+  const row = e.key === "Enter" && e.target.closest(".pred[data-open]");
+  if (row) { e.preventDefault(); openUrl(row.dataset.open); }
+});
+// every minute while the Ideas tab is on screen (live prices move); the server caches the minute bars for 30 s
+setInterval(() => { if (!$("#pane-ideas").hidden) loadPredictor(); }, 60 * 1000);
 // While the desktop widget's window isn't focused, macOS doesn't deliver scrolls or clicks into this frame, so the
 // widget catches them on a cover above the frame and passes them in here (see macos/stock-seasonality.jsx).
 // Coordinates are already relative to this frame. Only messages from the page that embeds us are accepted.
@@ -780,7 +872,7 @@ function showTab(t) {
   $("#updated").textContent = stamp[which] ? `updated ${stamp[which]}` : "";
   renderDetail();
   if (t === "news") loadNews();
-  if (t === "ideas") loadIdeas();
+  if (t === "ideas") { loadIdeas(); loadPredictor(); }
   if (t === "live" && !simpleMode) loadLive(); else stopLive();
 }
 $$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));

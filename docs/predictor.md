@@ -7,8 +7,12 @@ of each hour and at the close, and how far it will drop (the day's low) and rise
 page draws the live price as a solid line over the forecast's dashed line, with how far it has strayed. Each forecast,
 the real prices and the errors go in a database, and the next morning's model for the same stock learns from them.
 
-Open it from **📈 Intraday predictor** on the [Ideas](ideas.md) page (or in the widget's Ideas tab). It's at
-`http://127.0.0.1:8060/ideas/predict`.
+It's in two places:
+
+- the widget's **Ideas** tab, at the top: each tracked stock's live price, how far it is from the forecast, the forecast
+  close and low, and a mini chart (solid price over the dashed forecast and its 80% range). Track a stock from the box
+  under it; click a stock (or **Open ↗**) for the full page. It refreshes every minute while the tab is open.
+- the full page, from **📈 Intraday predictor** on the [Ideas](ideas.md) page, at `http://127.0.0.1:8060/ideas/predict`
 
 > Educational, not investment advice. Most of a day's move can't be predicted from before the open. The page puts the
 > model next to a baseline (no move from the pre-market price) so you can see how much it actually adds.
