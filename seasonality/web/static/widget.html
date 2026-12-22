@@ -81,6 +81,13 @@
     .pred-key i { display: inline-block; width: 14px; height: 0; border-top: 1.5px solid var(--accent); vertical-align: 3px; margin-right: 4px; }
     .pred-key i.fc { border-top: 1.5px dashed #e76624; }
     .pred-key i.ref { border-top: 1px dashed var(--ink-2); }
+    /* Agents: virtual money. Same cards as the predictor's; the sparkline is the agent (blue) against the S&P 500 (gray). */
+    .pred .top .nm { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #ag-list .pred:not(.open) .pred-sum { grid-template-columns: 1fr 90px; } #ag-list .pred-sum svg { width: 90px; }
+    #ag-list .info { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ag-dec { font-size: 12px; color: var(--ink-2); line-height: 1.45; margin: 6px 0 0; }
+    .ag-dec ul { margin: 3px 0 0; padding-left: 16px; }
+    #ag-start .search { align-items: center; } #ag-start label { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
     h2 .open { float: right; text-transform: none; letter-spacing: 0; color: var(--accent); cursor: pointer; font-weight: 500; }
     .conv-high { color: var(--pos); } .conv-medium { color: var(--accent); } .conv-low { color: var(--warn); }
     /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
@@ -94,7 +101,7 @@
       border-radius: 6px; cursor: pointer; }
     nav button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
     nav button .n { color: var(--muted); font-weight: 500; margin-left: 3px; }
-    @media (max-width: 400px) { nav button .n { display: none; } nav button { font-size: 10.5px; padding: 4px 2px; } nav button .rec { margin-right: 2px; } }  /* seven tabs in the default 340px widget */
+    @media (max-width: 400px) { nav button .n { display: none; } nav { flex-wrap: wrap; } nav button { flex: 1 0 calc(25% - 2px); padding: 3px 0; } }  /* two rows of four tabs in the default 340px widget */
     nav button .rec { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--neg); margin-right: 3px; vertical-align: 1px; }
     /* Live: the outlets' own 24/7 streams, played in the page (YouTube's embed player, or <video> for HLS / mp4) */
     .player { position: relative; aspect-ratio: 16 / 9; width: 100%; background: #000; border-radius: 9px; overflow: hidden; margin-top: 6px; flex: none; }
@@ -330,6 +337,7 @@
       <button data-tab="investors" role="tab" title="Copy a fund: its 13F holdings from SEC EDGAR">Investors</button>
       <button data-tab="news" role="tab" title="Headlines for the stocks on the other tabs">News<span class="n" id="n-news"></span></button>
       <button data-tab="ideas" role="tab" title="Opportunities the background analyst found">Ideas<span class="n" id="n-ideas"></span></button>
+      <button data-tab="agents" role="tab" title="Strategies trading virtual money, run by Claude or by rules">Agents</button>
       <button data-tab="live" role="tab" title="Live TV news: the channels' own free 24/7 streams"><span class="rec"></span>Live</button>
     </nav>
 
@@ -394,6 +402,17 @@
       <h2 style="margin-top:10px">Background analyst · cases</h2>
       <div class="msg" id="ideas-status">Loading…</div>
       <div id="ideas"></div>
+    </div>
+    <div class="pane" id="pane-agents" hidden>
+      <section><h2>Virtual money · one decision a day <a class="open" id="ag-open" data-open="" role="link" tabindex="0" title="The full page: chart, every trade and decision">Open ↗</a></h2>
+        <div class="msg" id="ag-status">Loading…</div>
+        <div id="ag-start" hidden><form class="search" id="ag-form" autocomplete="off">
+          <label for="ag-cash">Virtual $ each</label>
+          <input id="ag-cash" type="number" min="1000" max="10000000" step="any" value="10000" required>
+          <button class="btn" type="submit" id="ag-go">Start all</button></form></div>
+        <div class="msg neg" id="ag-msg" role="alert"></div>
+        <div id="ag-list"></div>
+        <div class="pred-key" id="ag-key" hidden><span><i></i>agent</span><span><i style="border-color:var(--muted)"></i>S&amp;P 500</span><span>return since the start</span></div></section>
     </div>
     <div class="pane" id="pane-live" hidden>
       <div class="player" id="live-player"><div class="off">Loading channels…</div></div>
@@ -1079,12 +1098,125 @@ $("#live-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ------------------------------------------------ agents: virtual money (seasonality/agents)
+const agents = { data: null, open: store.get("widgetAgent", ""), text: "", timer: null };
+$("#ag-open").dataset.open = `${location.origin}/agents`;
+const agPct = (x) => pct(+x.toFixed(1) || 0);  // no "-0.0%"
+const agDay = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+async function loadAgents() {
+  clearTimeout(agents.timer);
+  let wait = 60_000;
+  try {
+    const r = await fetch("/api/agents", { cache: "no-store" });
+    if (r.status === 404) throw new Error("Restart Stock Seasonality (its icon's menu → Quit, then open it again) to load the agents.");
+    if (!r.ok) throw new Error(`Couldn't load the agents (HTTP ${r.status}).`);
+    showAgents(await r.json());
+    if (agents.data.status.working) wait = 5_000;  // follow the decisions as they're made
+  } catch (e) {
+    $("#ag-status").textContent = e instanceof TypeError ? "Can't reach Stock Seasonality; trying again in a minute." : e.message;
+    agents.text = "";
+  }
+  clearTimeout(agents.timer);
+  agents.timer = setTimeout(() => { if (tab === "agents" && !simpleMode) loadAgents(); }, wait);  // showTab() starts it again
+}
+function showAgents(d) {
+  agents.data = d;
+  updated("agents", new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  const text = JSON.stringify(d);
+  if (text === agents.text) return;  // unchanged: leave the page, and any text selected in it, alone
+  agents.text = text;
+  renderAgents();
+}
+/** Return in % at "start" and then each day, on the given days (null where there's no value). */
+function agReturns(a, days) {
+  const by = Object.fromEntries(a.history.map((h) => [h.date, (h.value / a.start_cash - 1) * 100]));
+  return [0, ...days.map((x) => by[x] ?? null)];
+}
+function agSpark(a, bench) {
+  if (!a.history.length) return "";
+  const days = a.history.map((h) => h.date), mine = agReturns(a, days);
+  // the benchmark over the same days; it may have started earlier, so measure it from just before this agent's first day
+  let ref = null;
+  if (bench && a.id !== "benchmark") {
+    const before = bench.history.filter((h) => h.date < days[0]).at(-1)?.value ?? bench.start_cash;
+    const by = Object.fromEntries(bench.history.map((h) => [h.date, (h.value / before - 1) * 100]));
+    ref = [0, ...days.map((x) => by[x] ?? null)];
+  }
+  const all = [...mine, ...(ref || [])].filter(isNum), lo = Math.min(...all), span = Math.max(...all) - lo || 1;
+  const line = (v, color) => `<polyline fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${v.map((y, i) =>
+    (isNum(y) ? `${(i / (v.length - 1) * 112).toFixed(1)},${(31 - (y - lo) / span * 28).toFixed(1)}` : "")).filter(Boolean).join(" ")}"/>`;
+  return `<svg viewBox="0 0 112 34" preserveAspectRatio="none" aria-hidden="true">${ref ? line(ref, "var(--muted)") : ""}${line(mine, a.id === "benchmark" ? "var(--muted)" : "var(--accent)")}</svg>`;
+}
+function agOrder(o) {
+  const did = o.status !== "filled" ? `${o.action === "sell" ? "Sell" : "Buy"} ${esc(o.ticker)} refused` :
+    `${o.action === "sell" ? "Sold" : "Bought"} $${Math.round(o.usd).toLocaleString()} of <b>${esc(o.ticker)}</b>`;
+  return `<li>${did}${o.note ? ` (${esc(o.note)})` : ""}. ${esc(o.reason)}</li>`;
+}
+function agMore(a) {
+  const d = a.decisions[0], here = `${location.origin}/agents#${a.id}`;
+  const said = !d ? (a.active ? "No decision yet." : "No decision yet; it's paused.") : d.status === "done" ? esc(d.summary)
+    : d.status === "retry" ? `<span class="neg">No answer, trying again in 30 minutes: ${esc(d.note)}</span>` : `<span class="neg">Skipped the day: ${esc(d.note)}</span>`;
+  return `<div class="pred-more"><div class="ag-dec">${d ? `<b>${agDay(d.at)}</b> · ` : ""}${said}
+      ${d?.orders?.length ? `<ul>${d.orders.map(agOrder).join("")}</ul>` : ""}</div>
+    <table class="pred-cp" style="margin-top:6px"><tr><th>Holding</th><th>Value</th><th>Weight</th><th>Gain</th></tr>
+      ${a.positions.map((p) => `<tr><td title="${esc(p.name)}">${esc(p.ticker)}</td><td>${money(p.value)}</td><td>${p.weight.toFixed(0)}%</td><td class="${sgn(+p.gain_pct.toFixed(1))}">${agPct(p.gain_pct)}</td></tr>`).join("")}
+      <tr><td>Cash</td><td>${money(a.cash)}</td><td>${(a.cash / a.value * 100).toFixed(0)}%</td><td></td></tr></table>
+    <div class="actions"><button class="btn" data-open="${esc(here)}">All trades ↗</button>
+      ${a.id === "benchmark" ? "" : `<button class="btn" data-ag-act="${a.active ? "pause" : "resume"}" data-id="${esc(a.id)}">${a.active ? "Pause" : "Resume"}</button>`}</div></div>`;
+}
+function renderAgents() {
+  const d = agents.data, s = d.status, on = d.agents.filter((a) => a.started), off = d.agents.length - on.length;
+  const bench = on.find((a) => a.id === "benchmark");
+  const claude = s.claude_ready ? `Claude ${s.calls_today}/${s.daily_cap} today`
+    : `<span class="neg">${s.backend === "plan" ? "Claude Code isn't installed" : "no Claude API key"}</span>`;
+  $("#ag-status").innerHTML = !s.enabled ? "The agents are off (AGENTS=off)." : [
+    s.working ? `<b>${esc(s.working)}…</b>` : on.length ? `Next decisions ${agDay(s.next_decision)}` : "Each agent gets its own virtual cash and trades US stocks at real prices. No real money",
+    claude].join(" · ") + (s.owner ? "" : `<br><span class="neg">Another running copy of the app is trading for them.</span>`)
+    + (s.last_error ? `<br><span class="neg">Last update failed: ${esc(s.last_error)}</span>` : "");
+  $("#ag-start").hidden = !off || !s.enabled;
+  $("#ag-go").textContent = on.length ? "Start the rest" : "Start all";
+  $("#ag-key").hidden = !on.length;
+  $("#ag-list").innerHTML = on.map((a) => {
+    const open = agents.open === a.id;
+    const vs = isNum(a.vs_benchmark) ? ` · <span class="${sgn(+a.vs_benchmark.toFixed(1))}">${agPct(a.vs_benchmark).replace("%", "")}</span> vs S&amp;P` : "";
+    return `<div class="pred ${open ? "open" : ""}"><div class="pred-sum" data-agent="${esc(a.id)}" role="button" tabindex="0" aria-expanded="${open}" title="${esc(a.about)}">
+        <div class="top"><span class="nm">${esc(a.name)}</span>${a.active ? "" : '<span class="badge">paused</span>'}${open ? '<span class="chev" aria-hidden="true">▾</span>' : ""}</div>
+        <div class="info" title="${money(a.value)}">$${Math.round(a.value).toLocaleString()} · <span class="${sgn(+a.return_pct.toFixed(1))}">${agPct(a.return_pct)}</span>${vs}</div>${open ? "" : agSpark(a, bench)}</div>
+      ${open ? agMore(a) : ""}</div>`;
+  }).join("");
+}
+function toggleAgent(id) {
+  agents.open = agents.open === id ? "" : id;
+  store.set("widgetAgent", agents.open);
+  renderAgents();
+  $(`[data-agent="${id}"]`)?.focus({ preventScroll: true });
+}
+async function changeAgents(path, body) {
+  $("#ag-msg").textContent = "";
+  try { showAgents(await postJSON(`/api/agents/${path}`, body)); setTimeout(loadAgents, 2000); }
+  catch (e) { $("#ag-msg").textContent = e.message; }
+}
+$("#ag-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (agents.data) changeAgents("start", { ids: agents.data.agents.filter((a) => !a.started).map((a) => a.id), cash: Number($("#ag-cash").value) });
+});
+$("#ag-list").addEventListener("click", (e) => {
+  const act = e.target.closest("[data-ag-act]"), card = e.target.closest("[data-agent]");
+  if (act) changeAgents(`${act.dataset.id}/${act.dataset.agAct}`, {});
+  else if (card) toggleAgent(card.dataset.agent);
+});
+$("#ag-list").addEventListener("keydown", (e) => {
+  const card = (e.key === "Enter" || e.key === " ") && e.target.closest("[data-agent]");
+  if (card) { e.preventDefault(); toggleAgent(card.dataset.agent); }
+});
+
 // ------------------------------------------------ tabs
 let tab = store.get("widgetTab", "activity");
 let simpleMode = store.get("widgetMode", "pro") === "simple";
 const SOURCES = { activity: "Yahoo most active / gainers / losers", hedge: "21 leveraged ETFs", picks: "Bullish-plan score ≥ 2",
                   investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance news for the stocks on the other tabs",
                   ideas: "The background analyst: pick rules, SEC filings, balance sheet, analysts and news",
+                  agents: "Yahoo Finance prices; decisions by Claude or by rules. Simulated money",
                   live: "The channels' own live streams on YouTube, plus streams you add" };
 function showTab(t) {
   if (!SOURCES[t]) t = "activity";
@@ -1099,6 +1231,7 @@ function showTab(t) {
   renderDetail();
   if (t === "news") loadNews();
   if (t === "ideas") { loadIdeas(); loadPredictor(); }
+  if (t === "agents") loadAgents();
   if (t === "live" && !simpleMode) loadLive(); else stopLive();
 }
 $$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));

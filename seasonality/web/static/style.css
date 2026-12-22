@@ -87,7 +87,7 @@ a.mode { text-decoration: none; }
   margin-left: auto; order: 9; padding: 6px 12px; border-radius: 8px; color: var(--ink-2); text-decoration: none;
 }
 .settings-link:hover { color: var(--ink); background: var(--surface-2); }
-.ideas-link { order: 8; }
+.ideas-link, .agents-link { order: 8; }
 .ideas-link ~ .settings-link { margin-left: 0; }
 .ideas-link.new { color: #fff; background: var(--s1); font-weight: 600; }
 

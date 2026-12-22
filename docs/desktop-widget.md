@@ -35,7 +35,7 @@ Desktop Widget** are in the menu. Position, size and those choices are kept in `
 Übersicht is a background app, so macOS doesn't pass it clicks until it has been activated; that version activates
 Übersicht when you hover over the widget for a moment.
 
-It has seven tabs, and it remembers the last one you opened:
+It has eight tabs, and it remembers the last one you opened:
 
 - **Activity:** the hottest stocks by volume vs normal, the same list as the Hot stocks tab. A green ▲ marks a stock moving
   up and a red ▼ one moving down. The list is picked from the regular session; in pre-market (04:00–09:30 ET) and after
@@ -54,6 +54,9 @@ It has seven tabs, and it remembers the last one you opened:
   locked before the open, with a mini chart; click one to expand a large chart and its details. Track a stock from the box under it. Below, the cases the
   [background analyst](ideas.md) has open. Click one to expand the case for and against, what
   to watch and the key numbers; **Full case ↗** opens it on the Ideas page. **Scan now** runs a scan straight away.
+- **Agents:** strategies trading [virtual money](agents.md). Start them with the cash you choose, then see each one's value,
+  return and gap to the S&P 500, with a small chart of both. Click one for its latest decision and holdings, or to pause it.
+  **Open ↗** opens the full page, which also has every trade, Reset and the Claude plan or API key choice.
 - **Live:** TV news playing right in the widget: Bloomberg and Yahoo Finance; CBS News 24/7, ABC News Live, NBC News
   NOW, LiveNOW from FOX, Scripps News and Reuters; Sky News, Al Jazeera English, DW News, France 24 and Euronews. These
   are the channels' own free 24/7 streams, played in YouTube's embed player. Every 10 minutes the app checks which

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agents · Stock Seasonality</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--ink-2); }
+    .status .grow { flex: 1 1 320px; }
+    .status label { display: flex; align-items: center; gap: 6px; }
+    .status select { height: 32px; }
+    .err { color: var(--neg-text); }
+    .pos { color: var(--pos-text); } .neg { color: var(--neg-text); }
+    .fine { font-size: 12px; color: var(--muted); margin: 0; }
+    .sm { height: 30px; padding: 0 10px; font-size: 13px; }
+    .start { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+    .start input { width: 130px; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } }
+    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+    .agent { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px;
+             display: flex; flex-direction: column; gap: 4px; text-align: left; }
+    button.agent { cursor: pointer; font: inherit; color: inherit; }
+    button.agent:hover { border-color: var(--axis); }
+    .agent.sel { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1); }
+    .agent .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    .agent .val { font-size: 22px; font-weight: 600; }
+    .agent .sub { font-size: 13px; color: var(--ink-2); }
+    .agent .fine { flex: 1; }
+    .key { width: 22px; flex: none; border-top: 2px solid; }
+    .key.dash { border-top-style: dashed; }
+    .badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+    .badge::before { display: none; }
+    .plot { position: relative; height: 300px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; color: var(--ink-2); margin-top: 8px; }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .head h2 { flex: 1; }
+    .scroll { overflow-x: auto; }
+    table.t { width: 100%; border-collapse: collapse; font-size: 13px; }
+    table.t th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; }
+    table.t th, table.t td { padding: 5px 10px 5px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    table.t .n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    table.t .why { color: var(--ink-2); min-width: 220px; }
+    .dec { border-bottom: 1px solid var(--border); padding: 8px 0; font-size: 13px; }
+    .dec p { margin: 2px 0; }
+    .dec ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); }
+    .empty { color: var(--muted); font-size: 14px; margin: 0; }
+    details summary { cursor: pointer; font-size: 13px; color: var(--ink-2); margin-top: 8px; }
+    a { color: var(--s1); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Stock Seasonality</div>
+    <nav class="mode-tabs"><a class="mode" href="/">← Dashboard</a><a class="mode" href="/ideas">💡 Ideas</a><a class="mode" href="/ideas/predict">📈 Intraday predictor</a><span class="mode active">🤖 Agents</span></nav>
+    <a class="settings-link" href="/settings">⚙ Settings</a>
+  </header>
+  <main>
+    <section class="card status" id="status" role="status">Loading…</section>
+    <section class="card" id="starter" hidden>
+      <h2>Start the agents</h2>
+      <p class="fine" style="margin-bottom:10px">Each agent gets its own virtual cash and trades US stocks once a day at real prices. No broker, no real money.</p>
+      <form class="start" id="start-form">
+        <div class="field"><label for="cash">Virtual cash for each ($)</label>
+          <input id="cash" type="number" min="1000" max="10000000" step="any" value="10000" required></div>
+        <button class="primary" type="submit" id="start-all">Start all</button>
+      </form>
+    </section>
+    <p class="err" id="msg" role="alert" hidden></p>
+    <section class="card" id="chart-card" hidden>
+      <h2>Return since the start</h2>
+      <p class="fine">Change in each agent's value. Solid: Claude decides. Dashed: rules only. Gray: the S&amp;P 500 benchmark.</p>
+      <div class="plot"><canvas id="chart" role="img" aria-label="Line chart of each agent's return by day; the numbers are in the table below"></canvas></div>
+      <div class="legend" id="legend"></div>
+      <details><summary>Show as a table</summary><div class="scroll" id="chart-table"></div></details>
+    </section>
+    <div class="grid" id="grid"></div>
+    <div id="detail"></div>
+    <p class="fine">A simulation for learning, not investment advice. Prices come from Yahoo Finance and can be delayed; a real order could fill at a worse price. A few good months don't show that a strategy works.</p>
+  </main>
+  <script src="/static/vendor/chart.umd.js"></script>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const isNum = (x) => typeof x === "number" && isFinite(x);
+    const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    const usd = (x, d = 2) => (isNum(x) ? x.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: d, maximumFractionDigits: d }) : "–");
+    const pct = (x, d = 2) => { if (!isNum(x)) return "–"; const r = +x.toFixed(d) || 0; return `${r > 0 ? "+" : ""}${r.toFixed(d)}%`; };
+    const tone = (x) => (isNum(x) && Math.abs(x) >= 0.005 ? (x > 0 ? "pos" : "neg") : "");
+    const shares = (x) => (isNum(x) ? x.toLocaleString("en-US", { maximumFractionDigits: 3 }) : "–");
+    const day = (iso) => new Date(`${iso}T12:00`).toLocaleDateString([], { month: "short", day: "numeric" });
+    const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    const modelName = (m) => { const x = /(haiku|sonnet|opus|fable)(?:-(\d+)-(\d+))?/.exec(m || ""); return x ? `Claude ${x[1][0].toUpperCase()}${x[1].slice(1)}${x[2] ? ` ${x[2]}.${x[3]}` : ""}` : m || "Claude"; };
+    // The color says which strategy, solid or dashed says who decides
+    const LINE = { "strength-claude": ["--s1", false], "strength-rules": ["--s1", true], "dip-claude": ["--s2", false],
+                   "dip-rules": ["--s2", true], claude: ["--s3", false], benchmark: ["--muted", false] };
+
+    let data = null, chart = null, sel = location.hash.slice(1) || "claude", armed = null, last = "";
+    const key = (id) => `<i class="key ${LINE[id][1] ? "dash" : ""}" style="border-color:var(${LINE[id][0]})"></i>`;
+
+    function renderStatus() {
+      const s = data.status;
+      if (!s.enabled) { $("#status").textContent = "The agents are off (AGENTS=off in .env)."; return; }
+      const running = data.agents.some((a) => a.started && a.active);
+      const ready = s.claude_ready ? `${esc(modelName(s.model))}, ${s.calls_today} of ${s.daily_cap} requests today`
+        : s.backend === "plan" ? `<span class="err">Claude Code wasn't found on this computer. <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Install it</a> and sign in, or use an API key.</span>`
+          : `<span class="err">No Claude API key. <a href="/settings">Add one in Settings</a>.</span>`;
+      const parts = [s.working ? `<b>${esc(s.working)}…</b>` : s.market_open ? "US market open" : "US market closed",
+        running && !s.working ? `next decisions ${when(s.next_decision)}` : "", ready].filter(Boolean);
+      $("#status").innerHTML = `<span class="grow">${parts.join(" · ")}${s.owner ? "" : `<br><span class="err">Another running copy of Stock Seasonality is trading for the agents; this one only shows them.</span>`}
+        ${s.last_error ? `<br><span class="err">Last update failed: ${esc(s.last_error)}</span>` : ""}</span>
+        <label>Ask Claude through <select id="backend"><option value="plan">my Claude plan (Claude Code)</option><option value="api">an API key (billed per use)</option></select></label>`;
+      $("#backend").value = s.backend;
+      $("#backend").onchange = (e) => post("backend", { backend: e.target.value });
+    }
+
+    function renderGrid() {
+      const notStarted = data.agents.filter((a) => !a.started);
+      $("#starter").hidden = !notStarted.length || !data.status.enabled;
+      $("#start-all").textContent = notStarted.length === data.agents.length ? "Start all" : "Start the rest";
+      $("#grid").innerHTML = data.agents.map((a) => {
+        const name = `<span class="name">${key(a.id)}${esc(a.name)}${a.started && !a.active ? '<span class="badge">paused</span>' : ""}</span>`;
+        if (!a.started) return `<div class="agent">${name}<p class="fine">${esc(a.about)}</p>
+          <div><button class="secondary sm" data-start="${a.id}">Start</button></div></div>`;
+        const vs = isNum(a.vs_benchmark) ? ` · <span class="${tone(a.vs_benchmark)}">${pct(a.vs_benchmark).replace("%", "")} pts</span> vs S&amp;P 500` : "";
+        return `<button class="agent ${a.id === sel ? "sel" : ""}" data-sel="${a.id}" aria-pressed="${a.id === sel}">${name}
+          <span class="val">${usd(a.value)}</span>
+          <span class="sub"><span class="${tone(a.return_pct)}">${pct(a.return_pct)}</span>${vs}</span>
+          <span class="fine">${a.positions.length} holding${a.positions.length === 1 ? "" : "s"} · ${usd(a.cash, 0)} cash · since ${day(a.started)}</span></button>`;
+      }).join("");
+    }
+
+    function renderChart() {
+      const on = data.agents.filter((a) => a.started && a.history.length);
+      $("#chart-card").hidden = !on.length;
+      if (chart) { chart.destroy(); chart = null; }
+      if (!on.length) return;
+      const days = [...new Set(on.flatMap((a) => a.history.map((h) => h.date)))].sort();
+      const labels = ["start", ...days];
+      const series = on.map((a) => {
+        const by = Object.fromEntries(a.history.map((h) => [h.date, (h.value / a.start_cash - 1) * 100]));
+        const first = labels.indexOf(a.history[0].date);
+        return { a, values: labels.map((d, i) => (i === first - 1 ? 0 : by[d] ?? null)) };   // starts at 0% just before its first day
+      });
+      const label = (d) => (d === "start" ? "Start" : day(d));
+      chart = new Chart($("#chart"), {
+        type: "line",
+        data: { labels, datasets: series.map(({ a, values }) => ({
+          label: a.name, data: values, borderColor: css(LINE[a.id][0]), backgroundColor: css(LINE[a.id][0]), borderWidth: 2,
+          borderDash: LINE[a.id][1] ? [6, 4] : [], pointRadius: labels.length < 3 ? 4 : 0, pointHoverRadius: 5, spanGaps: true, tension: 0 })) },
+        options: {
+          responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+          scales: {
+            x: { grid: { display: false }, border: { color: css("--axis") }, ticks: { color: css("--muted"), maxRotation: 0, autoSkip: true, maxTicksLimit: 8, callback(v) { return label(this.getLabelForValue(v)); } } },
+            y: { grid: { color: css("--grid") }, border: { display: false }, ticks: { color: css("--muted"), callback: (v) => `${+v.toFixed(2)}%` } },
+          },
+          plugins: { legend: { display: false }, tooltip: { itemSort: (p, q) => q.parsed.y - p.parsed.y, callbacks: {
+            title: (i) => label(i[0].label), label: (i) => ` ${i.dataset.label}: ${pct(i.parsed.y)}` } } },
+        },
+        plugins: [{ id: "crosshair", afterDraw(c) {
+          const p = c.tooltip?.getActiveElements?.()[0];
+          if (!p) return;
+          const { ctx, chartArea: r } = c;
+          ctx.save(); ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(p.element.x, r.top); ctx.lineTo(p.element.x, r.bottom); ctx.stroke(); ctx.restore();
+        } }],
+      });
+      $("#legend").innerHTML = on.map((a) => `<span>${key(a.id)}${esc(a.name)} ${pct(a.return_pct)}</span>`).join("");
+      $("#chart-table").innerHTML = `<table class="t"><tr><th>Day</th>${on.map((a) => `<th class="n">${esc(a.name)}</th>`).join("")}</tr>
+        ${days.map((d, i) => `<tr><td>${day(d)}</td>${series.map((s) => `<td class="n">${pct(s.values[i + 1])}</td>`).join("")}</tr>`).reverse().join("")}</table>`;
+    }
+
+    const ORDER = { buy: "Bought", sell: "Sold", dividend: "Dividend" };
+    function orderHtml(o) {
+      const what = o.status === "filled" ? `${ORDER[o.action]} ${usd(o.usd, 0)} of <b>${esc(o.ticker)}</b>` : `${o.action === "sell" ? "Sell" : "Buy"} <b>${esc(o.ticker)}</b> refused`;
+      return `<li>${what}${o.note ? ` (${esc(o.note)})` : ""}. ${esc(o.reason)}</li>`;
+    }
+    function decisionHtml(d) {
+      const by = d.by === "claude" ? ` · ${esc(modelName(d.model))}` : "";
+      const text = d.status === "done" ? esc(d.summary) : d.status === "retry" ? `Didn't get an answer, trying again in 30 minutes: ${esc(d.note)}` : `Skipped the day: ${esc(d.note)}`;
+      return `<div class="dec"><span class="fine">${when(d.at)}${by}</span><p class="${d.status === "done" ? "" : "err"}">${text}</p>
+        ${(d.orders || []).length ? `<ul>${d.orders.map(orderHtml).join("")}</ul>` : ""}</div>`;
+    }
+
+    function renderDetail() {
+      const a = data.agents.find((x) => x.id === sel && x.started) || data.agents.find((x) => x.started);
+      if (!a) { $("#detail").innerHTML = ""; return; }
+      const buttons = a.id === "benchmark" ? "" : `<button class="secondary sm" data-act="${a.active ? "pause" : "resume"}" data-id="${a.id}">${a.active ? "Pause" : "Resume"}</button>`;
+      const canReset = a.id !== "benchmark" || data.agents.filter((x) => x.started).length === 1;
+      $("#detail").innerHTML = `
+        <section class="card"><div class="head"><h2>${esc(a.name)}</h2>${buttons}
+          ${canReset ? `<button class="secondary sm" data-act="reset" data-id="${a.id}">${armed === a.id ? "Confirm: clear its cash and record" : "Reset"}</button>` : ""}</div>
+          <p class="fine">${esc(a.about)} Started ${day(a.started)} with ${usd(a.start_cash, 0)}.</p></section>
+        <section class="card"><h3>Holdings</h3>${a.positions.length ? `<div class="scroll"><table class="t">
+          <tr><th>Stock</th><th class="n">Shares</th><th class="n">Avg cost</th><th class="n">Price</th><th class="n">Value</th><th class="n">Weight</th><th class="n">Gain</th></tr>
+          ${a.positions.map((p) => `<tr><td><b>${esc(p.ticker)}</b> ${esc(p.name === p.ticker ? "" : p.name)}</td><td class="n">${shares(p.shares)}</td><td class="n">${usd(p.cost)}</td>
+            <td class="n" title="${esc(p.price_date)}">${usd(p.price)}</td><td class="n">${usd(p.value)}</td><td class="n">${p.weight.toFixed(1)}%</td><td class="n ${tone(p.gain_pct)}">${pct(p.gain_pct)}</td></tr>`).join("")}
+          <tr><td>Cash</td><td></td><td></td><td></td><td class="n">${usd(a.cash)}</td><td class="n">${(a.cash / a.value * 100).toFixed(1)}%</td><td></td></tr></table></div>`
+          : `<p class="empty">All in cash: ${usd(a.cash)}.</p>`}</section>
+        <section class="card"><h3>Decisions</h3>${a.decisions.length ? a.decisions.slice(0, 10).map(decisionHtml).join("")
+          : `<p class="empty">${a.active ? "None yet. It decides once per trading day, from 9:45 a.m. New York time." : "None yet; it's paused."}</p>`}</section>
+        <section class="card"><h3>Trades</h3>${a.trades.length ? `<div class="scroll"><table class="t">
+          <tr><th>Day</th><th></th><th>Stock</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Amount</th><th class="n">Gain</th><th>Why</th></tr>
+          ${a.trades.map((t) => `<tr><td>${day(t.date)}</td><td>${ORDER[t.action]}</td><td><b>${esc(t.ticker)}</b></td><td class="n">${shares(t.shares)}</td><td class="n">${usd(t.price)}</td>
+            <td class="n">${usd(t.usd)}</td><td class="n ${tone(t.gain)}">${isNum(t.gain) ? usd(t.gain) : ""}</td><td class="why">${esc(t.reason)}</td></tr>`).join("")}</table></div>
+          ${a.n_trades > a.trades.length ? `<p class="fine">The latest ${a.trades.length} of ${a.n_trades}.</p>` : ""}` : `<p class="empty">No trades yet.</p>`}</section>`;
+    }
+
+    function render() { renderStatus(); renderGrid(); renderChart(); renderDetail(); }
+    function show(d) {
+      const text = JSON.stringify(d);
+      if (text === last) return;   // nothing new: leave the page (and an open tooltip or menu) alone
+      last = text; data = d; render();
+    }
+    function say(text) { $("#msg").textContent = text; $("#msg").hidden = !text; }
+
+    async function post(path, body = {}) {
+      say("");
+      try {
+        const r = await fetch(`/api/agents/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+        last = ""; show(d);
+      } catch (e) { say(e.message); if (data) renderStatus(); }
+    }
+    const start = (ids) => { if ($("#start-form").reportValidity()) post("start", { ids, cash: Number($("#cash").value) }); };
+
+    $("#start-form").addEventListener("submit", (e) => { e.preventDefault(); start(data.agents.filter((a) => !a.started).map((a) => a.id)); });
+    $("#grid").addEventListener("click", (e) => {
+      const s = e.target.closest("[data-start]"), c = e.target.closest("[data-sel]");
+      if (s) start([s.dataset.start]);
+      else if (c) { sel = c.dataset.sel; armed = null; history.replaceState(null, "", `#${sel}`); renderGrid(); renderDetail(); }
+    });
+    $("#detail").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-act]");
+      if (!b) return;
+      if (b.dataset.act === "reset" && armed !== b.dataset.id) {
+        armed = b.dataset.id; renderDetail();
+        setTimeout(() => { if (armed) { armed = null; renderDetail(); } }, 6000);
+        return;
+      }
+      armed = null;
+      post(`${b.dataset.id}/${b.dataset.act}`);
+    });
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => data && renderChart());
+
+    async function load() {
+      let wait = 30_000;
+      try {
+        const r = await fetch("/api/agents");
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const d = await r.json();
+        show(d);
+        if (d.status.working) wait = 4_000;
+      } catch (e) { $("#status").innerHTML = `<span class="err">Couldn't load the agents: ${esc(e.message)}</span>`; last = ""; }
+      setTimeout(load, wait);
+    }
+    load();
+  </script>
+</body>
+</html>

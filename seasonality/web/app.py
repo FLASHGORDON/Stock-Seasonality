@@ -13,6 +13,7 @@ from flask import Flask, Response, abort, jsonify, request, send_file, stream_wi
 from werkzeug.exceptions import HTTPException
 
 from seasonality.analysis import seasonal as A
+from seasonality.analyst.store import plain
 from seasonality.market import activity as AC
 from seasonality.web import ask as Q
 from seasonality.strategies import hedge as H
@@ -638,6 +639,58 @@ def predict_view(ticker: str):
     return jsonify(clean(PR.get().view(ticker, day)))
 
 
+# ---------------------------------------------------------------- Agents: virtual money, traded by Claude or by rules
+@app.get("/agents")
+def agents_page():
+    return app.send_static_file("agents.html")
+
+
+@app.get("/api/agents")
+def agents_view():
+    """Every agent with its cash, holdings, trades, decisions and daily values, plus the loop's status."""
+    from seasonality.agents import runner as AG
+    return jsonify(plain(AG.get().view()))
+
+
+def _agents_change(change):
+    """Only from this computer: a start leads to Claude requests, and a reset clears a record."""
+    from seasonality.agents import runner as AG
+    _local_only()
+    body = _json_body()
+    r = AG.get()
+    try:
+        change(r, body if isinstance(body, dict) else {})
+    except LookupError as e:
+        abort(404, str(e))
+    except (ValueError, TypeError) as e:
+        abort(422, str(e))
+    return jsonify(plain(r.view()))
+
+
+@app.post("/api/agents/start")
+def agents_start():
+    """{"ids": ["claude", ...], "cash": 10000}: give each its virtual cash. The benchmark starts with them."""
+    def change(r, b):
+        ids = b.get("ids")
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ValueError("ids must be a list of agents")
+        r.launch(ids, float(b.get("cash", 10_000)))
+    return _agents_change(change)
+
+
+@app.post("/api/agents/backend")
+def agents_backend():
+    """{"backend": "plan" | "api"}: ask Claude through your Claude plan (Claude Code) or with the API key."""
+    return _agents_change(lambda r, b: r.set_backend(b.get("backend")))
+
+
+@app.post("/api/agents/<id_>/<action>")
+def agents_action(id_: str, action: str):
+    if action not in ("pause", "resume", "reset"):
+        abort(404, "Unknown action")
+    return _agents_change(lambda r, b: r.reset(id_) if action == "reset" else r.set_active(id_, action == "resume"))
+
+
 @app.get("/api/live")
 def live_channels():
     """The widget's Live tab: official 24/7 news streams with their live status, then your own streams."""
@@ -867,12 +920,15 @@ def lan_ip() -> str:
 
 
 def start_background() -> None:
-    """Work the server does on its own between requests: the background analyst (seasonality/analyst) and the
-    intraday predictor, which locks each tracked stock's forecast before the open and scores it after the close."""
+    """Work the server does on its own between requests: the background analyst (seasonality/analyst), the intraday
+    predictor, which locks each tracked stock's forecast before the open and scores it after the close, and the trading
+    agents (seasonality/agents), which each decide once per trading day."""
+    from seasonality.agents import runner as AG
     from seasonality.analyst import runner as AN
     from seasonality.predictor import tracker as PR
     AN.start()
     PR.start()
+    AG.start()
 
 
 def serve(host: str = "0.0.0.0", port: int = 8050) -> None:
