@@ -289,6 +289,11 @@ class DesktopWidget:
         ucc = WKUserContentController.alloc().init()
         ucc.addScriptMessageHandler_name_(self.delegate, BRIDGE)
         config.setUserContentController_(ucc)
+        # Live tab: news streams start (muted) without a click, and the player's fullscreen button works.
+        if config.respondsToSelector_("setMediaTypesRequiringUserActionForPlayback:"):
+            config.setMediaTypesRequiringUserActionForPlayback_(0)   # WKAudiovisualMediaTypeNone
+        if config.preferences().respondsToSelector_("setElementFullscreenEnabled:"):
+            config.preferences().setElementFullscreenEnabled_(True)
         web = _WebView.alloc().initWithFrame_configuration_(content.bounds(), config)
         web.setValue_forKey_(False, "drawsBackground")   # transparent page background: the blur shows through
         if web.respondsToSelector_("setUnderPageBackgroundColor:"):
