@@ -198,6 +198,8 @@
     .news.broker .arr { display: inline-block; width: 1.1em; }
     .news.broker.good .arr { color: var(--pos); } .news.broker.bad .arr { color: var(--neg); }
     .news .btag { color: #b8a5ff; font-weight: 600; margin-right: 4px; }
+    .news .ltag { color: #ffb86b; font-weight: 600; margin-right: 4px; }  /* an investor's own newsletter */
+    .news .lsum { color: var(--ink-2); font-size: 12px; margin-top: 1px; }
     .bview { background: var(--chip); border-radius: 9px; padding: 8px 10px; margin: 6px 0 8px; font-size: 12px; }
     .bview .head { display: flex; gap: 6px; align-items: baseline; font-weight: 600; margin-bottom: 4px; }
     .bview ul { margin: 0; padding-left: 15px; } .bview li { margin: 2px 0; line-height: 1.4; }
@@ -1034,7 +1036,8 @@ function brokerViewHtml(b) {
 }
 function newsHtml(items) {
   return items.map((n) => n.type === "broker" ? brokerNewsHtml(n) : `<div class="news" data-url="${esc(n.url)}"><a data-open="${esc(n.url)}" role="link" tabindex="0" title="${esc(n.summary)}">${esc(n.title)}</a>
-      <div class="meta">${n.symbols.map((s) => `<button class="tk" data-filter="${esc(s)}" title="All ${esc(s)} headlines">${esc(s)}</button>`).join("")}${esc(n.publisher)}${n.published ? ` · ${ago(n.published)}` : ""}<button class="more" data-expand="${esc(n.url)}"
+      ${n.type === "newsletter" && n.summary ? `<div class="lsum">${esc(n.summary)}</div>` : ""}
+      <div class="meta">${n.symbols.map((s) => `<button class="tk" data-filter="${esc(s)}" title="All ${esc(s)} headlines">${esc(s)}</button>`).join("")}${n.type === "newsletter" ? `<span class="ltag">${esc(n.label)}</span>` : ""}${esc(n.publisher)}${n.published ? ` · ${ago(n.published)}` : ""}<button class="more" data-expand="${esc(n.url)}"
         aria-expanded="${reading.open.has(n.url)}" title="Show the story here">${reading.open.has(n.url) ? "hide ▴" : "read ▾"}</button></div>
       ${reading.open.has(n.url) ? articleHtml(n.url) : ""}</div>`).join("");
 }
@@ -1598,7 +1601,7 @@ async function loadNews() {
     return;
   }
   try {
-    const d = await api(`/api/news?limit=80&brokers=1&symbols=${encodeURIComponent(syms.join(","))}`);
+    const d = await api(`/api/news?limit=80&brokers=1&newsletters=1&symbols=${encodeURIComponent(syms.join(","))}`);
     Object.assign(news, { items: d.items, key, at: Date.now() });
     renderNews();
     updated("news", d.updated);
@@ -1660,6 +1663,7 @@ function renderNews() {
   }
   const inGroup = (it, g) => it.symbols.some((s) => groups[g].has(s));
   const shown = news.items.filter((it) => (f === "all" ? true : f === "@brokers" ? it.type === "broker"
+    : f.startsWith("@nl:") ? it.type === "newsletter" && it.feed === f.slice(4)
     : groups[f] ? inGroup(it, f) : it.symbols.includes(f)));
   const fresh = news.items.filter((it) => Date.now() - Date.parse(it.published) < 2 * 3600_000).length;
   $("#n-news").textContent = fresh || "";
@@ -1670,10 +1674,18 @@ function renderNews() {
   });
   const nb = news.items.filter((it) => it.type === "broker").length;
   chips.push(`<button data-filter="@brokers" class="${f === "@brokers" ? "active" : ""}" title="Upgrades, downgrades and price-target changes from the last two weeks">Brokers <span class="sub">${nb}</span></button>`);
-  if (!groups[f] && f !== "all" && f !== "@brokers") chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
+  // One chip per investor newsletter (Burry: Cassandra Unchained), even before its posts have loaded
+  const feeds = new Map(news.items.filter((it) => it.type === "newsletter").map((it) => [it.feed, it]));
+  if (!feeds.has("burry")) feeds.set("burry", { feed: "burry", label: "Burry", publisher: "Cassandra Unchained · Michael Burry" });
+  for (const [id, it] of feeds) {
+    const n = news.items.filter((x) => x.type === "newsletter" && x.feed === id).length;
+    chips.push(`<button data-filter="@nl:${esc(id)}" class="${f === `@nl:${id}` ? "active" : ""}" title="${esc(it.publisher)}: posts from the last 30 days">${esc(it.label)} <span class="sub">${n}</span></button>`);
+  }
+  if (!groups[f] && f !== "all" && f !== "@brokers" && !f.startsWith("@nl:")) chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
   $("#news-filters").innerHTML = chips.join("");
   $("#news").className = shown.length ? "" : "empty";
-  $("#news").innerHTML = shown.length ? newsHtml(shown) : news.at ? "No recent headlines for these stocks." : "Loading headlines…";
+  $("#news").innerHTML = shown.length ? newsHtml(shown) : !news.at ? "Loading headlines…"
+    : f.startsWith("@nl:") ? "No posts in the last 30 days (or the newsletter's feed couldn't be read)." : "No recent headlines for these stocks.";
 }
 $("#pane-news").addEventListener("click", (e) => {
   const b = e.target.closest("[data-filter]");

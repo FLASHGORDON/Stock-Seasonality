@@ -9,6 +9,7 @@ const newsState = { sym: null, name: null };
 window.onModeShown = (mode) => {
   if (mode === "investors" && !$("#inv-known").innerHTML) renderInvestorQuick();
   if (mode === "news" && !newsState.sym) renderNewsQuick();
+  if (mode === "news") loadNewsletters();
 };
 
 // ---------------------------------------------------------------- investors
@@ -160,6 +161,30 @@ async function loadNews(sym, name) {
       ${items ? `<h3 style="margin-top:16px">Headlines and broker actions</h3><ul style="list-style:none;padding:0;margin:8px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}
       ${f && f.status !== "not_company" ? fundamentalsHtml(f) : ""}</div>`;
   } catch (e) { errorBox(out, e.message); }
+}
+
+// ---------------------------------------------------------------- investors' own newsletters (/api/newsletters)
+// Michael Burry's Cassandra Unchained: since Scion stopped filing 13Fs, it's where he says what he's buying and shorting.
+let lettersAt = 0;
+async function loadNewsletters() {
+  if (Date.now() - lettersAt < 15 * 60 * 1000) return;
+  lettersAt = Date.now();
+  try {
+    const d = await api("/api/newsletters");
+    const f = d.feeds[0];
+    $("#news-letters").innerHTML = `<div class="card"><div class="result-head"><div><h2>${esc(f.author)} <span class="sub">${esc(f.name)}</span></h2>
+        <div class="sub">His Substack, newest posts first · paid posts open at Substack · updated ${esc(d.updated)}</div></div>
+        <div class="row"><a class="secondary" href="${esc(f.home)}" target="_blank" rel="noopener">Open the newsletter ↗</a></div></div>
+      ${d.items.length ? `<ul style="list-style:none;padding:0;margin:8px 0 0">${d.items.map((it) => `<li style="margin-bottom:8px">
+        <a href="${esc(it.url)}" target="_blank" rel="noopener"><b>${esc(it.title)}</b></a>
+        <div class="small">${it.published ? esc(new Date(it.published).toLocaleString()) : ""}${it.symbols.map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("")}</div>
+        ${it.summary ? `<div class="small">${esc(it.summary)}</div>` : ""}
+        <button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false" style="margin-top:4px">Read ▾</button>
+        <div class="article" hidden></div></li>`).join("")}</ul>` : `<p class="small">No posts in the last 30 days, or the feed couldn't be read.</p>`}</div>`;
+  } catch (e) {
+    lettersAt = 0;
+    $("#news-letters").innerHTML = "";
+  }
 }
 
 // ---------------------------------------------------------------- what brokers are saying (/api/brokers)

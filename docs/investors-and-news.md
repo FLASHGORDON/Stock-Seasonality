@@ -40,6 +40,20 @@ for every stock on screen, marked **Broker** with ▲ or ▼. The widget's **Bro
 firms' public rating and target calls, delayed. The research notes behind them and earnings-call transcripts are paid
 products and aren't included. Currencies, futures and indexes have no analyst coverage.
 
+**Michael Burry (Cassandra Unchained).** Scion stopped filing 13Fs after November 2025, so Burry's Substack is now where
+he says what he's buying, selling and shorting. The app reads its public RSS feed every 30 minutes
+(`seasonality/market/newsletters.py`, `/api/newsletters`):
+
+- **Widget:** the last 30 days of posts are mixed into the News feed, tagged **Burry** with their subtitle, and the
+  **Burry** filter shows only those.
+- **Dashboard:** the News tab has a card with his eight latest posts.
+- **Ticker tags:** posts are tagged with the tickers they name, e.g. "Crowdstrike (CRWD)" or "$NVDA", including ones in
+  the free opening the feed carries. Each tag is checked against the SEC's list of US-listed companies, so an acronym
+  isn't mistaken for a stock. Click a tag to search that stock.
+- **Paid posts stay paid:** **Read ▾** shows only the free opening Substack serves publicly, plus the link.
+
+To follow another newsletter, add a line to `FEEDS` in that file.
+
 **Read ▾** under a headline (dashboard and widget, including the widget's detail panel) expands it in place with the
 story's opening 300–400 words, cut at a sentence end, and a link to continue at the source. The app fetches the page
 once, like an ordinary browser visit, and keeps the text for 6 hours (`seasonality/market/articles.py`). It reads the

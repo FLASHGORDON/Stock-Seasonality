@@ -478,8 +478,17 @@ def news():
     except ValueError:
         abort(400, "limit must be a number")
     brokers = request.args.get("brokers") == "1"
+    newsletters = request.args.get("newsletters") == "1"
     return jsonify(clean({"updated": datetime.now().strftime("%H:%M:%S"), "symbols": symbols[:N.MAX_SYMBOLS],
-                          "items": N.news_for(symbols, limit, brokers)}))
+                          "items": N.news_for(symbols, limit, brokers, newsletters)}))
+
+
+@app.get("/api/newsletters")
+def newsletters():
+    """Investors' own latest posts (Michael Burry's Cassandra Unchained), newest first."""
+    from seasonality.market import newsletters as NL
+    feeds = [{"id": f[0], "name": f[1], "author": f[2], "label": f[3], "home": f[4].removesuffix("/feed")} for f in NL.FEEDS]
+    return jsonify({"feeds": feeds, "items": NL.latest(8), "updated": datetime.now().strftime("%H:%M:%S")})
 
 
 @app.get("/api/brokers/<symbol>")

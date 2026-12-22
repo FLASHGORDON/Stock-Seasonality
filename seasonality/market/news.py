@@ -92,21 +92,31 @@ def merge(per_symbol: dict[str, list[dict]], limit: int) -> list[dict]:
     return rows[:limit]
 
 
-def news_for(symbols: list[str], limit: int = 40, brokers: bool = False) -> list[dict]:
+def news_for(symbols: list[str], limit: int = 40, brokers: bool = False, newsletters: bool = False) -> list[dict]:
     """Headlines for the symbols, newest first. With brokers, the last two weeks' broker actions (upgrades, downgrades,
-    target changes) are mixed in as items of type "broker" (see brokers.py)."""
+    target changes) are mixed in as items of type "broker" (see brokers.py). With newsletters, investors' own recent
+    posts (Michael Burry's Cassandra Unchained) as items of type "newsletter" (see newsletters.py)."""
     symbols = list(dict.fromkeys(s for s in symbols if valid_symbol(s)))[:MAX_SYMBOLS]
     if not symbols:
         return []
     with ThreadPoolExecutor(max_workers=min(8, len(symbols))) as pool:
         feeds = dict(zip(symbols, pool.map(ticker_news, symbols)))
-        if not brokers:
-            return merge(feeds, limit)
-        from seasonality.market import brokers as B
-        actions = dict(zip(symbols, pool.map(B.feed_items, symbols)))
-    # Broker actions get their own allowance: a day of headlines for 30 stocks would otherwise push out two weeks of them.
-    rows = merge(feeds, limit) + merge(actions, BROKER_LIMIT)
+        posts = pool.submit(_newsletters, symbols) if newsletters else None
+        if brokers:
+            from seasonality.market import brokers as B
+            actions = dict(zip(symbols, pool.map(B.feed_items, symbols)))
+        posts = posts.result() if posts else []
+    if not brokers and not posts:
+        return merge(feeds, limit)
+    # Broker actions and newsletter posts get their own allowance: a day of headlines for 30 stocks would otherwise
+    # push out two weeks of them.
+    rows = merge(feeds, limit) + (merge(actions, BROKER_LIMIT) if brokers else []) + posts
     return sorted(rows, key=lambda r: _when(r["published"]), reverse=True)
+
+
+def _newsletters(symbols: list[str]) -> list[dict]:
+    from seasonality.market import newsletters as NL
+    return NL.feed_items(symbols)
 
 
 def _when(iso: str | None) -> float:

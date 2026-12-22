@@ -46,7 +46,8 @@ It has seven tabs, and it remembers the last one you opened:
 - **Picks:** search (stocks, currencies, commodities), your saved stocks, and the favorable picks in either style.
   The detail panel shows each check, the SEC numbers and red flags, and a **Paper buy** button.
 - **Investors:** search a fund, see its 13F holdings and changes, and score them with your rules.
-- **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings.
+- **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings. Broker
+  actions and [Michael Burry's Substack posts](investors-and-news.md) are mixed in, each with its own filter.
 - **Ideas:** the cases the [background analyst](ideas.md) has open. Click one to expand the case for and against, what
   to watch and the key numbers; **Full case ↗** opens it on the Ideas page. **Scan now** runs a scan straight away.
 - **Live:** TV news playing right in the widget: Bloomberg and Yahoo Finance; CBS News 24/7, ABC News Live, NBC News
