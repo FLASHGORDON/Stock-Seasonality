@@ -12,6 +12,10 @@ seasonality/
               assess.py         the opportunity score and red-flag veto (pure rules)
               writer.py         the write-up: one Claude Haiku call per new or changed case, or a template
               store.py, runner.py   cases in cache/opportunities.json; the loop the server runs in the background
+  predictor/  calendar.py       NYSE sessions, 2026-27 holidays and early closes, the forecast's checkpoints
+              model.py          intraday model: features before the open, ridge per target, walk-forward test, corrections, scoring
+              tracker.py        locks each tracked stock's forecast at 09:25 ET, follows it live, scores it after the close
+              db.py, data.py    cache/predictor.db (bars, forecasts, errors, models); Yahoo hourly and minute bars
   config/     paths.py          where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
               settings.py       API keys and SEC contact in .env, behind the Settings page
   market/     prices.py         yfinance prices (only recent bars downloaded; history kept) + earnings dates
@@ -38,7 +42,7 @@ seasonality/
   web/        app.py            Flask API + server (main.py serve)
               simple.py         Simple view (plain words), ask.py = Ask Claude
               static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
-                                ideas.html, settings.html; Chart.js vendored, works offline on the LAN
+                                ideas.html, predict.html, settings.html; Chart.js vendored, works offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
 tests/                          offline tests (synthetic data and recorded SEC fixtures): uv run pytest
 ```

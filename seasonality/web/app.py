@@ -585,6 +585,59 @@ def ideas_run():
     return jsonify({"started": True})
 
 
+# ---------------------------------------------------------------- Ideas: the intraday predictor
+@app.get("/ideas/predict")
+def predict_page():
+    return app.send_static_file("predict.html")
+
+
+@app.get("/api/predict")
+def predict_tracked():
+    """The stocks you track, each with the current session's forecast at a glance."""
+    from seasonality.predictor import tracker as PR
+    p = PR.get()
+    return jsonify(clean({"tracked": p.tracked(), "status": p.status()}))
+
+
+@app.post("/api/predict/track")
+def predict_track():
+    """Start tracking {"ticker": "NVDA"}. Its model trains and its forecast locks when you next open it."""
+    from seasonality.predictor import tracker as PR
+    body = _json_body()
+    try:
+        return jsonify(clean(PR.get().track(str((body or {}).get("ticker") or ""))))
+    except LookupError as e:
+        abort(404, str(e))
+    except ValueError as e:
+        abort(422, str(e))
+
+
+@app.delete("/api/predict/track/<ticker>")
+def predict_untrack(ticker: str):
+    """Stop tracking. Its forecasts, errors and saved models stay, so tracking it again carries on."""
+    from seasonality.predictor import tracker as PR
+    if not PR.get().untrack(_ticker_arg(ticker)):
+        abort(404, f"{ticker} isn't tracked")
+    return jsonify(clean({"tracked": PR.get().tracked()}))
+
+
+@app.get("/api/predict/<ticker>")
+def predict_view(ticker: str):
+    """One stock's day: the locked forecast, the live price, how far it has strayed, and every scored day so far.
+    ?date=YYYY-MM-DD replays an earlier session."""
+    from seasonality.predictor import tracker as PR
+    ticker = _ticker_arg(ticker)
+    if not PR.valid_ticker(ticker):
+        abort(400, "The predictor covers US-listed stocks and ETFs")
+    day = None
+    if request.args.get("date"):
+        try:
+            day = date.fromisoformat(request.args["date"])
+        except ValueError:
+            abort(400, "date must be YYYY-MM-DD")
+    return jsonify(clean(PR.get().view(ticker, day)))
+
+
 @app.get("/api/live")
 def live_channels():
     """The widget's Live tab: official 24/7 news streams with their live status, then your own streams."""
@@ -814,9 +867,12 @@ def lan_ip() -> str:
 
 
 def start_background() -> None:
-    """Work the server does on its own between requests: the background analyst (seasonality/analyst)."""
+    """Work the server does on its own between requests: the background analyst (seasonality/analyst) and the
+    intraday predictor, which locks each tracked stock's forecast before the open and scores it after the close."""
     from seasonality.analyst import runner as AN
+    from seasonality.predictor import tracker as PR
     AN.start()
+    PR.start()
 
 
 def serve(host: str = "0.0.0.0", port: int = 8050) -> None:

@@ -11,6 +11,9 @@ While the app runs, a background analyst keeps screening the market. When a stoc
 
 The last two open the Ideas page at `http://127.0.0.1:8060/ideas` in its own tab.
 
+The Ideas page also has the **📈 [Intraday predictor](predictor.md)**: pick a stock, and a model forecasts its day
+before the open, then tracks the live price against it.
+
 > Educational analysis, not investment advice. A case means the rules line up, not that the price will rise.
 
 ## How it finds a case

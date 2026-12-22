@@ -38,6 +38,7 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 | [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F, headlines with 8-K filings and broker actions, what brokers are saying about a stock, and the article reader |
 | [Hot stocks and Overnight](docs/hot-stocks-and-overnight.md) | where today's volume is going, and the one-night leveraged ETF strategy |
 | [Ideas: the background analyst](docs/ideas.md) | keeps screening the market and presents a case when it finds an opportunity |
+| [Ideas: the intraday predictor](docs/predictor.md) | forecasts a stock's day before the open, tracks the live price against it, and learns from its errors |
 | [Desktop widget](docs/desktop-widget.md) | the always-on macOS widget and login setup |
 | [Mac app](docs/mac-app.md) | install, the menu-bar menu, building and signing the `.dmg` |
 | [Terminal](docs/terminal.md) | every `main.py` command, the price cache and the built-in ticker groups |
