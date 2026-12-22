@@ -20,6 +20,14 @@
     .ideas-btn { position: absolute; top: 8px; right: 76px; }
     .ideas-btn.alone { right: 12px; }
     .ideas-btn.new { background: var(--accent); color: #fff; }
+    /* Windows widget (seasonality/desktop_windows.py): nothing blurs behind the window there, so the panel is near
+       opaque, and the frameless window has no border to pull, so the page carries a resize grip in its corner. */
+    body.win .panel { background: rgba(22, 22, 24, 0.95); }
+    .win-grip { position: absolute; right: 1px; bottom: 1px; width: 18px; height: 18px; cursor: nwse-resize; touch-action: none;
+      border-bottom-right-radius: 13px; z-index: 5;
+      background: linear-gradient(135deg, transparent 52%, var(--muted) 52%, var(--muted) 58%, transparent 58%,
+        transparent 68%, var(--muted) 68%, var(--muted) 74%, transparent 74%); opacity: 0.55; }
+    .win-grip:hover { opacity: 1; }
     .idea { background: var(--chip); border-radius: 9px; padding: 8px 10px; margin: 6px 0; cursor: pointer; }
     .idea:hover { background: rgba(255, 255, 255, 0.1); }
     .idea.ended { opacity: 0.6; }
@@ -448,16 +456,47 @@ function updated(which, time) {
 // widget (macos/stock-seasonality.jsx) to open them in the default browser. In a normal browser tab it opens them directly.
 // In the app's native desktop widget (seasonality/desktop_widget.py) links go to the app over its message bridge.
 const nativeHost = window.webkit?.messageHandlers?.stockSeasonality;
+// The Windows widget (seasonality/desktop_windows.py) loads the page as /widget?host=win and answers on
+// window.pywebview.api, which pywebview adds a moment after the page starts.
+const winHost = new URLSearchParams(location.search).get("host") === "win";
+const winApi = () => window.pywebview?.api;
 function openUrl(url) {
   if (nativeHost) nativeHost.postMessage({ type: "open", url });
+  else if (winHost && winApi()?.open) winApi().open(url);
   else if (window.parent !== window) window.parent.postMessage({ type: "stock-seasonality:open", url }, "*");
   else window.open(url, "_blank", "noopener");
 }
 // The native widget draws only the page, so the page carries the Open button the Übersicht widget used to add.
-if (nativeHost) $(".panel").insertAdjacentHTML("beforeend",
+if (nativeHost || winHost) $(".panel").insertAdjacentHTML("beforeend",
   `<button class="btn native-open" data-open="${esc(location.origin)}/" title="Open the full dashboard">Open ↗</button>`);
+// Windows: drag the window by its header (pywebview's drag region; a double-click puts it back top right) and
+// resize it from the grip in the bottom-right corner (a double-click restores the default size).
+if (winHost) {
+  document.body.classList.add("win");
+  const head = $("header");
+  head.classList.add("pywebview-drag-region");
+  head.title = "Drag to move · double-click to put it back top right";
+  head.addEventListener("dblclick", () => winApi()?.reset_position());
+  $(".panel").insertAdjacentHTML("beforeend", `<div class="win-grip" title="Drag to resize · double-click for the default size"></div>`);
+  const grip = $(".win-grip");
+  let from = null, frame = 0;
+  grip.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    grip.setPointerCapture(e.pointerId);
+    from = { x: e.screenX, y: e.screenY, w: window.innerWidth, h: window.innerHeight };
+  });
+  grip.addEventListener("pointermove", (e) => {
+    if (!from || frame) return;
+    const w = from.w + e.screenX - from.x, h = from.h + e.screenY - from.y;
+    frame = requestAnimationFrame(() => { frame = 0; winApi()?.resize(w, h); });
+  });
+  const stop = (e) => { from = null; if (grip.hasPointerCapture(e.pointerId)) grip.releasePointerCapture(e.pointerId); };
+  grip.addEventListener("pointerup", stop);
+  grip.addEventListener("pointercancel", stop);
+  grip.addEventListener("dblclick", (e) => { e.stopPropagation(); winApi()?.reset_size(); });
+}
 // Ideas: cases from the background analyst (seasonality/analyst), opened in their own browser tab.
-$(".panel").insertAdjacentHTML("beforeend", `<button class="btn ideas-btn ${nativeHost || window.parent !== window ? "" : "alone"}"
+$(".panel").insertAdjacentHTML("beforeend", `<button class="btn ideas-btn ${nativeHost || winHost || window.parent !== window ? "" : "alone"}"
   id="ideas-btn" data-open="${esc(location.origin)}/ideas" title="Opportunities the background analyst found">💡 Ideas</button>`);
 const ideas = { data: null, open: null, full: {}, soon: null };
 const STYLE_NAME = { strength: "Buy strength", dip: "Buy the dip" };

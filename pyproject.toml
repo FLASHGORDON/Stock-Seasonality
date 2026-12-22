@@ -22,11 +22,13 @@ stock-seasonality = "seasonality.cli:main"
 
 [dependency-groups]
 dev = ["pytest"]
-# The macOS menu-bar app and its packaging: macos/build_app.sh
+# The desktop apps and their packaging: macOS menu bar (macos/build_app.sh), Windows tray (windows/build_app.ps1)
 app = [
-    "rumps>=0.4",
     "pyinstaller>=6.10",
-    "pyobjc-framework-webkit>=12.2.2",
+    "rumps>=0.4; sys_platform == 'darwin'",
+    "pyobjc-framework-webkit>=12.2.2; sys_platform == 'darwin'",
+    "pywebview>=6.2; sys_platform == 'win32'",
+    "pystray>=0.19.5; sys_platform == 'win32'",
 ]
 
 [build-system]
