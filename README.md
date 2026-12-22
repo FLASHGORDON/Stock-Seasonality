@@ -14,17 +14,32 @@ unemployment and the yield curve come from FRED. Company filings come from SEC E
 **Mac app (no coding):** open the `.dmg`, drag **Stock Seasonality** into Applications and open it. The widget appears
 on your desktop and a chart icon in the menu bar. See [Install the Mac app](docs/mac-app.md).
 
-**Windows app (no coding):** unzip **Stock-Seasonality-<version>-windows-x64.zip** and open **Stock Seasonality.exe**.
-The widget appears on your desktop and a chart icon by the clock. See [The Windows app](docs/windows.md).
+**Windows app (no coding):** Windows 10 or 11, 64-bit.
+1. Signed in to GitHub, open the newest green run of the
+   [Windows app builds](https://github.com/FLASHGORDON/Stock-Seasonality/actions/workflows/windows.yml?query=branch%3Amain+is%3Asuccess)
+   and download **stock-seasonality-windows-x64** under **Artifacts**.
+2. Unzip it, then unzip the zip inside it, and open **Stock Seasonality.exe**. If SmartScreen warns you, click
+   **More info → Run anyway**.
+3. The widget appears on your desktop and a chart icon by the clock (under the **^** arrow if hidden).
 
-**From source:**
+Step-by-step, with updating, troubleshooting and running from source: [Run on Windows](docs/windows.md).
+
+**From source** (macOS, Linux or Windows; needs [uv](https://docs.astral.sh/uv/getting-started/installation/)):
 
 ```bash
+git clone https://github.com/FLASHGORDON/Stock-Seasonality.git && cd Stock-Seasonality
 uv sync                    # Python 3.10+ and every dependency, from uv.lock
 uv run main.py serve       # dashboard at http://localhost:8050
 uv run main.py analyze NVDA   # or a report from the terminal
 macos/install.sh           # macOS: run the app at login, with the desktop widget
-windows\install.ps1        # Windows: the same (run with powershell -ExecutionPolicy Bypass -File)
+```
+
+On Windows, in PowerShell (details in [Run on Windows → From source](docs/windows.md#b-from-source)):
+
+```powershell
+uv sync --group app
+uv run --group app python -m seasonality.desktop_windows               # the widget and tray icon, now
+powershell -ExecutionPolicy Bypass -File windows\install.ps1           # or: run it now and at every sign-in
 ```
 
 Keys are optional and go in the dashboard's **⚙ Settings**:
@@ -45,7 +60,7 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 | [Ideas: the intraday predictor](docs/predictor.md) | forecasts a stock's day before the open, tracks the live price against it, and learns from its errors |
 | [Desktop widget](docs/desktop-widget.md) | the always-on macOS widget and login setup |
 | [Mac app](docs/mac-app.md) | install, the menu-bar menu, building and signing the `.dmg` |
-| [Windows app](docs/windows.md) | install, the tray menu, the widget on Windows, building the zip |
+| [Windows app](docs/windows.md) | download and install, run from source, the tray menu and widget, troubleshooting, building the zip |
 | [Terminal](docs/terminal.md) | every `main.py` command, the price cache and the built-in ticker groups |
 | [How it works](docs/how-it-works.md) | what the PDF report contains and how the outlook is calculated |
 | [Layout](docs/layout.md) | where everything is in the code |

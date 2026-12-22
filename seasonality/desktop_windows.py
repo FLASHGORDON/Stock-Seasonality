@@ -342,7 +342,7 @@ class App:
         return pystray.Icon("stock-seasonality", icon_image(64), APP_NAME, Menu(
             Item(lambda _: self.status, None, enabled=False),
             Menu.SEPARATOR,
-            Item("Open Dashboard", lambda: self.open("/"), default=True),   # also a double-click on the icon
+            Item("Open Dashboard", lambda: self.open("/"), default=True),   # also a click on the icon (right-click: menu)
             Item("Open Compact Panel", lambda: self.open("/widget")),
             Item("Settings (API keys)…", lambda: self.open("/settings")),
             Item("Open Reports Folder", self.open_reports),
