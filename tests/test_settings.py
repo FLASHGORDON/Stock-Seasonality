@@ -25,7 +25,8 @@ def test_save_keeps_other_lines_and_updates_in_place(env_file):
     ST.save({"FRED_API_KEY": "new", "T212_API_KEY": "abc", "NOT_A_KEY": "x"})
     assert env_file.read_text() == "# my notes\nOTHER=1\nFRED_API_KEY=new\nT212_API_KEY=abc\n"
     assert os.environ["FRED_API_KEY"] == "new" and "NOT_A_KEY" not in os.environ
-    assert oct(env_file.stat().st_mode & 0o777) == "0o600"
+    if os.name == "posix":   # Windows has no permission bits (stat says 0o666); the user's profile ACL covers it there
+        assert oct(env_file.stat().st_mode & 0o777) == "0o600"
 
 
 def test_clear_removes_key(env_file):

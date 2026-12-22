@@ -79,7 +79,7 @@ def save(updates: dict[str, str | None]) -> None:
     kept += [f"{k}={v}" for k, v in updates.items() if v and k not in done]
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     ENV_FILE.write_text("\n".join(kept) + "\n")
-    ENV_FILE.chmod(0o600)
+    ENV_FILE.chmod(0o600)   # owner only. On Windows this does nothing; the folder's ACL (the user's profile) applies
     for k, v in updates.items():
         if v:
             os.environ[k] = v
