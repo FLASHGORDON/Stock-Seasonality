@@ -6,29 +6,23 @@ This is the entry point of the packaged "Stock Seasonality.app" (see macos/build
 """
 from __future__ import annotations
 
-import fcntl
 import logging
 import os
 import plistlib
 import shutil
-import socket
 import subprocess
 import sys
 import threading
-import time
-import urllib.request
-import warnings
 import webbrowser
 from pathlib import Path
 
 import rumps
 
+from seasonality import desktop_server as DS
 from seasonality.config.paths import APP_NAME, FROZEN, HOME, REPORT_DIR
 from seasonality.config.settings import load_dotenv
+from seasonality.desktop_server import PORT, URL
 
-HOST = "127.0.0.1"
-PORT = int(os.environ.get("STOCK_SEASONALITY_PORT", 8060))  # the desktop widget expects 8060
-URL = f"http://{HOST}:{PORT}"
 LOG = Path.home() / "Library" / "Logs" / f"{APP_NAME}.log"
 LOGIN_LABEL = "com.stockseasonality.app"
 LOGIN_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LOGIN_LABEL}.plist"
@@ -44,45 +38,6 @@ def resource(rel: str) -> Path:
     """A file shipped with the app: inside the bundle when packaged, else in the source tree."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
     return base / rel
-
-
-def _ours_running() -> bool:
-    """Is a Stock Seasonality server already answering on the port (e.g. the older macos/install.sh LaunchAgent)?"""
-    try:
-        with urllib.request.urlopen(f"{URL}/widget", timeout=2) as r:
-            return r.status == 200 and b"Stock Seasonality" in r.read(4096)
-    except Exception:
-        return False
-
-
-def _port_free() -> bool:
-    with socket.socket() as s:
-        # Same option waitress binds with: connections a crashed copy left closing (TIME_WAIT) don't block the port.
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind((HOST, PORT))
-            return True
-        except OSError:
-            return False
-
-
-def _serve() -> None:
-    from waitress import serve
-
-    from seasonality.web.app import app, start_background
-    start_background()
-    serve(app, host=HOST, port=PORT, threads=8)
-
-
-def _wait_until_up(timeout: float = 60) -> bool:
-    end = time.time() + timeout
-    while time.time() < end:
-        try:
-            with socket.create_connection((HOST, PORT), timeout=1):
-                return True
-        except OSError:
-            time.sleep(0.3)
-    return False
 
 
 class StockSeasonalityApp(rumps.App):
@@ -121,23 +76,8 @@ class StockSeasonalityApp(rumps.App):
     # --- server -------------------------------------------------------------------------------------------------
     def start_server(self) -> None:
         """Runs off the main thread; reports back through server_state, which the main thread shows."""
-        for _ in range(10):   # after a crash the old copy may still be letting go of the port: wait up to ~20 s
-            if _ours_running() or _port_free():
-                break
-            time.sleep(2)
-        if _ours_running():
-            log.info("Server already running on %s; using it", URL)
-        elif not _port_free():
-            self.server_state = (f"Port {PORT} is in use by another app",
-                                 f"Another program is using port {PORT}, so the dashboard can't start. "
-                                 "Quit that program and open Stock Seasonality again.", False)
-            return
-        else:
-            threading.Thread(target=self._serve_logged, daemon=True).start()
-            if not _wait_until_up():
-                self.server_state = ("Couldn't start; see Show Log", "", False)
-                return
-        self.server_state = (f"Running at {URL}", "", True)   # no browser: the dashboard is in the menu
+        up, status, alert = DS.start_server(on_stop=lambda s: setattr(self, "server_state", (s, "", False)))
+        self.server_state = (status, alert, up)   # no browser: the dashboard is in the menu
 
     def apply_server_state(self, _) -> None:
         if self.server_state is None:
@@ -149,13 +89,6 @@ class StockSeasonalityApp(rumps.App):
             rumps.alert(APP_NAME, alert)
         if up:
             self.start_widget()
-
-    def _serve_logged(self) -> None:
-        try:
-            _serve()
-        except Exception:
-            log.exception("Dashboard server stopped")
-            self.server_state = ("Stopped; see Show Log", "", False)
 
     def open(self, path: str) -> None:
         webbrowser.open(f"{URL}{path}")
@@ -262,42 +195,16 @@ def set_login(on: bool) -> None:
         plistlib.dump(login_plist(), f)
 
 
-def _single_instance():
-    """Hold a lock for the app's lifetime; None if another copy already has it (one menu icon, one widget)."""
-    LOCK.parent.mkdir(parents=True, exist_ok=True)
-    f = open(LOCK, "w")
-    try:
-        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return None
-    return f
-
-
-def _setup_logging() -> None:
-    LOG.parent.mkdir(parents=True, exist_ok=True)
-    if FROZEN:  # no terminal: send print() and tracebacks to the log too
-        sys.stdout = sys.stderr = open(LOG, "a", buffering=1)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s",
-                        handlers=[logging.FileHandler(LOG)] if FROZEN else None)
-    logging.getLogger("yfinance").setLevel(logging.CRITICAL)
-    logging.getLogger("matplotlib").setLevel(logging.WARNING)
-    warnings.filterwarnings("ignore", category=UserWarning, module="matplotlib")
-    warnings.filterwarnings("ignore", category=FutureWarning)
-
-
 def main() -> None:
-    if FROZEN and not os.environ.get("SSL_CERT_FILE"):  # the bundled Python has no system CA list for urllib (SEC)
-        import certifi
-        os.environ["SSL_CERT_FILE"] = certifi.where()
+    DS.use_bundled_certificates(FROZEN)
     HOME.mkdir(parents=True, exist_ok=True)
     if sys.argv[1:2] == ["--login"]:
         on = sys.argv[2:3] != ["off"]
         set_login(on)
         print(f"Start at login {'on' if on else 'off'}: {LOGIN_PLIST}")
         return
-    lock = _single_instance()   # held until the process exits
-    _setup_logging()
+    lock = DS.single_instance(LOCK)   # held until the process exits
+    DS.setup_logging(LOG, FROZEN)
     if lock is None:
         log.info("%s is already running; this copy exits", APP_NAME)
         return   # status 0, so launchd doesn't keep starting it
