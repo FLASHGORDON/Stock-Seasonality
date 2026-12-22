@@ -2,7 +2,7 @@
 
 # macOS desktop widget
 
-On Windows, see [The Windows app](windows.md): the same widget, with its controls in an icon by the clock.
+On Windows, see [Run on Windows](windows.md): the same widget, with its controls in an icon by the clock.
 
 ```bash
 macos/install.sh      # once; safe to re-run
