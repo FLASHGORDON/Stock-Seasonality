@@ -1,0 +1,50 @@
+# The Windows app: tests on Windows, a start-up check from source, then the packaged .exe built and checked the same
+# way. The zip is kept as a build artifact (Actions -> this run -> Artifacts).
+name: Windows app
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install
+        run: uv sync --group app --frozen --python 3.13
+
+      - name: Tests
+        run: uv run pytest -q
+
+      - name: Window and tray libraries load
+        run: uv run python -c "import webview, pystray, clr; from webview.platforms import winforms; print('ok')"
+
+      - name: Start-up check (source)
+        run: uv run python -m seasonality.desktop_windows --check
+
+      - name: Build
+        shell: pwsh
+        run: ./windows/build_app.ps1
+
+      - name: Start-up check (packaged app)
+        shell: pwsh
+        run: |
+          $exe = "dist\Stock Seasonality\Stock Seasonality.exe"
+          $p = Start-Process -FilePath $exe -ArgumentList "--check" -Wait -PassThru
+          Get-Content "$env:LOCALAPPDATA\Stock Seasonality\Logs\Stock Seasonality.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "packaged app check failed (exit $($p.ExitCode))" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stock-seasonality-windows-x64
+          path: dist/Stock-Seasonality-*-windows-x64.zip
+          if-no-files-found: error

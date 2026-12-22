@@ -1,8 +1,8 @@
-"""Where the app keeps its files (cache, PDF reports, API keys).
+r"""Where the app keeps its files (cache, PDF reports, API keys).
 
 Running from the source tree (uv run main.py ...): next to the code, as before: cache/, reports/, .env.
-Running as the packaged macOS app: the bundle is read-only, so ~/Library/Application Support/Stock Seasonality/.
-STOCK_SEASONALITY_HOME overrides both.
+Running as the packaged app: the app folder is read-only, so ~/Library/Application Support/Stock Seasonality/ on
+macOS and %APPDATA%\Stock Seasonality\ on Windows. STOCK_SEASONALITY_HOME overrides all of these.
 """
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ FROZEN = bool(getattr(sys, "frozen", False))  # set by PyInstaller
 def _home() -> Path:
     if os.environ.get("STOCK_SEASONALITY_HOME"):
         return Path(os.environ["STOCK_SEASONALITY_HOME"]).expanduser()
+    if FROZEN and sys.platform == "win32":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / APP_NAME
     if FROZEN:
         return Path.home() / "Library" / "Application Support" / APP_NAME
     return Path(__file__).resolve().parents[2]

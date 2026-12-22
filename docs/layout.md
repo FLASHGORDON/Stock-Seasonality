@@ -8,6 +8,8 @@ seasonality/
   cli.py                        terminal commands (main.py analyze / scan / picks / serve ...)
   desktop.py                    macOS menu-bar app (entry point of Stock Seasonality.app)
   desktop_widget.py             the native desktop widget window the menu-bar app draws
+  desktop_windows.py            Windows tray app and its desktop widget window (entry point of Stock Seasonality.exe)
+  desktop_server.py             what both desktop apps share: start the server, the one-copy lock, logging
   analyst/    evidence.py       background analyst: candidates, cheap screen, then filings, balance sheet, analysts, news
               assess.py         the opportunity score and red-flag veto (pure rules)
               writer.py         the write-up: one Claude Haiku call per new or changed case, or a template
@@ -16,7 +18,8 @@ seasonality/
               model.py          intraday model: features before the open, ridge per target, walk-forward test, corrections, scoring
               tracker.py        locks each tracked stock's forecast at 09:25 ET, follows it live, scores it after the close
               db.py, data.py    cache/predictor.db (bars, forecasts, errors, models); Yahoo hourly and minute bars
-  config/     paths.py          where cache/, reports/ and .env live (source tree, or ~/Library/Application Support in the app)
+  config/     paths.py          where cache/, reports/ and .env live (source tree, or the app's folder: ~/Library/Application
+                                Support on macOS, %APPDATA% on Windows)
               settings.py       API keys and SEC contact in .env, behind the Settings page
   market/     prices.py         yfinance prices (only recent bars downloaded; history kept) + earnings dates
               articles.py       a news story's opening 300-400 words, for the expandable headlines
@@ -44,5 +47,7 @@ seasonality/
               static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
                                 ideas.html, predict.html, settings.html; Chart.js vendored, works offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
+windows/                        build_app.ps1 + StockSeasonality.spec = the Windows app; install.ps1 runs it from source
+.github/workflows/windows.yml   tests on Windows, builds the Windows zip and checks the packaged app starts
 tests/                          offline tests (synthetic data and recorded SEC fixtures): uv run pytest
 ```
