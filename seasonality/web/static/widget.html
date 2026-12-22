@@ -471,7 +471,8 @@ function renderIdeas() {
     `${s.running ? "<b>Scanning now…</b>" : `Last scan ${atTime(s.last_run)}${s.next_run ? `, next ${atTime(s.next_run)}` : ""}`}
      ${s.last_scan ? `· ${s.last_scan.candidates} stocks screened` : ""}
      ${s.claude_configured ? `· Claude ${s.calls_today}/${s.daily_cap} today` : "· written by the rules"}
-     <button class="btn" id="ideas-run" ${s.running ? "disabled" : ""} style="margin-left:4px">Scan now</button>`;
+     <button class="btn" id="ideas-run" ${s.running ? "disabled" : ""} style="margin-left:4px">Scan now</button>
+     <button class="btn" data-open="${esc(location.origin)}/ideas/predict" title="Forecast a stock's day before the open and follow it live">📈 Intraday predictor ↗</button>`;
   const open = d.cases.filter((c) => c.active), ended = d.cases.filter((c) => !c.active);
   $("#ideas").innerHTML = (open.length ? open.map(ideaHtml).join("") :
     `<div class="empty">No open cases. The analyst re-screens about ${s.last_scan ? s.last_scan.candidates : 90} stocks every 30 minutes

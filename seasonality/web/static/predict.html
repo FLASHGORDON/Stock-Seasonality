@@ -1,0 +1,392 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Intraday predictor · Ideas · Stock Seasonality</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/vendor/chart.umd.js"></script>
+  <style>
+    .picker { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .picker input { width: 160px; text-transform: uppercase; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
+    .chip.t { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; }
+    .chip.t.sel { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1); }
+    .chip.t .s { color: var(--muted); font-size: 11px; }
+    .head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
+    .head h1 { font-size: 22px; margin: 0; }
+    .head .nm { color: var(--ink-2); }
+    .head .grow { flex: 1; }
+    .pill { font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); }
+    .pill.locked { background: color-mix(in srgb, var(--s1) 16%, transparent); color: var(--s1); }
+    .pill.late, .pill.preview { background: color-mix(in srgb, var(--warning) 24%, transparent); color: var(--ink); }
+    .tile .d { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+    .tile .v.sm { font-size: 17px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 12px; color: var(--ink-2); margin: 14px 0 6px; }
+    .legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .key { width: 22px; height: 0; border-top: 2px solid var(--s1); }
+    .key.fc { border-top: 2px dashed var(--s2); }
+    .key.band { height: 10px; border: 0; background: color-mix(in srgb, var(--s2) 16%, transparent); }
+    .key.ref { border-top: 1.5px dashed var(--ink-2); }
+    .key.pre { border-top-color: color-mix(in srgb, var(--s1) 45%, transparent); }
+    .chart-box.predict { height: 360px; }
+    .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+           border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); min-width: 170px;
+           font-variant-numeric: tabular-nums; z-index: 2; }
+    .tip b { display: block; margin-bottom: 4px; }
+    .tip .r { display: flex; justify-content: space-between; gap: 12px; color: var(--ink-2); }
+    .tip .r span:last-child { color: var(--ink); }
+    .note { font-size: 12px; color: var(--muted); }
+    .msg { padding: 14px 0; color: var(--ink-2); }
+    tr.click { cursor: pointer; }
+    tr.click:hover td { background: var(--surface-2); }
+    tr.sel td { background: var(--surface-2); font-weight: 600; }
+    .explain { font-size: 13px; color: var(--ink-2); line-height: 1.6; }
+    .explain p { margin-bottom: 6px; }
+    code { font-size: 12px; background: var(--surface-2); padding: 1px 5px; border-radius: 4px; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Stock Seasonality</div>
+    <nav class="mode-tabs"><a class="mode" href="/">← Dashboard</a><a class="mode" href="/ideas">💡 Ideas</a><span class="mode active">📈 Intraday predictor</span></nav>
+    <a class="settings-link" href="/settings">⚙ Settings</a>
+  </header>
+  <main>
+    <section class="card">
+      <form class="picker" id="add">
+        <label for="tk" class="sub">Track a stock</label>
+        <input id="tk" placeholder="NVDA" autocomplete="off" spellcheck="false" maxlength="10" aria-label="Ticker">
+        <button class="primary" type="submit">Track</button>
+        <span class="sub" id="addmsg" role="status"></span>
+        <span class="sub grow" id="clock" style="margin-left:auto"></span>
+        <div class="chips" id="chips"></div>
+      </form>
+    </section>
+    <div id="view"><section class="card"><p class="msg">Pick a stock to see its forecast for the day.</p></section></div>
+    <p class="note">Educational, not investment advice. The forecast is a model's guess from a few years of hourly prices,
+      and most of a day's move can't be predicted from before the open: compare the model with the baseline below before
+      trusting it.</p>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    const isNum = (x) => typeof x === "number" && isFinite(x);
+    const usd = (x) => (isNum(x) ? `$${x.toFixed(2)}` : "–");
+    const pct = (x, d = 2) => (isNum(x) ? `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(d)}%` : "–");
+    const abspct = (x, d = 2) => (isNum(x) ? `${Math.abs(x).toFixed(d)}%` : "–");
+    const chg = (a, b) => (isNum(a) && isNum(b) && b ? (a / b - 1) * 100 : null);
+    const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.round(m % 60)).padStart(2, "0")}`;
+    const etTime = (iso) => (iso ? iso.slice(11, 16) : "–");  // made_at is New York time already
+    const dayName = (iso) => new Date(`${iso}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+    const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+    const PHASE = { before: "before the open", premarket: "pre-market: forecasts are locked", open: "market open",
+                    after: "market closed for the day", closed: "market closed" };
+    const TARGET = { low: "Day's low", high: "Day's high" };
+
+    let tracked = [], current = (location.hash.slice(1) || "").toUpperCase() || null, day = null, view = null, chart = null, timer = null;
+
+    // ------------------------------------------------------------ tracked stocks
+    async function loadTracked() {
+      try { const d = await (await fetch("/api/predict")).json(); tracked = d.tracked; } catch { return; }
+      if (!current && tracked.length) current = tracked[0].ticker;
+      renderChips();
+    }
+    function renderChips() {
+      $("#chips").innerHTML = tracked.map((t) => `<span class="chip t ${t.ticker === current ? "sel" : ""}">
+          <button type="button" class="link" data-pick="${esc(t.ticker)}" title="${esc(t.name)}"><b>${esc(t.ticker)}</b>
+            <span class="s">${t.locked ? (t.final ? "scored" : t.late ? "locked late" : "locked") : "not locked yet"}</span></button>
+          <button type="button" class="link x" data-drop="${esc(t.ticker)}" aria-label="Stop tracking ${esc(t.ticker)}" title="Stop tracking (its history is kept)">×</button>
+        </span>`).join("") || `<span class="sub">Nothing tracked yet. Add a US stock or ETF: its model trains on two years of hourly prices (a few seconds).</span>`;
+    }
+    $("#add").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const t = $("#tk").value.trim().toUpperCase();
+      if (!t) return;
+      $("#addmsg").textContent = `Checking ${t}…`;
+      const r = await fetch("/api/predict/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticker: t }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { $("#addmsg").textContent = d.error || "Couldn't add it."; return; }
+      $("#addmsg").textContent = ""; $("#tk").value = "";
+      current = t; day = null; await loadTracked(); load();
+    });
+    $("#chips").addEventListener("click", async (e) => {
+      const pick = e.target.closest("[data-pick]"), drop = e.target.closest("[data-drop]");
+      if (pick) { current = pick.dataset.pick; day = null; renderChips(); load(); }
+      if (drop) {
+        await fetch(`/api/predict/track/${encodeURIComponent(drop.dataset.drop)}`, { method: "DELETE" });
+        if (current === drop.dataset.drop) { current = null; day = null; }
+        await loadTracked(); load();
+      }
+    });
+
+    // ------------------------------------------------------------ one stock's day
+    async function load() {
+      clearTimeout(timer);
+      if (!current) { $("#view").innerHTML = `<section class="card"><p class="msg">Pick a stock to see its forecast for the day.</p></section>`; return; }
+      if (location.hash.slice(1).toUpperCase() !== current) history.replaceState(null, "", `#${current}`);
+      if (!view || view.ticker !== current) $("#view").innerHTML = `<section class="card"><p class="msg loading"><span class="spinner"></span>
+        Loading ${esc(current)}: the first time, its model trains on two years of hourly prices…</p></section>`;
+      let r;
+      try { r = await fetch(`/api/predict/${encodeURIComponent(current)}${day ? `?date=${day}` : ""}`); }
+      catch { $("#clock").textContent = "Can't reach Stock Seasonality. Is the app running?"; timer = setTimeout(load, 30000); return; }
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { $("#view").innerHTML = `<section class="card error"><p class="msg">${esc(d.error || "Couldn't load it.")}</p></section>`; return; }
+      view = d;
+      render(d);
+      const c = d.clock;
+      $("#clock").textContent = `${c.now_et} · ${PHASE[c.phase]}${c.phase === "closed" ? ` (${c.reason})` : ""} · forecasts lock at ${d.forecast_at} ET`;
+      if (tracked.find((t) => t.ticker === d.ticker && (!t.locked) !== !d.forecast?.stored)) loadTracked();
+      const live = d.is_today && ["open", "premarket", "before"].includes(c.phase);
+      timer = setTimeout(load, live ? (c.phase === "open" ? 30000 : 60000) : 300000);
+    }
+
+    function statusPill(d) {
+      const f = d.forecast;
+      if (d.status === "preview" && !d.tracked) return `<span class="pill preview" title="Only tracked stocks get a stored forecast and a score">Preview · not tracked</span>
+        <button class="primary sm" id="track-this" data-t="${esc(d.ticker)}">Track ${esc(d.ticker)}</button>`;
+      if (d.status === "preview") return `<span class="pill preview" title="Not stored: the forecast is locked at ${d.forecast_at} ET from the latest pre-market price">Preview · locks at ${d.forecast_at} ET</span>`;
+      if (!f) return "";
+      return f.late
+        ? `<span class="pill late" title="The app wasn't running at ${d.forecast_at} ET, so this was locked later, still only from what was known before the open: the model trained on earlier days and the last pre-market trade">Locked late at ${etTime(f.made_at)} ET · pre-open data only</span>`
+        : `<span class="pill locked" title="Made once before the open and never changed">Locked ${etTime(f.made_at)} ET</span>`;
+    }
+
+    function noForecast(d) {
+      if (d.status === "error") return `<p class="msg">${esc(d.error)}</p>`;
+      if (d.status === "early_close") return `<p class="msg">${dayName(d.session)} closes early at ${d.close} ET (${esc(d.early_close)}). The model is trained on full days, so it skips shortened sessions.</p>`;
+      if (d.clock.phase === "closed" && d.is_today === false && !d.history.length)
+        return `<p class="msg">No forecast for ${dayName(d.session)}: ${esc(d.ticker)} wasn't tracked yet. The first one locks at ${d.forecast_at} ET on ${dayName(d.next_session || d.clock.session)}.</p>`;
+      return `<p class="msg">No forecast was made for ${esc(d.ticker)} on ${dayName(d.session)}.${d.next_session ? ` The next one locks at ${d.forecast_at} ET on ${dayName(d.next_session)}.` : ""}</p>`;
+    }
+
+    function tiles(d) {
+      const f = d.forecast, v = d.deviation || {}, now = v.now, ref = f.pm_price;
+      const close = v.errors.find((e) => e.t === "16:00"), final = v.final;
+      const t = (k, val, sub, cls = "") => `<div class="tile"><div class="k">${k}</div><div class="v ${cls}">${val}</div><div class="d">${sub}</div></div>`;
+      return `<div class="tiles">
+        ${now ? t(final ? "Close" : "Now", usd(now.price), `${pct(now.err_pct)} vs forecast${now.in_band === null ? "" : now.in_band ? ", inside the 80% range" : ", outside the 80% range"}`)
+              : t("Now", "–", d.status === "preview" || d.clock.phase === "before" || d.clock.phase === "premarket" ? "the market opens at 09:30 ET" : "no prices yet")}
+        ${t("Forecast close", usd(f.path.at(-1).price), `${pct(chg(f.path.at(-1).price, ref))} from pre-market · 80%: ${usd(f.path.at(-1).lo)}–${usd(f.path.at(-1).hi)}${close && close.actual ? `<br>actual ${usd(close.actual)} (${pct(close.err_pct)})` : ""}`)}
+        ${t("Forecast low: the day's drop", usd(f.low.price), `${pct(chg(f.low.price, ref))} from pre-market<br>${isNum(v.low_so_far) ? `${final ? "actual" : "so far"} ${usd(v.low_so_far)} (${pct(chg(v.low_so_far, ref))})` : "80%: " + usd(f.low.lo) + "–" + usd(f.low.hi)}`)}
+        ${t("Forecast high", usd(f.high.price), `${pct(chg(f.high.price, ref))} from pre-market<br>${isNum(v.high_so_far) ? `${final ? "actual" : "so far"} ${usd(v.high_so_far)} (${pct(chg(v.high_so_far, ref))})` : "80%: " + usd(f.high.lo) + "–" + usd(f.high.hi)}`)}
+        ${t(final ? "Average error" : "Average error so far", abspct(v.mae_pct), isNum(v.mae_pct)
+            ? `baseline ${abspct(v.naive_mae_pct)} · ${v.errors.filter((e) => e.actual !== null).length} of ${v.errors.length} checkpoints${isNum(v.in_band_pct) ? `, ${v.in_band_pct.toFixed(0)}% in range` : ""}`
+            : "from the first checkpoint, the open",
+            v.errors.filter((e) => e.actual !== null).length >= 2 && isNum(v.naive_mae_pct) ? (v.mae_pct <= v.naive_mae_pct ? "pos" : "neg") : "")}
+      </div>`;
+    }
+
+    function checkpointTable(d) {
+      const f = d.forecast, v = d.deviation;
+      const rows = v.errors.map((e) => `<tr><td>${e.t}${e.t === "09:30" ? " open" : e.t === "16:00" ? " close" : ""}</td>
+        <td class="num">${usd(e.predicted)}</td><td class="num">${usd(e.lo)} – ${usd(e.hi)}</td><td class="num">${usd(e.actual)}</td>
+        <td class="num">${pct(e.err_pct)}</td><td class="num">${pct(e.naive_err_pct)}</td>
+        <td>${e.in_band === null ? "" : e.in_band ? "yes" : "no"}</td></tr>`).join("");
+      const ext = ["low", "high"].map((k) => {
+        const a = k === "low" ? v.low_so_far : v.high_so_far, p = f[k];
+        return `<tr><td>${TARGET[k]}${v.final ? "" : " (so far)"}</td><td class="num">${usd(p.price)}</td><td class="num">${usd(p.lo)} – ${usd(p.hi)}</td>
+          <td class="num">${usd(a)}</td><td class="num">${v.final ? pct(chg(a, p.price)) : ""}</td>
+          <td class="num">${v.final ? pct(chg(a, p.naive)) : ""}</td><td>${v.final && isNum(a) ? (a >= p.lo && a <= p.hi ? "yes" : "no") : ""}</td></tr>`;
+      }).join("");
+      return `<div class="table-wrap"><table><thead><tr><th>ET</th><th class="num">Forecast</th><th class="num">80% range</th>
+        <th class="num">Actual</th><th class="num">Error</th><th class="num" title="Error of the baseline: the price stays at the last pre-market trade (the low and high sit their average distance away)">Baseline error</th><th>In range</th></tr></thead>
+        <tbody>${rows}${ext}</tbody></table></div>`;
+    }
+
+    function historyCard(d) {
+      const s = d.summary, h = d.history;
+      if (!h.length) return `<section class="card"><h3>How it has done for ${esc(d.ticker)}</h3>
+        <p class="sub">No scored days yet. Each day is scored after the close and stored; from then on the model learns from it.</p></section>`;
+      const t = (k, v, sub) => `<div class="tile"><div class="k">${k}</div><div class="v sm">${v}</div><div class="d">${sub}</div></div>`;
+      return `<section class="card"><h3>How it has done for ${esc(d.ticker)}: ${s.days} scored day${s.days === 1 ? "" : "s"}</h3>
+        <div class="tiles">
+          ${t("Average error", abspct(s.mae_pct), `baseline ${abspct(s.naive_mae_pct)}`)}
+          ${t("Beat the baseline", isNum(s.beat_naive_pct) ? `${s.beat_naive_pct.toFixed(0)}% of days` : "–", "lower average error than \"no move\"")}
+          ${t("Direction right", isNum(s.direction_hit_pct) ? `${s.direction_hit_pct.toFixed(0)}%` : "–", "close up or down from pre-market")}
+          ${t("Low (drop) error", abspct(s.low_abs_err_pct), `high ${abspct(s.high_abs_err_pct)} · close ${abspct(s.close_abs_err_pct)}`)}
+          ${t("Inside the 80% range", isNum(s.in_band_pct) ? `${s.in_band_pct.toFixed(0)}%` : "–", "of checkpoints (80% is right)")}
+        </div>
+        <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Day</th><th class="num">Pre-market</th>
+          <th class="num">Forecast close</th><th class="num">Actual close</th><th class="num">Forecast low</th><th class="num">Actual low</th>
+          <th class="num">Avg error</th><th class="num">Baseline</th><th>Direction</th></tr></thead><tbody>
+          ${h.map((r) => `<tr class="click ${r.session === d.session ? "sel" : ""}" data-day="${r.session}" title="Replay this day">
+            <td>${dayName(r.session)}${r.late ? ' <span class="sub">late</span>' : ""}</td><td class="num">${usd(r.pm_price)}</td>
+            <td class="num">${usd(r.predicted_close)}</td><td class="num">${usd(r.actual_close)}</td>
+            <td class="num">${usd(r.predicted_low)}</td><td class="num">${usd(r.actual_low)}</td>
+            <td class="num ${isNum(r.mae_pct) && isNum(r.naive_mae_pct) ? (r.mae_pct <= r.naive_mae_pct ? "pos" : "neg") : ""}">${abspct(r.mae_pct)}</td>
+            <td class="num">${abspct(r.naive_mae_pct)}</td><td>${r.direction_hit === null ? "–" : r.direction_hit ? "right" : "wrong"}</td></tr>`).join("")}
+        </tbody></table></div>
+        ${day ? `<p style="margin-top:8px"><button class="secondary sm" id="today">Back to today</button></p>` : ""}</section>`;
+    }
+
+    function modelCard(d) {
+      const m = d.model, adj = d.forecast?.adjustments;
+      if (!m) return "";
+      const names = Object.keys(m.targets);
+      const rows = names.map((k) => {
+        const t = m.targets[k], a = adj?.targets?.[k];
+        return `<tr><td>${TARGET[k] || k}</td><td class="num">${abspct(t.rmse * 100)}</td><td class="num">${abspct(t.naive_rmse * 100)}</td>
+          <td class="num ${t.skill > 0.02 ? "pos" : ""}">${isNum(t.skill) ? `${(t.skill * 100).toFixed(1)}%` : "–"}</td>
+          <td class="num">${isNum(t.direction_hit) ? `${(t.direction_hit * 100).toFixed(0)}%` : "–"}</td>
+          <td class="num">${(((a?.blend) ?? t.blend) * 100).toFixed(0)}%</td>
+          <td class="num">${a && a.days ? pct(a.bias * 100, 2) : "–"}</td><td class="num">${a && a.days ? `${a.band_scale.toFixed(2)}×` : "–"}</td></tr>`;
+      }).join("");
+      return `<section class="card"><h3>The model</h3>
+        <p class="sub">Trained ${esc(m.trained_at.replace("T", " "))} for ${dayName(m.session)} on ${m.n_sessions} complete days
+          (${esc(m.data_from)} to ${esc(m.data_to)}), then saved: <code>${esc(m.path)}</code>. It is trained once per day, before the forecast
+          is locked, and is not changed during the day.</p>
+        <div class="table-wrap"><table><thead><tr><th>Target</th>
+          <th class="num" title="Root mean square error in the walk-forward test, as a % of the price">Model error</th>
+          <th class="num" title="The baseline's error in the same test">Baseline error</th>
+          <th class="num" title="How much of the baseline's squared error the model removes. 0% = no better than the baseline">Skill</th>
+          <th class="num" title="How often the predicted direction from pre-market was right in the test">Direction</th>
+          <th class="num" title="How much of the model's move is used; the rest stays at the baseline. Set by the test and your tracked days">Trust</th>
+          <th class="num" title="The average error left on your tracked days, now added back (shrunk while there are few)">Bias fix</th>
+          <th class="num" title="How much wider the 80% range is made to hold your tracked days' prices as often as it should">Range ×</th></tr></thead>
+          <tbody>${rows}</tbody></table></div>
+        <div class="explain" style="margin-top:10px">
+          <p><b>Walk-forward test (${m.n_test} days):</b> the model is repeatedly trained on the past only and asked to forecast the next
+            20 days it hasn't seen, which is how it is used. <b>Baseline:</b> the price stays at the last pre-market trade all day.</p>
+          <p><b>What it learns from your tracked days</b> (${adj ? adj.live_days : 0} so far, the last 30 count): every forecast, the real
+            prices and the error are stored in <code>predictor.db</code>. The next morning's model trains on all the stored hourly
+            history (it keeps growing past Yahoo's two years), adds the tracked days to its test, which sets how much it trusts itself over the
+            baseline, removes any average bias they show, and widens or narrows the 80% range to match how often prices really fell in it.</p>
+        </div></section>`;
+    }
+
+    function render(d) {
+      const f = d.forecast;
+      const head = `<div class="head"><h1>${esc(d.ticker)}</h1><span class="nm">${esc(d.name || "")}</span>
+        <span class="sub">${dayName(d.session)}${d.is_today ? " (today)" : ""}</span>${statusPill(d)}<span class="grow"></span></div>`;
+      if (!f) {
+        $("#view").innerHTML = `<section class="card">${head}${noForecast(d)}</section>${historyCard(d)}${modelCard(d)}`;
+        destroyChart();
+        return;
+      }
+      const gap = chg(f.pm_price, f.prev_close);
+      $("#view").innerHTML = `<section class="card">${head}
+          <p class="sub" style="margin-top:4px">From ${f.pm_time ? `the last pre-market trade, ${usd(f.pm_price)} at ${f.pm_time} ET` : `the previous close, ${usd(f.pm_price)} (no pre-market trades)`}:
+            ${f.pm_time ? `${pct(gap)} from the previous close of ${usd(f.prev_close)}. ` : ""}The dashed line is the forecast, made once before the open; the solid line is the real price.</p>
+          ${tiles(d)}
+          <div class="legend" aria-hidden="true"><span><i class="key"></i>Price</span><span><i class="key pre"></i>Pre-market</span>
+            <span><i class="key fc"></i>Forecast</span><span><i class="key band"></i>80% range</span><span><i class="key ref"></i>Forecast low and high</span></div>
+          <div class="chart-box predict"><canvas id="cv" role="img" aria-label="${esc(d.ticker)} price against the forecast for ${dayName(d.session)}; the table below has every value"></canvas><div class="tip" id="tip" hidden></div></div>
+          <h3 style="margin-top:16px">Checkpoints</h3>${checkpointTable(d)}
+        </section>${historyCard(d)}${modelCard(d)}`;
+      drawChart(d);
+    }
+
+    // ------------------------------------------------------------ chart
+    function destroyChart() { if (chart) { chart.destroy(); chart = null; } }
+    const logInterp = (path, m, key) => {
+      if (m < path[0].minute || m > path.at(-1).minute) return null;
+      let i = 0; while (i < path.length - 2 && m > path[i + 1].minute) i++;
+      const a = path[i], b = path[i + 1], w = (m - a.minute) / (b.minute - a.minute || 1);
+      return Math.exp(Math.log(a[key]) * (1 - w) + Math.log(b[key]) * w);
+    };
+    const priceAt = (pts, m) => {  // the last price at or before minute m
+      let lo = 0, hi = pts.length - 1, best = null;
+      while (lo <= hi) { const mid = (lo + hi) >> 1; if (pts[mid][0] <= m) { best = pts[mid]; lo = mid + 1; } else hi = mid - 1; }
+      return best;
+    };
+
+    function drawChart(d) {
+      destroyChart();
+      const f = d.forecast, pts = d.actual.points, path = f.path;
+      const dark = getComputedStyle(document.documentElement).colorScheme === "dark";
+      const ink2 = css("--ink-2"), grid = css("--grid"), s1 = css("--s1"), s2 = css("--s2"), surface = css("--surface");
+      // from 08:00 once there's a price after it (earlier, from the first pre-market trade), so the session gets the room
+      const lastAt = pts.length ? pts.at(-1)[0] : 570, firstAt = pts.length ? pts[0][0] : 480;
+      const xmin = lastAt > 480 ? 480 : Math.max(240, Math.floor(firstAt / 60) * 60), xmax = d.close === "13:00" ? 780 : 960;
+      const seen = pts.filter((p) => p[0] >= xmin && p[0] <= xmax + 1);
+      const ys = [...seen.map((p) => p[1]), ...path.flatMap((p) => [p.lo, p.hi]), f.low.price, f.high.price];
+      const span = (Math.max(...ys) - Math.min(...ys)) || 1;
+      const step = [0.05, 0.1, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100].find((s) => span / s <= 8) || 100;
+      const ymin = Math.floor((Math.min(...ys) - span * 0.03) / step) * step, ymax = Math.ceil((Math.max(...ys) + span * 0.03) / step) * step;
+      const refs = [{ y: f.low.price, label: `Forecast low ${usd(f.low.price)}` }, { y: f.high.price, label: `Forecast high ${usd(f.high.price)}` }];
+      const plugin = {
+        id: "predict",
+        beforeDatasetsDraw(c) {  // reference lines under the data lines, named at their right end
+          const { ctx, chartArea: a, scales: { x, y } } = c;
+          ctx.save(); ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = ink2; ctx.fillStyle = ink2; ctx.font = "11px system-ui, sans-serif";
+          ctx.textAlign = "right";
+          for (const r of refs) {
+            const py = y.getPixelForValue(r.y);
+            ctx.beginPath(); ctx.moveTo(x.getPixelForValue(570), py); ctx.lineTo(a.right, py); ctx.stroke();
+            ctx.fillText(r.label, a.right - 4, r === refs[0] ? py + 13 : py - 5);
+          }
+          ctx.setLineDash([]); ctx.lineWidth = 1; ctx.strokeStyle = grid;  // the open
+          const ox = x.getPixelForValue(570); ctx.beginPath(); ctx.moveTo(ox, a.top); ctx.lineTo(ox, a.bottom); ctx.stroke();
+          ctx.textAlign = "left"; ctx.fillStyle = css("--muted"); ctx.fillText("Open", ox + 4, a.top + 11);
+          if (xmin < 570) { ctx.textAlign = "right"; ctx.fillText("Pre-market", ox - 4, a.top + 11); }
+          ctx.restore();
+        },
+        afterDatasetsDraw(c) {  // the crosshair
+          if (c._hoverX == null) return;
+          const { ctx, chartArea: a } = c;
+          ctx.save(); ctx.strokeStyle = css("--axis"); ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(c._hoverX, a.top); ctx.lineTo(c._hoverX, a.bottom); ctx.stroke(); ctx.restore();
+        },
+      };
+      chart = new Chart($("#cv"), {
+        type: "line",
+        data: { datasets: [
+          { label: "80% range high", data: path.map((p) => ({ x: p.minute, y: p.hi })), borderWidth: 0, pointRadius: 0, fill: false },
+          { label: "80% range", data: path.map((p) => ({ x: p.minute, y: p.lo })), borderWidth: 0, pointRadius: 0,
+            fill: "-1", backgroundColor: s2 + (dark ? "1c" : "29") },
+          { label: "Forecast", data: path.map((p) => ({ x: p.minute, y: p.price })), borderColor: s2, borderWidth: 2, borderDash: [6, 4],
+            pointRadius: 4, pointBackgroundColor: s2, pointBorderColor: surface, pointBorderWidth: 2, tension: 0 },
+          { label: "Price", data: seen.map((p) => ({ x: p[0], y: p[1] })), borderColor: s1, borderWidth: 2, pointRadius: 0, tension: 0,
+            segment: { borderColor: (ctx) => (ctx.p1.parsed.x <= 570 ? s1 + "73" : s1) } },
+        ] },
+        options: {
+          animation: false, responsive: true, maintainAspectRatio: false, parsing: true, normalized: true,
+          events: [],
+          plugins: { legend: { display: false }, tooltip: { enabled: false } },
+          layout: { padding: { right: 4 } },
+          scales: {
+            x: { type: "linear", min: xmin, max: xmax, grid: { color: grid }, border: { color: grid },
+                 ticks: { stepSize: 60, color: ink2, callback: (v) => (v % 60 === 30 || v % 60 === 0 ? hhmm(v) : "") } },
+            y: { min: ymin, max: ymax, grid: { color: grid }, border: { display: false },
+                 ticks: { color: ink2, stepSize: step, callback: (v) => `$${Number(v).toFixed(step >= 1 ? 0 : 2)}` } },
+          },
+        },
+        plugins: [plugin],
+      });
+      const cv = $("#cv"), tip = $("#tip");
+      const move = (ev) => {
+        const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, a = chart.chartArea;
+        if (px < a.left || px > a.right) { leave(); return; }
+        const m = chart.scales.x.getValueForPixel(px);
+        const act = priceAt(seen, m), fc = logInterp(path, m, "price");
+        const rows = [];
+        if (act && m - act[0] < 30) rows.push(["Price", usd(act[1])]);
+        if (fc) rows.push(["Forecast", usd(fc)], ["80% range", `${usd(logInterp(path, m, "lo"))}–${usd(logInterp(path, m, "hi"))}`]);
+        if (act && fc && m - act[0] < 30 && m >= 570) rows.push(["Off by", pct(chg(act[1], fc))]);
+        chart._hoverX = px; chart.draw();
+        if (!rows.length) { tip.hidden = true; return; }
+        tip.innerHTML = `<b>${hhmm(m)} ET</b>${rows.map(([k, v]) => `<div class="r"><span>${k}</span><span>${v}</span></div>`).join("")}`;
+        tip.hidden = false;
+        const left = px + 14 + tip.offsetWidth > r.width ? px - 14 - tip.offsetWidth : px + 14;
+        tip.style.left = `${left}px`; tip.style.top = `${Math.max(0, ev.clientY - r.top - tip.offsetHeight / 2)}px`;
+      };
+      const leave = () => { tip.hidden = true; if (chart) { chart._hoverX = null; chart.draw(); } };
+      cv.addEventListener("pointermove", move); cv.addEventListener("pointerleave", leave);
+    }
+
+    document.addEventListener("click", (e) => {
+      const row = e.target.closest("tr[data-day]");
+      if (row) { day = row.dataset.day === view?.clock?.today ? null : row.dataset.day; load(); window.scrollTo({ top: 0, behavior: "smooth" }); }
+      if (e.target.id === "today") { day = null; load(); }
+      if (e.target.id === "track-this") { $("#tk").value = e.target.dataset.t; $("#add").requestSubmit(); }
+    });
+    window.addEventListener("hashchange", () => {
+      const t = location.hash.slice(1).toUpperCase();
+      if (t && t !== current) { current = t; day = null; renderChips(); load(); }
+    });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => view && view.forecast && drawChart(view));
+    loadTracked().then(load);
+  </script>
+</body>
+</html>
