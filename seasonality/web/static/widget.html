@@ -35,19 +35,44 @@
     .idea .more h4.pro { color: var(--pos); } .idea .more h4.con { color: var(--neg); }
     .idea .kv { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-variant-numeric: tabular-nums; }
     .idea .kv span:nth-child(odd) { color: var(--muted); }
-    /* Ideas → intraday predictor: each tracked stock's live price against the forecast locked before the open */
-    .pred { display: grid; grid-template-columns: 1fr 112px; gap: 2px 10px; align-items: center; background: var(--chip);
-            border-radius: 9px; padding: 7px 10px; margin: 6px 0; cursor: pointer; }
-    .pred:hover { background: rgba(255, 255, 255, 0.1); }
+    /* Ideas → intraday predictor: each tracked stock's live price against the forecast locked before the open.
+       Click a stock to expand it in place: a large chart with a hover readout, then the numbers and checkpoints. */
+    .pred { background: var(--chip); border-radius: 9px; margin: 6px 0; }
+    .pred.open { background: rgba(255, 255, 255, 0.09); }
+    .pred-sum { display: grid; grid-template-columns: 1fr 112px; gap: 2px 10px; align-items: center; padding: 7px 10px;
+                border-radius: 9px; cursor: pointer; }
+    .pred-sum:hover { background: rgba(255, 255, 255, 0.05); }
+    .pred.open .pred-sum { grid-template-columns: 1fr; }
     .pred .top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
     .pred .top .t { font-weight: 700; }
     .pred .top .px { font-variant-numeric: tabular-nums; }
-    .pred .top .dev { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; }
+    .pred .top .dev { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pred .top .chev { margin-left: auto; color: var(--muted); font-size: 10px; flex: none; }
     .pred .info { grid-column: 1; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .pred svg { grid-column: 2; grid-row: 1 / span 2; width: 112px; height: 34px; }
-    .pred-key { display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); margin: 2px 0 0; }
+    .pred-sum svg { grid-column: 2; grid-row: 1 / span 2; width: 112px; height: 34px; }
+    .pred-more { padding: 0 10px 9px; cursor: default; }
+    .pred-read { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; min-height: 31px; margin: 2px 0 3px; }
+    .pred-ctx { font-size: 11px; color: var(--ink-2); margin: 6px 0 0; line-height: 1.45; }
+    .pred-plot { position: relative; height: 150px; cursor: crosshair; }
+    .pred-plot svg { display: block; width: 100%; height: 100%; }
+    .pred-plot .lab { position: absolute; font-size: 9.5px; color: var(--ink-2); pointer-events: none; font-variant-numeric: tabular-nums;
+                      background: rgba(28, 28, 30, 0.75); padding: 0 3px; border-radius: 3px; line-height: 13px; white-space: nowrap; }
+    .pred-plot .lab.r { right: 2px; transform: translateY(-50%); }
+    .pred-plot .lab.y { left: 0; transform: translateY(-50%); color: var(--muted); }
+    .pred-plot .lab.top { top: 1px; color: var(--muted); }
+    .pred-axis { position: relative; height: 14px; font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .pred-axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+    .pred-axis span:first-child { transform: none; } .pred-axis span:last-child { transform: translateX(-100%); }
+    .pred-cp { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .pred-cp th { text-align: right; color: var(--muted); font-weight: 500; padding: 1px 4px; }
+    .pred-cp td { text-align: right; padding: 1px 4px; border-top: 1px solid var(--line); white-space: nowrap; }
+    .pred-cp th:first-child, .pred-cp td:first-child { text-align: left; padding-left: 0; }
+    .pred-cp tr.todo td { color: var(--muted); }
+    .pred-note { font-size: 11px; color: var(--ink-2); line-height: 1.45; margin: 6px 0 0; }
+    .pred-key { display: flex; gap: 10px; font-size: 10.5px; color: var(--muted); margin: 2px 0 0; flex-wrap: wrap; }
     .pred-key i { display: inline-block; width: 14px; height: 0; border-top: 1.5px solid var(--accent); vertical-align: 3px; margin-right: 4px; }
     .pred-key i.fc { border-top: 1.5px dashed #e76624; }
+    .pred-key i.ref { border-top: 1px dashed var(--ink-2); }
     h2 .open { float: right; text-transform: none; letter-spacing: 0; color: var(--accent); cursor: pointer; font-weight: 500; }
     .conv-high { color: var(--pos); } .conv-medium { color: var(--accent); } .conv-low { color: var(--warn); }
     /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
@@ -535,40 +560,182 @@ loadIdeas();
 setInterval(() => { ideas.full = {}; loadIdeas(); }, 2 * 60 * 1000);
 
 // ------------------------------------------------ Ideas → intraday predictor (seasonality/predictor)
-// Each tracked stock: the live price against the forecast locked at 09:25 ET, and a mini chart of the two.
-const pred = { busy: false };
+// Each tracked stock: the live price against the forecast locked at 09:25 ET. Click one to expand it in place: a large
+// chart with a hover readout, the numbers behind it and the checkpoints. The open one stays open across refreshes.
+const pred = { busy: false, open: store.get("widgetPred", ""), tracked: [], views: {} };
 $("#pred-open").dataset.open = `${location.origin}/ideas/predict`;
+const FC = "#e76624";  // forecast orange, validated against the widget's blue on its dark panel
 const usd = (x) => (isNum(x) ? `$${x.toFixed(2)}` : "–");
 const spct = (x, d = 2) => (isNum(x) ? `${x > 0 ? "+" : x < 0 ? "−" : ""}${Math.abs(x).toFixed(d)}%` : "–");
-function predSpark(v) {
-  const f = v.forecast, W = 112, H = 34, x0 = 570, x1 = v.close === "13:00" ? 780 : 960;
+const apct = (x, d = 2) => (isNum(x) ? `${Math.abs(x).toFixed(d)}%` : "–");
+const chg = (a, b) => (isNum(a) && isNum(b) && b ? (a / b - 1) * 100 : null);
+const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(Math.floor(m % 60)).padStart(2, "0")}`;
+const logAt = (path, m, k) => {  // the forecast between checkpoints, interpolated in log price
+  if (m < path[0].minute || m > path.at(-1).minute) return null;
+  let i = 0; while (i < path.length - 2 && m > path[i + 1].minute) i++;
+  const a = path[i], b = path[i + 1], w = (m - a.minute) / (b.minute - a.minute || 1);
+  return Math.exp(Math.log(a[k]) * (1 - w) + Math.log(b[k]) * w);
+};
+const priceAt = (pts, m) => { let best = null; for (const p of pts) { if (p[0] > m) break; best = p; } return best; };
+
+// geometry shared by the mini chart and the large one: minutes after midnight ET across, price up
+function predGeom(v, W, H, from) {
+  const f = v.forecast, x0 = from ?? 570, x1 = v.close === "13:00" ? 780 : 960;
   const act = (v.actual.points || []).filter((p) => p[0] >= x0 && p[0] <= x1 + 1);
-  const ys = [...f.path.flatMap((p) => [p.lo, p.hi]), ...act.map((p) => p[1])];
-  const lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
-  const X = (m) => ((m - x0) / (x1 - x0) * (W - 2) + 1).toFixed(1), Y = (y) => ((hi - y) / span * (H - 4) + 2).toFixed(1);
-  const band = [...f.path.map((p) => `${X(p.minute)},${Y(p.hi)}`), ...f.path.slice().reverse().map((p) => `${X(p.minute)},${Y(p.lo)}`)].join(" ");
-  return `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true"><polygon points="${band}" fill="#e76624" fill-opacity="0.16"/>
-    <polyline points="${f.path.map((p) => `${X(p.minute)},${Y(p.price)}`).join(" ")}" fill="none" stroke="#e76624" stroke-width="1.5" stroke-dasharray="4 3"/>
-    ${act.length > 1 ? `<polyline points="${act.map((p) => `${X(p[0])},${Y(p[1])}`).join(" ")}" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linejoin="round"/>` : ""}</svg>`;
+  const ys = [...f.path.flatMap((p) => [p.lo, p.hi]), ...act.map((p) => p[1]), ...(from != null ? [f.low.price, f.high.price] : [])];
+  const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || 1) * 0.05;
+  const X = (m) => ((m - x0) / (x1 - x0)) * W, Y = (y) => ((hi + pad - y) / (hi - lo + 2 * pad)) * H;
+  return { f, act, x0, x1, lo: lo - pad, hi: hi + pad, X, Y };
+}
+function predMarks(g, W, H, big) {
+  const { f, act, X, Y } = g, P = (x, y) => `${X(x).toFixed(2)},${Y(y).toFixed(2)}`, nse = 'vector-effect="non-scaling-stroke"';
+  const band = [...f.path.map((p) => P(p.minute, p.hi)), ...f.path.slice().reverse().map((p) => P(p.minute, p.lo))].join(" ");
+  const pre = act.filter((p) => p[0] <= 571), day = act.filter((p) => p[0] >= 570);
+  const line = (pts, op) => (pts.length > 1 ? `<polyline points="${pts.map((p) => P(p[0], p[1])).join(" ")}" fill="none" stroke="var(--accent)"
+    stroke-opacity="${op}" stroke-width="${big ? 1.8 : 1.5}" stroke-linejoin="round" ${nse}/>` : "");
+  const ref = (y) => `<line x1="${X(570).toFixed(2)}" x2="${W}" y1="${Y(y).toFixed(2)}" y2="${Y(y).toFixed(2)}" stroke="var(--ink-2)"
+    stroke-width="1" stroke-dasharray="5 4" ${nse}/>`;
+  return `${big ? `<line x1="${X(570).toFixed(2)}" x2="${X(570).toFixed(2)}" y1="0" y2="${H}" stroke="rgba(255,255,255,0.14)" ${nse}/>` : ""}
+    <polygon points="${band}" fill="${FC}" fill-opacity="0.16"/>
+    ${big ? ref(f.low.price) + ref(f.high.price) : ""}
+    <polyline points="${f.path.map((p) => P(p.minute, p.price)).join(" ")}" fill="none" stroke="${FC}" stroke-width="${big ? 1.8 : 1.5}"
+      stroke-dasharray="${big ? "6 4" : "4 3"}" ${nse}/>
+    ${big ? line(pre, 0.45) : ""}${line(day, 1)}`;
+}
+function predSpark(v) {
+  const g = predGeom(v, 112, 34);
+  return `<svg viewBox="0 0 112 34" preserveAspectRatio="none" aria-hidden="true">${predMarks(g, 112, 34, false)}</svg>`;
+}
+function predFrom(v) {  // from 08:00 once there's a price after it, else from the first pre-market trade
+  const pts = v.actual.points || [];
+  return (pts.length ? pts.at(-1)[0] : 570) > 480 ? 480 : Math.max(240, Math.floor((pts[0]?.[0] ?? 480) / 60) * 60);
+}
+const PW = 300, PH = 150;
+function predChart(t, v) {
+  const g = predGeom(v, PW, PH, predFrom(v)), f = g.f;
+  const ticks = [];
+  const step = g.x1 - g.x0 > 300 ? 120 : 60;
+  for (let m = Math.ceil(g.x0 / step) * step; m <= g.x1; m += step) ticks.push(m);
+  const pctX = (m) => `${((g.X(m) / PW) * 100).toFixed(2)}%`, pctY = (y) => `${((g.Y(y) / PH) * 100).toFixed(2)}%`;
+  const ys = [g.hi - (g.hi - g.lo) * 0.08, (g.hi + g.lo) / 2, g.lo + (g.hi - g.lo) * 0.08];
+  return `<div class="pred-read" id="pred-read">${predReadout(v, null)}</div>
+    <div class="pred-plot" id="pred-plot" data-t="${esc(t)}" role="img"
+      aria-label="${esc(t)}: price against the forecast; the table below has the values">
+      <svg viewBox="0 0 ${PW} ${PH}" preserveAspectRatio="none">${predMarks(g, PW, PH, true)}
+        <line id="pred-cursor" x1="0" x2="0" y1="0" y2="${PH}" stroke="rgba(255,255,255,0.4)" vector-effect="non-scaling-stroke" visibility="hidden"/></svg>
+      <div class="chart-dot" id="pred-dot" hidden></div>
+      ${ys.map((y) => `<span class="lab y" style="top:${pctY(y)}">${usd(y)}</span>`).join("")}
+      <span class="lab r" style="top:${pctY(f.high.price)}">forecast high ${usd(f.high.price)}</span>
+      <span class="lab r" style="top:${pctY(f.low.price)}">forecast low ${usd(f.low.price)}</span>
+      ${g.x0 < 570 ? `<span class="lab top" style="left:calc(${pctX(570)} + 3px)">open</span>` : ""}
+    </div>
+    <div class="pred-axis">${ticks.map((m) => `<span style="left:${pctX(m)}">${hhmm(m)}</span>`).join("")}</div>
+    <div class="pred-key"><span><i></i>price, faint before the open</span><span><i class="fc"></i>forecast, 80% range shaded</span>
+      <span><i class="ref"></i>forecast low / high</span></div>`;
+}
+// the readout above the chart: at the pointer's time, or the latest price when the pointer is away
+function predReadout(v, m) {
+  const f = v.forecast, pts = v.actual.points || [];
+  const at = m ?? (pts.length ? pts.at(-1)[0] : 570);
+  const p = priceAt(pts, at), fresh = p && at - p[0] < 30;
+  const fc = logAt(f.path, Math.max(at, 570), "price"), parts = [`<b>${hhmm(at)} ET</b>`];
+  if (fresh) parts.push(`${at < 570 ? "pre-market" : "price"} ${usd(p[1])}`);
+  if (fc && at >= 570) {
+    parts.push(`forecast ${usd(fc)}`);
+    if (fresh) parts.push(`off by ${spct(chg(p[1], fc))}`);
+    parts.push(`<span class="sub">range ${usd(logAt(f.path, at, "lo"))}–${usd(logAt(f.path, at, "hi"))}</span>`);
+  } else if (fc && m != null) parts.push(`forecast from ${usd(f.pm_price)}`);
+  return parts.join(" · ");
+}
+function predHover(e) {
+  const plot = e.target.closest?.("#pred-plot"), v = plot && pred.views[plot.dataset.t];
+  if (!v?.forecast) return;
+  const r = plot.getBoundingClientRect(), g = predGeom(v, PW, PH, predFrom(v));
+  const frac = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), m = g.x0 + frac * (g.x1 - g.x0);
+  const p = priceAt(v.actual.points || [], m), fc = m >= 570 ? logAt(v.forecast.path, m, "price") : null;
+  const y = p && m - p[0] < 30 ? p[1] : fc, cur = $("#pred-cursor"), dot = $("#pred-dot");
+  cur.setAttribute("x1", g.X(m)); cur.setAttribute("x2", g.X(m)); cur.setAttribute("visibility", "visible");
+  if (isNum(y)) {
+    dot.hidden = false;
+    dot.style.background = p && m - p[0] < 30 ? "var(--accent)" : FC;
+    dot.style.left = `${(g.X(m) / PW) * 100}%`; dot.style.top = `${(g.Y(y) / PH) * 100}%`;
+  } else dot.hidden = true;
+  $("#pred-read").innerHTML = predReadout(v, m);
+}
+function predLeave(e) {
+  const plot = e.target.closest?.("#pred-plot"), v = plot && pred.views[plot.dataset.t];
+  if (!v?.forecast || e.relatedTarget?.closest?.("#pred-plot")) return;
+  $("#pred-cursor")?.setAttribute("visibility", "hidden");
+  if ($("#pred-dot")) $("#pred-dot").hidden = true;
+  $("#pred-read").innerHTML = predReadout(v, null);
+}
+
+function predMore(t, v) {
+  const f = v.forecast, d = v.deviation || {}, m = v.model, now = d.now, ref = f.pm_price, close = f.path.at(-1);
+  const full = `${location.origin}/ideas/predict#${encodeURIComponent(t.ticker)}`;
+  const cell = (x) => (isNum(x) ? `<span title="${spct(chg(x, ref))} from pre-market">${usd(x)}</span>` : "–");
+  const sofar = d.final ? "" : ' <span class="sub">so far</span>';
+  const facts = `<table class="pred-cp"><thead><tr><th></th><th>Forecast</th><th>80% range</th><th>${d.final ? "Actual" : "Now"}</th></tr></thead><tbody>
+    <tr><td>Close</td><td>${cell(close.price)}</td><td>${usd(close.lo)}–${usd(close.hi)}</td><td>${now ? usd(now.price) : "–"}</td></tr>
+    <tr><td>Low</td><td>${cell(f.low.price)}</td><td>${usd(f.low.lo)}–${usd(f.low.hi)}</td><td>${isNum(d.low_so_far) ? usd(d.low_so_far) + sofar : "–"}</td></tr>
+    <tr><td>High</td><td>${cell(f.high.price)}</td><td>${usd(f.high.lo)}–${usd(f.high.hi)}</td><td>${isNum(d.high_so_far) ? usd(d.high_so_far) + sofar : "–"}</td></tr>
+    </tbody></table>
+    <p class="pred-ctx">${f.pm_time ? `Pre-market ${usd(ref)} at ${f.pm_time} ET, <span class="${sgn(chg(ref, f.prev_close))}">${spct(chg(ref, f.prev_close))}</span>
+      from the ${usd(f.prev_close)} close.` : `No pre-market trades: from the ${usd(ref)} close.`}
+      ${isNum(d.mae_pct) ? ` Average error <span class="${d.mae_pct <= d.naive_mae_pct ? "pos" : "neg"}">${apct(d.mae_pct)}</span>
+        vs ${apct(d.naive_mae_pct)} for the baseline${isNum(d.in_band_pct) ? `; ${d.in_band_pct.toFixed(0)}% of checkpoints inside the range` : ""}.` : ""}</p>`;
+  const cps = (d.errors || f.path.map((p) => ({ t: p.t, predicted: p.price, lo: p.lo, hi: p.hi, actual: null }))).map((e) =>
+    `<tr class="${e.actual === null ? "todo" : ""}"><td>${e.t}</td><td>${usd(e.predicted)}</td><td>${usd(e.lo)}–${usd(e.hi)}</td>
+      <td>${e.actual === null ? "–" : usd(e.actual)}</td><td>${e.actual === null ? "" : spct(e.err_pct)}</td></tr>`).join("");
+  let note = "";
+  if (m) {
+    const tg = m.targets, sk = (k) => (isNum(tg[k]?.skill) ? Math.max(0, tg[k].skill * 100) : null);
+    const dir = tg["16:00"]?.direction_hit;
+    note = sk("16:00") >= 2
+      ? `In a test on ${m.n_test} unseen days, the model called the close ${sk("16:00").toFixed(0)}% better than "no move"`
+        + `${isNum(dir) ? ` (direction right ${(dir * 100).toFixed(0)}%)` : ""}.`
+      : `Why the dashed line is nearly flat: in a test on ${m.n_test} unseen days, nothing known before the open called
+         ${esc(t.ticker)}'s direction better than "no move" (skill ${num(sk("16:00"), 1)}%${isNum(dir) ? `, direction right ${(dir * 100).toFixed(0)}%` : ""}),
+         so the forecast stays near the pre-market price.`;
+    note += isNum(sk("low")) ? ` Its day's low and high beat the baseline by ${sk("low").toFixed(0)}% and ${sk("high").toFixed(0)}%:
+      that's the useful part.` : "";
+  }
+  const made = f.stored === false ? `Preview: locks at ${v.forecast_at} ET` : `${f.late ? "Locked late" : "Locked"} ${f.made_at.slice(11, 16)} ET`
+    + `${f.late ? " from pre-open data only" : ""}`;
+  return `${facts}
+    <div class="d-h3">Checkpoints (ET)</div>
+    <table class="pred-cp"><thead><tr><th>Time</th><th>Forecast</th><th>80% range</th><th>Actual</th><th>Off</th></tr></thead><tbody>${cps}</tbody></table>
+    ${note ? `<p class="pred-note">${note}</p>` : ""}
+    <div class="actions"><button class="btn" data-open="${esc(full)}">Full page ↗</button>
+      <button class="btn" data-pred-drop="${esc(t.ticker)}" title="Stops new forecasts; its history is kept">Stop tracking</button></div>
+    <div class="sub">${made}${m ? ` · model trained on ${m.n_sessions} days` : ""} · ${esc(v.session)} · not investment advice</div>`;
 }
 function predRow(t, v) {
-  const open = `${location.origin}/ideas/predict#${encodeURIComponent(t.ticker)}`;
   if (!v || !v.forecast) {
     const why = !v ? "couldn't load" : v.status === "early_close" ? "early close today: no forecast" : v.error || `forecast locks at ${v.forecast_at} ET`;
-    return `<div class="pred" data-open="${esc(open)}" role="button" tabindex="0"><div class="top"><span class="t">${esc(t.ticker)}</span>
-      <span class="dev">${esc(why)}</span></div></div>`;
+    return `<div class="pred"><div class="pred-sum" data-open="${esc(`${location.origin}/ideas/predict#${encodeURIComponent(t.ticker)}`)}"
+      role="button" tabindex="0"><div class="top"><span class="t">${esc(t.ticker)}</span><span class="dev">${esc(why)}</span></div></div></div>`;
   }
-  const f = v.forecast, d = v.deviation || {}, now = d.now, close = f.path.at(-1);
+  const open = pred.open === t.ticker, f = v.forecast, d = v.deviation || {}, now = d.now, close = f.path.at(-1);
   const state = v.status === "preview" ? `preview, locks ${v.forecast_at}` : f.late ? `late ${f.made_at.slice(11, 16)}` : `locked ${f.made_at.slice(11, 16)}`;
   const top = now
     ? `<span class="px">${usd(now.price)}</span><span class="dev" title="Live price against the forecast at this time">${spct(now.err_pct)} vs forecast${now.in_band === false ? " · outside range" : ""}</span>`
     : `<span class="px">${usd(f.pm_price)}</span><span class="dev">pre-market</span>`;
   const low = isNum(d.low_so_far) ? ` (${d.final ? "was" : "so far"} ${usd(d.low_so_far)})` : "";
-  const err = isNum(d.mae_pct) ? ` · error ${Math.abs(d.mae_pct).toFixed(2)}% vs ${Math.abs(d.naive_mae_pct).toFixed(2)}% baseline` : "";
-  return `<div class="pred" data-open="${esc(open)}" role="button" tabindex="0" title="${esc(t.name)}: open the full predictor">
-    <div class="top"><span class="t">${esc(t.ticker)}</span>${top}</div>
-    <div class="info">close ${usd(close.price)} · low ${usd(f.low.price)}${low}${err} · ${state}${v.is_today ? "" : ` · ${esc(v.session)}`}</div>
-    ${predSpark(v)}</div>`;
+  const err = isNum(d.mae_pct) ? ` · error ${apct(d.mae_pct)} vs ${apct(d.naive_mae_pct)} baseline` : "";
+  return `<div class="pred ${open ? "open" : ""}">
+    <div class="pred-sum" data-pred="${esc(t.ticker)}" role="button" tabindex="0" aria-expanded="${open}"
+      title="${esc(t.name)}: ${open ? "collapse" : "show the chart and details"}">
+      <div class="top"><span class="t">${esc(t.ticker)}</span>${top}<span class="chev" aria-hidden="true">${open ? "▾" : "▸"}</span></div>
+      <div class="info">close ${usd(close.price)} · low ${usd(f.low.price)}${low}${err} · ${state}${v.is_today ? "" : ` · ${esc(v.session)}`}</div>
+      ${open ? "" : predSpark(v)}</div>
+    ${open ? `<div class="pred-more">${predChart(t.ticker, v)}${predMore(t, v)}</div>` : ""}</div>`;
+}
+function renderPred() {
+  if (!pred.tracked.length) { $("#pred").classList.add("empty"); $("#pred").innerHTML = "Track a stock: its day is forecast before the open, then followed live."; return; }
+  $("#pred").classList.remove("empty");
+  $("#pred").innerHTML = pred.tracked.map((t) => predRow(t, pred.views[t.ticker])).join("")
+    + (pred.tracked.some((t) => t.ticker === pred.open) ? "" : `<div class="pred-key"><span><i></i>price</span><span><i class="fc"></i>forecast, 80% range shaded</span><span>click a stock for more</span></div>`);
 }
 async function loadPredictor() {
   if (pred.busy) return;
@@ -579,14 +746,17 @@ async function loadPredictor() {
       $("#pred").innerHTML = r ? "Restart Stock Seasonality (menu bar → Quit, then open it again) to load the intraday predictor." : "";
       return;
     }
-    const d = await r.json();
-    if (!d.tracked.length) { $("#pred").innerHTML = "Track a stock: its day is forecast before the open, then followed live."; return; }
-    const views = await Promise.all(d.tracked.map((t) => fetch(`/api/predict/${encodeURIComponent(t.ticker)}`)
+    pred.tracked = (await r.json()).tracked;
+    const views = await Promise.all(pred.tracked.map((t) => fetch(`/api/predict/${encodeURIComponent(t.ticker)}`)
       .then((x) => (x.ok ? x.json() : null)).catch(() => null)));
-    $("#pred").classList.remove("empty");
-    $("#pred").innerHTML = d.tracked.map((t, i) => predRow(t, views[i])).join("")
-      + `<div class="pred-key"><span><i></i>price</span><span><i class="fc"></i>forecast, 80% range shaded</span></div>`;
+    pred.views = Object.fromEntries(pred.tracked.map((t, i) => [t.ticker, views[i]]));
+    renderPred();
   } finally { pred.busy = false; }
+}
+function togglePred(t) {
+  pred.open = pred.open === t ? "" : t;
+  store.set("widgetPred", pred.open);
+  renderPred();
 }
 $("#pred-add").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -596,12 +766,29 @@ $("#pred-add").addEventListener("submit", async (e) => {
   const r = await fetch("/api/predict/track", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticker: t }) }).catch(() => null);
   const d = r ? await r.json().catch(() => ({})) : {};
   $("#pred-msg").textContent = r && r.ok ? "" : d.error || (r && r.status === 404 ? "Restart Stock Seasonality to load the predictor." : "Couldn't add it.");
-  if (r && r.ok) { $("#pred-q").value = ""; loadPredictor(); }
+  if (r && r.ok) { $("#pred-q").value = ""; pred.open = t; store.set("widgetPred", t); loadPredictor(); }
 });
-$("#pane-ideas").addEventListener("keydown", (e) => {
-  const row = e.key === "Enter" && e.target.closest(".pred[data-open]");
-  if (row) { e.preventDefault(); openUrl(row.dataset.open); }
+$("#pred").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-open]")) return;  // opened by the global link handler
+  const drop = e.target.closest("[data-pred-drop]");
+  if (drop) {
+    drop.disabled = true;
+    await fetch(`/api/predict/track/${encodeURIComponent(drop.dataset.predDrop)}`, { method: "DELETE" }).catch(() => {});
+    pred.open = ""; store.set("widgetPred", "");
+    loadPredictor();
+    return;
+  }
+  const sum = e.target.closest("[data-pred]");
+  if (sum) togglePred(sum.dataset.pred);
 });
+$("#pred").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const sum = e.target.closest("[data-pred]"), link = e.target.closest(".pred-sum[data-open]");
+  if (sum) { e.preventDefault(); togglePred(sum.dataset.pred); }
+  else if (link) { e.preventDefault(); openUrl(link.dataset.open); }
+});
+$("#pred").addEventListener("mousemove", predHover);
+$("#pred").addEventListener("mouseout", predLeave);
 // every minute while the Ideas tab is on screen (live prices move); the server caches the minute bars for 30 s
 setInterval(() => { if (!$("#pane-ideas").hidden) loadPredictor(); }, 60 * 1000);
 // While the desktop widget's window isn't focused, macOS doesn't deliver scrolls or clicks into this frame, so the

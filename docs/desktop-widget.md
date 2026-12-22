@@ -49,7 +49,7 @@ It has seven tabs, and it remembers the last one you opened:
 - **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings. Broker
   actions and [Michael Burry's Substack posts](investors-and-news.md) are mixed in, each with its own filter.
 - **Ideas:** at the top, the [intraday predictor](predictor.md): each tracked stock's live price against the forecast
-  locked before the open, with a mini chart; track a stock from the box under it. Below, the cases the
+  locked before the open, with a mini chart; click one to expand a large chart and its details. Track a stock from the box under it. Below, the cases the
   [background analyst](ideas.md) has open. Click one to expand the case for and against, what
   to watch and the key numbers; **Full case ↗** opens it on the Ideas page. **Scan now** runs a scan straight away.
 - **Live:** TV news playing right in the widget: Bloomberg and Yahoo Finance; CBS News 24/7, ABC News Live, NBC News

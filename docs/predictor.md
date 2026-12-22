@@ -11,7 +11,10 @@ It's in two places:
 
 - the widget's **Ideas** tab, at the top: each tracked stock's live price, how far it is from the forecast, the forecast
   close and low, and a mini chart (solid price over the dashed forecast and its 80% range). Track a stock from the box
-  under it; click a stock (or **Open ↗**) for the full page. It refreshes every minute while the tab is open.
+  under it. **Click a stock to expand it** in place: a large chart (08:00 to the close, the forecast low and high marked;
+  hover for the price, forecast, range and how far off it is at any time), forecast against actual for the close, low
+  and high, the checkpoints, and why the forecast looks the way it does. It stays open across refreshes; **Full page ↗**
+  (or **Open ↗**) opens the page below. It refreshes every minute while the tab is open.
 - the full page, from **📈 Intraday predictor** on the [Ideas](ideas.md) page, at `http://127.0.0.1:8060/ideas/predict`
 
 > Educational, not investment advice. Most of a day's move can't be predicted from before the open. The page puts the
