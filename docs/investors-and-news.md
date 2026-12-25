@@ -21,8 +21,9 @@ of date. Needs your SEC contact in Settings.
 The **News** tab (dashboard and widget) is a news desk. A local model reads the stories behind the headlines, keeps what
 happened under each stock with its source, and answers questions from what it kept (`seasonality/newsdesk/`).
 
-**Setup.** Install [Ollama](https://ollama.com), then `ollama pull qwen3.5:9b`. Without it, the tab says so and shows plain
-headlines. Set these in `.env` if you need to:
+**Setup.** Install [Ollama](https://ollama.com), then `ollama pull qwen3.5:9b`. Without Ollama
+or the model, the tab works as it did before: plain headlines with broker actions and Burry's posts mixed in, and a search
+for one stock. It switches back once the model is there. Set these in `.env` if you need to:
 
 | Setting | Default | |
 |---|---|---|

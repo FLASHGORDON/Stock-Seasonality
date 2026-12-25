@@ -501,6 +501,13 @@ def newsdesk_feed():
     return jsonify(clean({"updated": datetime.now().strftime("%H:%M:%S"), **ND.get().feed(symbols)}))
 
 
+@app.get("/api/newsdesk/status")
+def newsdesk_status():
+    """{"ok", "note", ...}: ok is false when there's no local model, and the pages then show the original headlines."""
+    from seasonality.newsdesk import runner as ND
+    return jsonify(ND.get().status())
+
+
 @app.get("/api/newsdesk/stock/<symbol>")
 def newsdesk_stock(symbol: str):
     """One stock's stored news. Asking moves its unread stories to the front; counts.waiting says how many are left."""

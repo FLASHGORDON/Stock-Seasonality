@@ -2050,10 +2050,10 @@ $("#pane-investors").addEventListener("click", (e) => {
 });
 
 // ------------------------------------------------ the news desk (seasonality/newsdesk): stories read by the local model
-const NEWS_EVERY = 10 * 60_000, NEWS_READING = 30_000, DESK_WAIT = 90_000;
+const NEWS_EVERY = 10 * 60_000, NEWS_READING = 30_000, NEWS_PLAIN = 60_000, DESK_WAIT = 90_000;
 const GROUPS = [["all", "All"], ["activity", "Activity"], ["hedge", "Overnight"], ["picks", "Picks"]];
 // rows: the feed for the stocks on the other tabs. search: the stock or question on screen, or null. run: which search is current.
-const news = { rows: [], desk: null, filter: "all", key: "", at: 0, timer: null, search: null, run: 0 };
+const news = { rows: [], items: [], plain: false, note: "", desk: null, filter: "all", key: "", at: 0, timer: null, search: null, run: 0 };
 
 function groupSymbols() {
   const g = {};
@@ -2078,14 +2078,15 @@ function digestHtml(b) {
   return `<div class="news broker ${esc(b.tone)}" title="${esc(b.actions.slice(0, 12).map((a) => a.title).join("\n"))}"><span class="t"><span class="arr">${ARR[b.tone] || "•"}</span>${esc(b.text)}</span>
     <div class="meta">${tagsHtml([b.ticker])}<span class="btag">Brokers</span>${b.count} action${b.count === 1 ? "" : "s"} in two weeks · ${esc(b.source)} · ${ago(b.published)}</div></div>`;
 }
-const rowHtml = (r) => (r.type === "digest" ? digestHtml(r) : r.finding ? itemHtml(r) : newsHtml([r]));
+const rowHtml = (r) => (r.type === "digest" ? digestHtml(r) : itemHtml(r));
 const waitingHtml = (n) => `<div class="msg">Reading ${n} new ${n === 1 ? "story" : "stories"}…</div>`;
 
 async function loadNews() {
   clearTimeout(news.timer);
   const syms = [...new Set(Object.values(groupSymbols()).flatMap((s) => [...s]))];
   const key = [...syms].sort().join(",");
-  const every = news.desk?.status.ok && news.desk.counts.waiting ? NEWS_READING : NEWS_EVERY;
+  // Plain mode looks again every minute (the server's headlines are cached), so the news desk is back soon after the model is.
+  const every = news.plain ? NEWS_PLAIN : news.desk?.counts.waiting ? NEWS_READING : NEWS_EVERY;
   const age = Date.now() - news.at;
   if (!syms.length || (key === news.key && age < every)) {
     news.timer = setTimeout(loadNews, syms.length ? every - age : 30_000);
@@ -2096,18 +2097,96 @@ async function loadNews() {
     const q = encodeURIComponent(syms.join(","));
     const d = await api(`/api/newsdesk?symbols=${q}`);
     const seen = new Set(d.letters.map((x) => x.id));
-    let rows = [...d.items.filter((x) => !seen.has(x.id)), ...d.letters, ...d.brokers.map((b) => ({ ...b, type: "digest", tickers: [b.ticker] }))];
-    if (!d.status.ok) rows.push(...(await api(`/api/news?limit=80&symbols=${q}`)).items.map((x) => ({ ...x, tickers: x.symbols })));  // no model: plain headlines
+    if (news.plain !== !d.status.ok) { news.filter = "all"; if (news.search?.plain) news.search = null; }
+    setNewsMode(d.status);
+    const rows = [...d.items.filter((x) => !seen.has(x.id)), ...d.letters, ...d.brokers.map((b) => ({ ...b, type: "digest", tickers: [b.ticker] }))];
+    if (news.plain) news.items = (await api(`/api/news?limit=80&brokers=1&newsletters=1&symbols=${q}`)).items;
     rows.sort((x, y) => Date.parse(y.published) - Date.parse(x.published));
     Object.assign(news, { rows, desk: d, key, at: Date.now() });
     renderNews();
     updated("news", d.updated);
-    if (d.status.ok && d.counts.waiting) next = NEWS_READING;
+    next = news.plain ? NEWS_PLAIN : d.counts.waiting ? NEWS_READING : NEWS_EVERY;
   } catch (e) {
-    if (!news.rows.length && !news.search) { $("#news").className = "empty"; $("#news").textContent = `Unavailable (${e.message})`; }
+    if (!news.rows.length && !news.items.length && !news.search) { $("#news").className = "empty"; $("#news").textContent = `Unavailable (${e.message})`; }
   }
   clearTimeout(news.timer);
   news.timer = setTimeout(loadNews, next);
+}
+
+// ---- Without the local model (Ollama not running, model missing, or NEWSDESK=off): the original news tab. Headlines with
+// broker actions and newsletters mixed in, and a search for one stock. news.items holds that feed.
+const plainNote = () => (news.note ? `<div class="msg">${esc(news.note)} Showing the plain headlines.</div>` : "");
+function setNewsMode(status) {
+  news.plain = !status.ok;
+  news.note = status.ok ? "" : status.note;
+  $("#news-q").placeholder = news.plain ? "News for a stock, currency or commodity" : "A stock, or a question about the news";
+  $("#news-search button").textContent = news.plain ? "Search" : "Ask";
+}
+async function plainSearch(q, isSymbol = false) {
+  const msg = $("#news-msg"), run = ++news.run;
+  msg.textContent = `Looking up “${q}”…`;
+  try {
+    let sym = q.toUpperCase(), name = "";
+    if (!isSymbol) {
+      const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+      const hit = match || (alternatives.length === 1 ? alternatives[0] : null);
+      if (!hit) {
+        msg.innerHTML = alternatives.length ? `Which one? ${alternatives.slice(0, 5).map((a) => `<button type="button" class="alt" data-nsym="${esc(a.ticker)}" title="${esc(a.name)}">${esc(a.ticker)}</button>`).join("")}`
+          : `Nothing found for “${esc(q)}”. Try a ticker, “GBP to INR” or “gold”.`;
+        return;
+      }
+      ({ ticker: sym, name } = hit);
+    }
+    msg.textContent = `Headlines${/[=^.]/.test(sym) ? "" : " and SEC filings"} for ${sym}…`;
+    const [n, f, b] = await Promise.all([api(`/api/news?limit=40&brokers=1&symbols=${encodeURIComponent(sym)}`),
+                                         api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null),
+                                         api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)]);
+    if (run !== news.run) return;
+    news.search = { plain: true, syms: [sym], sym, name, items: n.items, filings: f, brokers: b };
+    msg.textContent = "";
+    $("#news-q").value = "";
+    renderNews();
+    $("#pane-news").scrollTop = 0;
+  } catch (e) { msg.textContent = e.message; }
+}
+function renderPlain() {
+  const groups = groupSymbols(), f = news.filter;
+  if (news.search) {
+    const x = news.search;
+    $("#news-filters").innerHTML = GROUPS.map(([k, label]) => `<button data-filter="${k}">${label}</button>`).join("")
+      + `<button data-filter="all" class="active" title="Back to the tabs' headlines">${esc(x.sym)} ✕</button>`;
+    $("#news").className = "";
+    $("#news").innerHTML = plainNote() + `${x.name ? `<div class="d-sub">${esc(x.name)}</div>` : ""}`
+      + brokerViewHtml(x.brokers)
+      + (x.items.length ? newsHtml(x.items) : `<div class="empty">No recent headlines for ${esc(x.sym)}.</div>`)
+      + filingsHtml(x.filings) + (x.filings?.red_flags?.length ? fundamentalsHtml(x.filings) : "");
+    return;
+  }
+  const inGroup = (it, g) => it.symbols.some((s) => groups[g].has(s));
+  const shown = news.items.filter((it) => (f === "all" ? true : f === "@brokers" ? it.type === "broker"
+    : f.startsWith("@nl:") ? it.type === "newsletter" && it.feed === f.slice(4)
+    : groups[f] ? inGroup(it, f) : it.symbols.includes(f)));
+  const fresh = news.items.filter((it) => Date.now() - Date.parse(it.published) < 2 * 3600_000).length;
+  $("#n-news").textContent = fresh || "";
+  $("#n-news").title = fresh ? `${fresh} in the last 2 hours` : "";
+  const chips = GROUPS.map(([k, label]) => {
+    const n = k === "all" ? news.items.length : news.items.filter((it) => inGroup(it, k)).length;
+    return `<button data-filter="${k}" class="${f === k ? "active" : ""}">${label} <span class="sub">${n}</span></button>`;
+  });
+  const nb = news.items.filter((it) => it.type === "broker").length;
+  chips.push(`<button data-filter="@brokers" class="${f === "@brokers" ? "active" : ""}" title="Upgrades, downgrades and price-target changes from the last two weeks">Brokers <span class="sub">${nb}</span></button>`);
+  // One chip per investor newsletter (Burry: Cassandra Unchained), even before its posts have loaded
+  const feeds = new Map(news.items.filter((it) => it.type === "newsletter").map((it) => [it.feed, it]));
+  if (!feeds.has("burry")) feeds.set("burry", { feed: "burry", label: "Burry", publisher: "Cassandra Unchained · Michael Burry" });
+  for (const [id, it] of feeds) {
+    const n = news.items.filter((x) => x.type === "newsletter" && x.feed === id).length;
+    chips.push(`<button data-filter="@nl:${esc(id)}" class="${f === `@nl:${id}` ? "active" : ""}" title="${esc(it.publisher)}: posts from the last 30 days">${esc(it.label)} <span class="sub">${n}</span></button>`);
+  }
+  if (!groups[f] && f !== "all" && f !== "@brokers" && !f.startsWith("@nl:")) chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
+  $("#news-filters").innerHTML = chips.join("");
+  $("#news").className = shown.length ? "" : "empty";
+  $("#news").innerHTML = plainNote() + (shown.length ? newsHtml(shown) : !news.at ? "Loading headlines…"
+    : f.startsWith("@nl:") ? "No posts in the last 30 days (or the newsletter's feed couldn't be read)." : "No recent headlines for these stocks.");
 }
 
 // The search box: a stock opens its brief, a question is answered from what's stored.
@@ -2115,6 +2194,9 @@ async function searchNews(q) {
   const msg = $("#news-msg"), run = ++news.run;
   msg.textContent = `Looking up “${q}”…`;
   try {
+    setNewsMode(await api("/api/newsdesk/status"));
+    if (run !== news.run) return;
+    if (news.plain) return plainSearch(q);
     const d = await api(`/api/newsdesk/find?q=${encodeURIComponent(q)}&on=${encodeURIComponent(news.search?.syms[0] || "")}`);
     if (run !== news.run) return;
     if (!d.question && !d.symbols.length) {
@@ -2126,10 +2208,17 @@ async function searchNews(q) {
     runSearch(d.symbols.map((s) => s.ticker), d.symbols[0]?.name || "", d.question);
   } catch (e) { if (run === news.run) msg.textContent = e.message; }
 }
-const openStock = (sym) => runSearch([sym], "", null);
+async function openStock(sym) {
+  const run = ++news.run;
+  try { setNewsMode(await api("/api/newsdesk/status")); } catch { /* the search below reports it */ }
+  if (run !== news.run) return;
+  if (!news.plain) return runSearch([sym], "", null);
+  if (news.items.some((it) => it.symbols.includes(sym))) { news.search = null; news.filter = sym; return renderNews(); }
+  return plainSearch(sym, true);
+}
 
 async function runSearch(syms, name, question) {
-  const run = ++news.run, x = { syms, name, question, desk: null, answer: null, error: "", filings: null, brokers: null, headlines: [] };
+  const run = ++news.run, x = { syms, name, question, desk: null, answer: null, error: "", filings: null, brokers: null };
   const current = () => run === news.run;
   news.search = x;
   $("#news-msg").textContent = "";
@@ -2152,9 +2241,9 @@ async function runSearch(syms, name, question) {
         if (!current()) return;
       }
     }
-    if (x.desk && !x.desk.status.ok) {
-      if (question) x.error = x.desk.status.note;
-      else x.headlines = (await api(`/api/news?limit=40&symbols=${encodeURIComponent(syms[0])}`)).items;
+    if (x.desk && !x.desk.status.ok) {      // the model went away meanwhile
+      setNewsMode(x.desk.status);
+      return plainSearch(syms[0], true);
     } else {
       x.writing = true;
       if (current()) renderNews();
@@ -2171,7 +2260,6 @@ function answerHtml(x) {
     body = (x.question && !a.answered ? `<div class="sub">The stored news doesn't answer that${a.points.length ? ". The closest it has:" : "."}</div>` : !a.points.length ? `<div class="sub">Nothing worth reporting in the stored news.</div>` : "")
       + (a.points.length ? `<ul>${a.points.map((p) => `<li>${esc(p.text)} <span class="cites">${p.sources.map((n) => by.get(n)).filter(Boolean).map((s) => srcLink(s, s.publisher || "source")).join(" · ")}</span></li>`).join("")}</ul>` : "");
   } else if (x.error) body = `<div class="sub">${esc(x.error)}</div>`;
-  else if (d && !d.status.ok) body = `<div class="sub">${esc(d.status.note)} Showing plain headlines until then.</div>`;
   else body = `<div class="sub">${x.writing ? `Writing the ${x.question ? "answer" : "brief"}…` : d?.counts.waiting ? `Reading ${d.counts.waiting} new ${d.counts.waiting === 1 ? "story" : "stories"} first…` : "Fetching the latest…"}</div>`;
   if (a && d?.counts.waiting) body += `<div class="sub">${d.counts.waiting} still being read; ask again in a minute to include ${d.counts.waiting === 1 ? "it" : "them"}.</div>`;
   return `<div class="bview" aria-live="polite">${x.question ? `<div class="q">${esc(x.question)}</div>` : `<div class="head">In short</div>`}${body}</div>`;
@@ -2183,7 +2271,7 @@ function renderSearch(x) {
   $("#news").className = "";
   let h = (x.name ? `<div class="d-sub">${esc(x.name)}</div>` : "") + answerHtml(x);
   if (!x.question && d) {
-    h += d.items.map(itemHtml).join("") + newsHtml(x.headlines) + (d.items.length || x.headlines.length || d.counts.waiting ? "" : `<div class="empty">${d.found || d.skipped.length ? "Nothing worth knowing in its recent stories." : `Yahoo Finance has no stories for ${esc(x.syms[0])}.`}</div>`);
+    h += d.items.map(itemHtml).join("") + (d.items.length || d.counts.waiting ? "" : `<div class="empty">${d.found || d.skipped.length ? "Nothing worth knowing in its recent stories." : `Yahoo Finance has no stories for ${esc(x.syms[0])}.`}</div>`);
     if (d.skipped.length) h += `<details class="aside" ${$("#news .aside")?.open ? "open" : ""}><summary>${d.skipped.length} ${d.skipped.length === 1 ? "story" : "stories"} set aside</summary><ul>${d.skipped.map((s) => `<li>${srcLink(s, s.title)} <span class="sub">${esc(s.reason)}</span></li>`).join("")}</ul></details>`;
     h += brokerViewHtml(x.brokers) + filingsHtml(x.filings) + (x.filings?.red_flags?.length ? fundamentalsHtml(x.filings) : "");
   }
@@ -2200,10 +2288,11 @@ $("#news-msg").addEventListener("click", (e) => {
 });
 
 function renderNews() {
+  if (news.plain || news.search?.plain) return renderPlain();
+  if (news.search) return renderSearch(news.search);
   const fresh = news.rows.filter((it) => Date.now() - Date.parse(it.published) < 2 * 3600_000).length;
   $("#n-news").textContent = fresh || "";
   $("#n-news").title = fresh ? `${fresh} in the last 2 hours` : "";
-  if (news.search) return renderSearch(news.search);
   const groups = groupSymbols(), f = news.filter;
   const match = (it, k) => (k === "all" ? true : k === "@brokers" ? it.type === "digest" || it.kind === "analyst" : k === "@letters" ? it.type === "newsletter" : it.tickers.some((s) => groups[k]?.has(s)));
   const chips = [...GROUPS, ["@brokers", "Brokers", "Rating and target changes: reported in the news, or adding up to something in two weeks of broker data"],
@@ -2211,7 +2300,7 @@ function renderNews() {
   $("#news-filters").innerHTML = chips.map(([k, label, tip]) =>
     `<button data-filter="${k}" class="${f === k ? "active" : ""}" title="${esc(tip || "")}">${label} <span class="sub">${news.rows.filter((it) => match(it, k)).length}</span></button>`).join("");
   const shown = news.rows.filter((it) => match(it, f)), d = news.desk;
-  const top = !d ? "" : !d.status.ok ? `<div class="msg">${esc(d.status.note)} Showing plain headlines until then.</div>` : d.counts.waiting ? waitingHtml(d.counts.waiting) : "";
+  const top = !d ? "" : d.counts.waiting ? waitingHtml(d.counts.waiting) : "";
   $("#news").className = shown.length ? "" : "empty";
   $("#news").innerHTML = top + (shown.length ? shown.map(rowHtml).join("") : !news.at ? "Loading the news…"
     : f === "@letters" ? "No posts read in the last 30 days." : d?.counts.waiting ? "" : "Nothing worth knowing for these stocks right now.");

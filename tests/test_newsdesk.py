@@ -307,3 +307,15 @@ def test_api(desk, model, monkeypatch):
     model(llm.LLMError("Ollama isn't running", down=True))
     r = c.post("/api/newsdesk/ask", json={"symbols": ["NVDA"], "question": "why?"})
     assert r.status_code == 422 and "Ollama" in r.get_json()["error"]
+
+
+def test_status_says_when_there_is_no_model(desk, monkeypatch):
+    from seasonality.web.app import app
+    monkeypatch.setattr(runner, "_desk", desk)
+    c = app.test_client()
+    assert c.get("/api/newsdesk/status").get_json()["ok"]
+    monkeypatch.setattr(llm, "status", lambda: {"ok": False, "model": "test", "note": "Ollama isn't running."})
+    d = c.get("/api/newsdesk/status").get_json()
+    assert not d["ok"] and "Ollama" in d["note"]
+    monkeypatch.setenv("NEWSDESK", "off")
+    assert "turned off" in c.get("/api/newsdesk/status").get_json()["note"]

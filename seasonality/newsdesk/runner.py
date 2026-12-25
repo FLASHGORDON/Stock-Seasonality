@@ -59,6 +59,9 @@ class Desk:
         while True:
             self.wake.clear()       # before looking for work, so a request made meanwhile isn't missed
             try:
+                if not llm.status()["ok"]:      # nothing to read with: don't fetch or queue stories
+                    self.wake.wait(RETRY)
+                    continue
                 if time.time() - self.collected > COLLECT_EVERY:
                     self.collect()
                 pause = 0 if self.read_next() else 30
