@@ -21,6 +21,8 @@
     </nav>
     <a class="settings-link ideas-link" id="ideas-link" href="/ideas" target="_blank" rel="noopener"
        title="Opportunities the background analyst found">💡 Ideas</a>
+    <a class="settings-link agents-link" href="/agents" target="_blank" rel="noopener"
+       title="Strategies trading virtual money">🤖 Agents</a>
     <a class="settings-link" href="/settings" title="API keys">⚙ Settings</a>
     <div id="ticker" class="ticker" hidden aria-label="Hot stocks from the Overnight strategy, live prices"></div>
   </header>
@@ -182,13 +184,13 @@
     <section id="news-mode" hidden>
       <form id="news-form" class="card form-card" autocomplete="off">
         <div class="field grow">
-          <label for="news-q">News for a stock, currency or commodity</label>
-          <input id="news-q" placeholder="Ticker, company, currency or commodity, e.g. NVDA, GBP to INR, gold" required>
+          <label for="news-q">Ask the news, or name a stock</label>
+          <input id="news-q" placeholder="NVDA, gold, or a question: why is Nvidia falling?" maxlength="500" required>
         </div>
         <button class="primary" type="submit">Search</button>
         <div id="news-quick" class="quick"></div>
-        <p class="hint">Yahoo Finance headlines, plus the company's SEC 8-K filings from the last 120 days when it files with the SEC
-          (red flags such as restatements or delisting notices are marked).</p>
+        <p class="hint">A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and
+          stock lists are set aside. It can misread a story, so open the source before acting on it.</p>
       </form>
       <div id="news-out"></div>
       <div id="news-letters"></div>

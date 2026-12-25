@@ -1,6 +1,6 @@
 "use strict";
 // Dashboard tabs added after app.js: Investors (13F holdings from SEC EDGAR, via trader-copycat's reader) and News
-// (headlines plus SEC 8-K filings for any stock, currency or commodity). Uses app.js's helpers ($, api, esc, table...).
+// (stories read by the local model, brokers and SEC 8-K filings, for any stock, currency or commodity). Uses app.js's helpers ($, api, esc, table...).
 
 const INVESTOR_QUICK = ["Berkshire", "Pershing Square", "Bridgewater", "ARK", "Scion", "Duquesne", "Appaloosa", "Baupost"];
 const inv = { results: null, holdings: null, scores: null };
@@ -9,7 +9,7 @@ const newsState = { sym: null, name: null };
 window.onModeShown = (mode) => {
   if (mode === "investors" && !$("#inv-known").innerHTML) renderInvestorQuick();
   if (mode === "news" && !newsState.sym) renderNewsQuick();
-  if (mode === "news") loadNewsletters();
+  if (mode === "news") { loadNewsletters(); newsMode().catch(() => {}); }
 };
 
 // ---------------------------------------------------------------- investors
@@ -126,34 +126,58 @@ function renderNewsQuick() {
     [...syms.map((t) => [t, t]), ...extra].map(([t, l]) => `<button type="button" class="chip" data-newsym="${esc(t)}">${esc(l)}</button>`).join("");
 }
 
-async function searchNews(q) {
-  const out = $("#news-out");
+// The search box takes a stock or a question. Stories are read by the news desk (seasonality/newsdesk): the page shows
+// what's stored straight away, waits while the stock's unread stories are read, then asks for the brief or the answer.
+let newsRun = 0;   // a newer search makes an older one stop polling
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const DESK_WAIT = 90 * 1000;   // answer from what's been read by then
+
+// ---- Without the local model (Ollama not running, model missing, or NEWSDESK=off): the original news tab, headlines and
+// broker actions for one stock. deskOff says why; "" while the model is there.
+let deskOff = "";
+const HINT = {
+  desk: "A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and stock lists are set aside. It can misread a story, so open the source before acting on it.",
+  plain: "Yahoo Finance headlines, plus the company's SEC 8-K filings from the last 120 days when it files with the SEC (red flags such as restatements or delisting notices are marked).",
+};
+async function newsMode() {
+  const s = await api("/api/newsdesk/status");
+  deskOff = s.ok ? "" : s.note;
+  $("#news-form .hint").textContent = s.ok ? HINT.desk : HINT.plain;
+  $('label[for="news-q"]').textContent = s.ok ? "Ask the news, or name a stock" : "News for a stock, currency or commodity";
+  $("#news-q").placeholder = s.ok ? "NVDA, gold, or a question: why is Nvidia falling?" : "Ticker, company, currency or commodity, e.g. NVDA, GBP to INR, gold";
+  return s.ok;
+}
+
+async function plainSearch(q) {
+  const out = $("#news-out"), run = ++newsRun;
   loading(out, `Looking up “${q}”…`);
   try {
     const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
-    if (match) return loadNews(match.ticker, match.name);
-    if (alternatives.length === 1) return loadNews(alternatives[0].ticker, alternatives[0].name);
+    if (run !== newsRun) return;
+    if (match) return plainNews(match.ticker, match.name);
+    if (alternatives.length === 1) return plainNews(alternatives[0].ticker, alternatives[0].name);
     out.innerHTML = alternatives.length
       ? `<div class="card confirm-card"><h3>Which one?</h3><div class="alt-list">${altButtons(alternatives)}</div></div>`
       : `<div class="card error">Nothing found for “${esc(q)}”.</div>`;
   } catch (e) { errorBox(out, e.message); }
 }
 
-async function loadNews(sym, name) {
-  const out = $("#news-out");
+async function plainNews(sym, name) {
+  const out = $("#news-out"), run = ++newsRun;
   Object.assign(newsState, { sym, name });
   loading(out, `Headlines${/[=^.]/.test(sym) ? "" : " and SEC filings"} for ${sym}…`);
   try {
     const [n, f, b] = await Promise.all([api(`/api/news?limit=50&brokers=1&symbols=${encodeURIComponent(sym)}`),
                                          api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null),
                                          api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)]);
+    if (run !== newsRun) return;
     const items = n.items.map((it) => it.type === "broker" ? brokerItemHtml(it) : `<li style="margin-bottom:8px"><a href="${esc(it.url)}" target="_blank" rel="noopener"><b>${esc(it.title)}</b></a>
         <div class="small">${esc(it.publisher)}${it.published ? ` · ${esc(new Date(it.published).toLocaleString())}` : ""}
         ${it.symbols.filter((s) => s !== sym).slice(0, 4).map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("")}</div>
         ${it.summary ? `<div class="small">${esc(it.summary.slice(0, 240))}${it.summary.length > 240 ? "…" : ""}</div>` : ""}
         <button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false" style="margin-top:4px">Read ▾</button>
         <div class="article" hidden></div></li>`).join("");
-    out.innerHTML = `<div class="card"><div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2>
+    out.innerHTML = `<div class="card">${deskOff ? `<p class="desk-status warn">${esc(deskOff)} Showing the plain headlines.</p>` : ""}<div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2>
         <div class="sub">Yahoo Finance headlines and broker actions · updated ${esc(n.updated)}</div></div>
         <div class="row"><button class="secondary" data-pick="${esc(sym)}">Check it in Stock picks</button>
           <button class="secondary" data-analyze="${esc(sym)}">Full analysis</button></div></div>
@@ -161,6 +185,119 @@ async function loadNews(sym, name) {
       ${items ? `<h3 style="margin-top:16px">Headlines and broker actions</h3><ul style="list-style:none;padding:0;margin:8px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}
       ${f && f.status !== "not_company" ? fundamentalsHtml(f) : ""}</div>`;
   } catch (e) { errorBox(out, e.message); }
+}
+
+async function searchNews(q) {
+  const out = $("#news-out"), run = ++newsRun;
+  loading(out, `Looking up “${q}”…`);
+  try {
+    if (!(await newsMode())) return run === newsRun ? plainSearch(q) : undefined;
+    if (run !== newsRun) return;
+    const d = await api(`/api/newsdesk/find?q=${encodeURIComponent(q)}&on=${encodeURIComponent(newsState.sym || "")}`);
+    if (run !== newsRun) return;
+    if (d.question) return askNews(d.question, d.symbols);
+    if (d.symbols.length) return loadNews(d.symbols[0].ticker, d.symbols[0].name);
+    out.innerHTML = d.alternatives.length
+      ? `<div class="card confirm-card"><h3>Which one?</h3><div class="alt-list">${altButtons(d.alternatives)}</div></div>`
+      : `<div class="card error">Nothing found for “${esc(q)}”.</div>`;
+  } catch (e) { if (run === newsRun) errorBox(out, e.message); }
+}
+
+const leftHtml = (d) => (d && d.counts.waiting ? `<p class="desk-status">${d.counts.waiting} ${d.counts.waiting === 1 ? "story is" : "stories are"} still being read; search again in a minute to include them.</p>` : "");
+const postAsk = (body) => api("/api/newsdesk/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const chipsHtml = (syms, skip) => syms.filter((s) => s !== skip).slice(0, 5).map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("");
+const whenHtml = (iso) => (iso ? esc(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleString([], iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" })) : "");
+const sourceLink = (s, text) => (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(text)}</a>` : `<span title="${esc(s.title)}">${esc(text)}</span>`);
+
+function pointsHtml(a, asked) {
+  const by = new Map(a.sources.map((s) => [s.n, s]));
+  const note = asked && !a.answered ? `<p class="small">The stored news doesn't answer that${a.points.length ? ". The closest it has:" : "."}</p>`
+    : !a.points.length ? `<p class="small">Nothing worth reporting in the stored news.</p>` : "";
+  return `${note}${a.points.length ? `<ul class="bullets desk-points">${a.points.map((p) => `<li>${esc(p.text)}
+    <span class="cites">${p.sources.map((n) => by.get(n)).filter(Boolean).map((s) => sourceLink(s, s.publisher || "source")).join(" · ")}</span></li>`).join("")}</ul>` : ""}`;
+}
+function itemHtml(it, sym) {
+  return `<li class="desk-item ${esc(it.effect)}"><div><b><span class="arrow" title="${esc(it.effect)} for the company">${ARROW[it.effect] || "•"}</span> ${esc(it.finding)}</b></div>
+    ${it.facts.length ? `<ul class="desk-facts">${it.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
+    <div class="small">${sourceLink(it, it.publisher || "source")} · ${whenHtml(it.published)}${it.also.length ? ` · also ${it.also.map((s) => sourceLink(s, s.publisher || "source")).join(", ")}` : ""}${it.basis === "summary" ? " · from the feed's summary, the page couldn't be read" : ""}${chipsHtml(it.tickers, sym)}
+    ${it.url ? `<button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false">Read ▾</button><div class="article" hidden></div>` : ""}</div></li>`;
+}
+function skippedHtml(rows) {
+  return rows.length ? `<details class="desk-skipped"><summary>${rows.length} ${rows.length === 1 ? "story" : "stories"} set aside</summary><ul>${rows.map((r) =>
+    `<li>${sourceLink(r, r.title)} <span class="small">${esc(r.publisher)} · ${esc(r.reason)}</span></li>`).join("")}</ul></details>` : "";
+}
+function deskNote(d) {
+  if (!d.status.ok) return "";
+  const n = d.counts.waiting;
+  return n ? `<p class="desk-status"><span class="spinner inline"></span>Reading ${n} new ${n === 1 ? "story" : "stories"} (about ${Math.max(10, Math.ceil(n * 9 / 10) * 10)} seconds)…</p>` : "";
+}
+
+// Poll one stock until its stories are read; draw(d) after every answer. Returns the last answer, or null if superseded.
+async function readUp(sym, run, draw) {
+  const until = Date.now() + DESK_WAIT;
+  for (;;) {
+    const d = await api(`/api/newsdesk/stock/${encodeURIComponent(sym)}`);
+    if (run !== newsRun) return null;
+    draw(d);
+    if (!d.status.ok || !d.counts.waiting || Date.now() > until) return d;
+    await pause(3000);
+    if (run !== newsRun) return null;
+  }
+}
+
+async function askNews(question, symbols) {
+  const out = $("#news-out"), run = ++newsRun, syms = symbols.map((s) => s.ticker);
+  if (syms.length === 1) Object.assign(newsState, { sym: syms[0], name: symbols[0].name });
+  out.innerHTML = `<div class="card"><h2>${esc(question)}</h2>
+    <div class="sub">${syms.length ? `From stored news on${chipsHtml(syms)}` : "From the stored news on every stock you follow"}</div>
+    <div id="desk-wait"></div><div id="desk-answer"></div></div>`;
+  let last = null;
+  try {
+    for (const s of syms) {
+      last = await readUp(s, run, (d) => { $("#desk-wait").innerHTML = deskNote(d); });
+      if (!last) return;
+      if (!last.status.ok) return loadNews(s, "");      // the model went away meanwhile: the plain headlines
+    }
+    $("#desk-answer").innerHTML = `<p class="desk-status"><span class="spinner inline"></span>Writing the answer…</p>`;
+    const a = await postAsk({ symbols: syms, question });
+    if (run !== newsRun) return;
+    $("#desk-wait").innerHTML = leftHtml(last);
+    $("#desk-answer").innerHTML = pointsHtml(a, true);
+  } catch (e) { if (run === newsRun) $("#desk-answer").innerHTML = `<p class="desk-status warn">${esc(e.message)}</p>`; }
+}
+
+async function loadNews(sym, name) {
+  const out = $("#news-out"), run = ++newsRun;
+  try { if (!(await newsMode())) return run === newsRun ? plainNews(sym, name) : undefined; }
+  catch (e) { return errorBox(out, e.message); }
+  if (run !== newsRun) return;
+  Object.assign(newsState, { sym, name });
+  out.innerHTML = `<div class="card"><div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2></div>
+      <div class="row"><button class="secondary" data-pick="${esc(sym)}">Check it in Stock picks</button>
+        <button class="secondary" data-analyze="${esc(sym)}">Full analysis</button></div></div>
+    <div id="desk-wait"><p class="desk-status"><span class="spinner inline"></span>Fetching the latest…</p></div>
+    <div id="desk-answer"></div><div id="desk-items"></div><div id="desk-company"></div></div>`;
+  Promise.all([api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null), api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)])
+    .then(([f, b]) => {
+      if (run === newsRun) $("#desk-company").innerHTML = (b && b.status === "ok" ? brokersHtml(b) : "") + (f && f.status !== "not_company" ? fundamentalsHtml(f) : "");
+    });
+  let shown = "";
+  const draw = (d) => {
+    $("#desk-wait").innerHTML = deskNote(d);
+    const html = (d.items.length ? `<h3 style="margin-top:16px">What happened</h3><ul class="desk-list">${d.items.map((it) => itemHtml(it, sym)).join("")}</ul>` : "") + skippedHtml(d.skipped)
+      + (d.found || d.items.length || d.skipped.length ? "" : `<p class="small">Yahoo Finance has no stories for ${esc(sym)}.</p>`);
+    if (html !== shown) { $("#desk-items").innerHTML = html; shown = html; }   // leaves an opened story alone when nothing changed
+  };
+  try {
+    const d = await readUp(sym, run, draw);
+    if (!d) return;
+    if (!d.status.ok) return loadNews(sym, name);      // the model went away meanwhile: the plain headlines
+    $("#desk-answer").innerHTML = `<p class="desk-status"><span class="spinner inline"></span>Writing the brief…</p>`;
+    const a = await postAsk({ symbols: [sym], name: name || "" });
+    if (run !== newsRun) return;
+    $("#desk-wait").innerHTML = leftHtml(d);
+    $("#desk-answer").innerHTML = pointsHtml(a, false);
+  } catch (e) { if (run === newsRun) $("#desk-answer").innerHTML = `<p class="desk-status warn">${esc(e.message)}</p>`; }
 }
 
 // ---------------------------------------------------------------- investors' own newsletters (/api/newsletters)

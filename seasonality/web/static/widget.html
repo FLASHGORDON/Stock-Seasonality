@@ -81,6 +81,13 @@
     .pred-key i { display: inline-block; width: 14px; height: 0; border-top: 1.5px solid var(--accent); vertical-align: 3px; margin-right: 4px; }
     .pred-key i.fc { border-top: 1.5px dashed #e76624; }
     .pred-key i.ref { border-top: 1px dashed var(--ink-2); }
+    /* Agents: virtual money. Same cards as the predictor's; the sparkline is the agent (blue) against the S&P 500 (gray). */
+    .pred .top .nm { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #ag-list .pred:not(.open) .pred-sum { grid-template-columns: 1fr 90px; } #ag-list .pred-sum svg { width: 90px; }
+    #ag-list .info { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ag-dec { font-size: 12px; color: var(--ink-2); line-height: 1.45; margin: 6px 0 0; }
+    .ag-dec ul { margin: 3px 0 0; padding-left: 16px; }
+    #ag-start .search { align-items: center; } #ag-start label { font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
     h2 .open { float: right; text-transform: none; letter-spacing: 0; color: var(--accent); cursor: pointer; font-weight: 500; }
     .conv-high { color: var(--pos); } .conv-medium { color: var(--accent); } .conv-low { color: var(--warn); }
     /* The header doubles as the drag handle in the desktop widget, so it holds no buttons. */
@@ -94,7 +101,7 @@
       border-radius: 6px; cursor: pointer; }
     nav button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
     nav button .n { color: var(--muted); font-weight: 500; margin-left: 3px; }
-    @media (max-width: 400px) { nav button .n { display: none; } nav button { font-size: 10.5px; padding: 4px 2px; } nav button .rec { margin-right: 2px; } }  /* seven tabs in the default 340px widget */
+    @media (max-width: 400px) { nav button .n { display: none; } nav { flex-wrap: wrap; } nav button { flex: 1 0 calc(25% - 2px); padding: 3px 0; } }  /* two rows of four tabs in the default 340px widget */
     nav button .rec { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--neg); margin-right: 3px; vertical-align: 1px; }
     /* Live: the outlets' own 24/7 streams, played in the page (YouTube's embed player, or <video> for HLS / mp4) */
     .player { position: relative; aspect-ratio: 16 / 9; width: 100%; background: #000; border-radius: 9px; overflow: hidden; margin-top: 6px; flex: none; }
@@ -247,6 +254,14 @@
     .news .btag { color: #b8a5ff; font-weight: 600; margin-right: 4px; }
     .news .ltag { color: #ffb86b; font-weight: 600; margin-right: 4px; }  /* an investor's own newsletter */
     .news .lsum { color: var(--ink-2); font-size: 12px; margin-top: 1px; }
+    .news.item .t { font-weight: 550; } .news.item .arr { display: inline-block; width: 1.1em; }
+    .news.item.good .arr { color: var(--pos); } .news.item.bad .arr { color: var(--neg); }
+    .news .meta a, .cites a { display: inline; color: var(--accent); font-weight: 600; font-size: inherit; cursor: pointer; }
+    .news .why { color: var(--ink-2); font-size: 11.5px; margin-top: 1px; }
+    .cites { color: var(--muted); font-size: 10.5px; }
+    .bview .q { font-weight: 600; margin-bottom: 4px; }
+    .aside { font-size: 11.5px; color: var(--ink-2); margin: 8px 0; } .aside summary { cursor: pointer; }
+    .aside a { color: var(--ink-2); cursor: pointer; } .aside li { margin: 3px 0; } .aside ul { padding-left: 15px; margin: 4px 0; }
     .bview { background: var(--chip); border-radius: 9px; padding: 8px 10px; margin: 6px 0 8px; font-size: 12px; }
     .bview .head { display: flex; gap: 6px; align-items: baseline; font-weight: 600; margin-bottom: 4px; }
     .bview ul { margin: 0; padding-left: 15px; } .bview li { margin: 2px 0; line-height: 1.4; }
@@ -330,6 +345,7 @@
       <button data-tab="investors" role="tab" title="Copy a fund: its 13F holdings from SEC EDGAR">Investors</button>
       <button data-tab="news" role="tab" title="Headlines for the stocks on the other tabs">News<span class="n" id="n-news"></span></button>
       <button data-tab="ideas" role="tab" title="Opportunities the background analyst found">Ideas<span class="n" id="n-ideas"></span></button>
+      <button data-tab="agents" role="tab" title="Strategies trading virtual money, run by Claude or by rules">Agents</button>
       <button data-tab="live" role="tab" title="Live TV news: the channels' own free 24/7 streams"><span class="rec"></span>Live</button>
     </nav>
 
@@ -377,8 +393,8 @@
     </div>
     <div class="pane" id="pane-news" hidden>
       <form class="search" id="news-search" autocomplete="off">
-        <input id="news-q" placeholder="News for a stock, currency or commodity" aria-label="Search news for a stock, currency or commodity">
-        <button class="btn" type="submit">Search</button></form>
+        <input id="news-q" placeholder="A stock, or a question about the news" maxlength="500" aria-label="Name a stock or ask a question about the news">
+        <button class="btn" type="submit">Ask</button></form>
       <div class="search-msg" id="news-msg" aria-live="polite"></div>
       <div class="filters" id="news-filters"></div>
       <div id="news" class="empty">Headlines load once the other tabs have stocks…</div>
@@ -394,6 +410,19 @@
       <h2 style="margin-top:10px">Background analyst · cases</h2>
       <div class="msg" id="ideas-status">Loading…</div>
       <div id="ideas"></div>
+    </div>
+    <div class="pane" id="pane-agents" hidden>
+      <section><h2>Virtual money · one decision a day <a class="open" id="ag-open" data-open="" role="link" tabindex="0" title="The full page: chart, every trade and decision">Open ↗</a></h2>
+        <div class="filters" id="ag-mode" role="group" aria-label="Which results" hidden>
+          <button type="button" data-ag-mode="live">Live</button><button type="button" data-ag-mode="past" id="ag-past">Backtest</button></div>
+        <div class="msg" id="ag-status">Loading…</div>
+        <div id="ag-start" hidden><form class="search" id="ag-form" autocomplete="off">
+          <label for="ag-cash">Virtual $ each</label>
+          <input id="ag-cash" type="number" min="1000" max="10000000" step="any" value="10000" required>
+          <button class="btn" type="submit" id="ag-go">Start all</button></form></div>
+        <div class="msg neg" id="ag-msg" role="alert"></div>
+        <div id="ag-list"></div>
+        <div class="pred-key" id="ag-key" hidden><span><i></i>agent</span><span><i style="border-color:var(--muted)"></i>S&amp;P 500</span><span>return since the start</span></div></section>
     </div>
     <div class="pane" id="pane-live" hidden>
       <div class="player" id="live-player"><div class="off">Loading channels…</div></div>
@@ -1079,12 +1108,137 @@ $("#live-form").addEventListener("submit", async (e) => {
   }
 });
 
+// ------------------------------------------------ agents: virtual money (seasonality/agents)
+const agents = { data: null, mode: null, open: store.get("widgetAgent", ""), text: "", timer: null };
+$("#ag-open").dataset.open = `${location.origin}/agents`;
+const agPct = (x) => pct(+x.toFixed(1) || 0);  // no "-0.0%"
+const agDay = (iso) => new Date(iso).toLocaleString(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+async function loadAgents() {
+  clearTimeout(agents.timer);
+  let wait = 60_000;
+  try {
+    const r = await fetch("/api/agents", { cache: "no-store" });
+    if (r.status === 404) throw new Error("Restart Stock Seasonality (its icon's menu → Quit, then open it again) to load the agents.");
+    if (!r.ok) throw new Error(`Couldn't load the agents (HTTP ${r.status}).`);
+    showAgents(await r.json());
+    if (agents.data.status.working) wait = 5_000;  // follow the decisions as they're made
+  } catch (e) {
+    $("#ag-status").textContent = e instanceof TypeError ? "Can't reach Stock Seasonality; trying again in a minute." : e.message;
+    agents.text = "";
+  }
+  clearTimeout(agents.timer);
+  agents.timer = setTimeout(() => { if (tab === "agents" && !simpleMode) loadAgents(); }, wait);  // showTab() starts it again
+}
+function showAgents(d) {
+  agents.data = d;
+  updated("agents", new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  const text = JSON.stringify(d);
+  if (text === agents.text) return;  // unchanged: leave the page, and any text selected in it, alone
+  agents.text = text;
+  renderAgents();
+}
+/** Return in % at "start" and then each day, on the given days (null where there's no value). */
+function agReturns(a, days) {
+  const by = Object.fromEntries(a.history.map((h) => [h.date, (h.value / a.start_cash - 1) * 100]));
+  return [0, ...days.map((x) => by[x] ?? null)];
+}
+function agSpark(a, bench) {
+  if (!a.history.length) return "";
+  const days = a.history.map((h) => h.date), mine = agReturns(a, days);
+  // the benchmark over the same days; it may have started earlier, so measure it from just before this agent's first day
+  let ref = null;
+  if (bench && a.id !== "benchmark") {
+    const before = bench.history.filter((h) => h.date < days[0]).at(-1)?.value ?? bench.start_cash;
+    const by = Object.fromEntries(bench.history.map((h) => [h.date, (h.value / before - 1) * 100]));
+    ref = [0, ...days.map((x) => by[x] ?? null)];
+  }
+  const all = [...mine, ...(ref || [])].filter(isNum), lo = Math.min(...all), span = Math.max(...all) - lo || 1;
+  const line = (v, color) => `<polyline fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${v.map((y, i) =>
+    (isNum(y) ? `${(i / (v.length - 1) * 112).toFixed(1)},${(31 - (y - lo) / span * 28).toFixed(1)}` : "")).filter(Boolean).join(" ")}"/>`;
+  return `<svg viewBox="0 0 112 34" preserveAspectRatio="none" aria-hidden="true">${ref ? line(ref, "var(--muted)") : ""}${line(mine, a.id === "benchmark" ? "var(--muted)" : "var(--accent)")}</svg>`;
+}
+function agOrder(o) {
+  const did = o.status !== "filled" ? `${o.action === "sell" ? "Sell" : "Buy"} ${esc(o.ticker)} refused` :
+    `${o.action === "sell" ? "Sold" : "Bought"} $${Math.round(o.usd).toLocaleString()} of <b>${esc(o.ticker)}</b>`;
+  return `<li>${did}${o.note ? ` (${esc(o.note)})` : ""}. ${esc(o.reason)}</li>`;
+}
+function agMore(a) {
+  const d = a.decisions[0], here = `${location.origin}/agents#${a.id}`;
+  const said = !d ? (a.active ? "No decision yet." : "No decision yet; it's paused.") : d.status === "done" ? esc(d.summary)
+    : d.status === "retry" ? `<span class="neg">No answer, trying again in 30 minutes: ${esc(d.note)}</span>` : `<span class="neg">Skipped the day: ${esc(d.note)}</span>`;
+  const past = agents.mode === "past" && agents.data.backtest;
+  return `<div class="pred-more"><div class="ag-dec">${d ? `<b>${past ? day(d.at.slice(0, 10)) : agDay(d.at)}</b> · ` : ""}${said}
+      ${d?.orders?.length ? `<ul>${d.orders.map(agOrder).join("")}</ul>` : ""}</div>
+    <table class="pred-cp" style="margin-top:6px"><tr><th>Holding</th><th>Value</th><th>Weight</th><th>Gain</th></tr>
+      ${a.positions.map((p) => `<tr><td title="${esc(p.name)}">${esc(p.ticker)}</td><td>${money(p.value)}</td><td>${p.weight.toFixed(0)}%</td><td class="${sgn(+p.gain_pct.toFixed(1))}">${agPct(p.gain_pct)}</td></tr>`).join("")}
+      <tr><td>Cash</td><td>${money(a.cash)}</td><td>${(a.cash / a.value * 100).toFixed(0)}%</td><td></td></tr></table>
+    <div class="actions"><button class="btn" data-open="${esc(here)}">All trades ↗</button>
+      ${a.id === "benchmark" || past ? "" : `<button class="btn" data-ag-act="${a.active ? "pause" : "resume"}" data-id="${esc(a.id)}">${a.active ? "Pause" : "Resume"}</button>`}</div></div>`;
+}
+function renderAgents() {
+  const d = agents.data, s = d.status, b = d.backtest;
+  // until the live agents have traded, the backtest is the more useful thing to show first
+  if (!agents.mode) agents.mode = b && !d.agents.some((a) => a.n_trades) ? "past" : "live";
+  const past = agents.mode === "past" && b, all = past ? b.agents : d.agents;
+  const on = all.filter((a) => a.started), off = past ? 0 : all.length - on.length;
+  $("#ag-mode").hidden = !b;
+  if (b) $("#ag-past").textContent = `Backtest: ${b.days} days`;
+  $$("[data-ag-mode]").forEach((x) => { x.classList.toggle("active", x.dataset.agMode === agents.mode); x.setAttribute("aria-pressed", x.dataset.agMode === agents.mode); });
+  const bench = on.find((a) => a.id === "benchmark");
+  const claude = s.claude_ready ? `Claude ${s.calls_today}/${s.daily_cap} today`
+    : `<span class="neg">${s.backend === "plan" ? "Claude Code isn't installed" : "no Claude API key"}</span>`;
+  $("#ag-status").innerHTML = past ? `<b>Simulated on past prices</b>, ${day(b.first)} to ${day(b.last)}, from $${b.cash.toLocaleString()} each. Claude decided ${b.claude_days} times per agent` : !s.enabled ? "The agents are off (AGENTS=off)." : [
+    s.working ? `<b>${esc(s.working)}…</b>` : on.length ? `Next decisions ${agDay(s.next_decision)}` : "Each agent gets its own virtual cash and trades US stocks at real prices. No real money",
+    claude].join(" · ") + (s.owner ? "" : `<br><span class="neg">Another running copy of the app is trading for them.</span>`)
+    + (s.last_error ? `<br><span class="neg">Last update failed: ${esc(s.last_error)}</span>` : "");
+  $("#ag-start").hidden = !off || !s.enabled;
+  $("#ag-go").textContent = on.length ? "Start the rest" : "Start all";
+  $("#ag-key").hidden = !on.length;
+  $("#ag-list").innerHTML = on.map((a) => {
+    const open = agents.open === a.id;
+    const vs = isNum(a.vs_benchmark) ? ` · <span class="${sgn(+a.vs_benchmark.toFixed(1))}">${agPct(a.vs_benchmark).replace("%", "")}</span> vs S&amp;P` : "";
+    return `<div class="pred ${open ? "open" : ""}"><div class="pred-sum" data-agent="${esc(a.id)}" role="button" tabindex="0" aria-expanded="${open}" title="${esc(a.about)}">
+        <div class="top"><span class="nm">${esc(a.name)}</span>${a.active ? "" : '<span class="badge">paused</span>'}${open ? '<span class="chev" aria-hidden="true">▾</span>' : ""}</div>
+        <div class="info" title="${money(a.value)}">$${Math.round(a.value).toLocaleString()} · <span class="${sgn(+a.return_pct.toFixed(1))}">${agPct(a.return_pct)}</span>${vs}</div>${open ? "" : agSpark(a, bench)}</div>
+      ${open ? agMore(a) : ""}</div>`;
+  }).join("");
+}
+function toggleAgent(id) {
+  agents.open = agents.open === id ? "" : id;
+  store.set("widgetAgent", agents.open);
+  renderAgents();
+  $(`[data-agent="${id}"]`)?.focus({ preventScroll: true });
+}
+async function changeAgents(path, body) {
+  $("#ag-msg").textContent = "";
+  try { showAgents(await postJSON(`/api/agents/${path}`, body)); setTimeout(loadAgents, 2000); }
+  catch (e) { $("#ag-msg").textContent = e.message; }
+}
+$("#ag-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (agents.data) changeAgents("start", { ids: agents.data.agents.filter((a) => !a.started).map((a) => a.id), cash: Number($("#ag-cash").value) });
+});
+$("#ag-mode").addEventListener("click", (e) => {
+  const x = e.target.closest("[data-ag-mode]");
+  if (x) { agents.mode = x.dataset.agMode; renderAgents(); }
+});
+$("#ag-list").addEventListener("click", (e) => {
+  const act = e.target.closest("[data-ag-act]"), card = e.target.closest("[data-agent]");
+  if (act) changeAgents(`${act.dataset.id}/${act.dataset.agAct}`, {});
+  else if (card) toggleAgent(card.dataset.agent);
+});
+$("#ag-list").addEventListener("keydown", (e) => {
+  const card = (e.key === "Enter" || e.key === " ") && e.target.closest("[data-agent]");
+  if (card) { e.preventDefault(); toggleAgent(card.dataset.agent); }
+});
+
 // ------------------------------------------------ tabs
 let tab = store.get("widgetTab", "activity");
 let simpleMode = store.get("widgetMode", "pro") === "simple";
 const SOURCES = { activity: "Yahoo most active / gainers / losers", hedge: "21 leveraged ETFs", picks: "Bullish-plan score ≥ 2",
-                  investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance news for the stocks on the other tabs",
+                  investors: "SEC EDGAR 13F-HR filings", news: "Yahoo Finance stories read by the local model, for the stocks on the other tabs",
                   ideas: "The background analyst: pick rules, SEC filings, balance sheet, analysts and news",
+                  agents: "Yahoo Finance prices; decisions by Claude or by rules. Simulated money",
                   live: "The channels' own live streams on YouTube, plus streams you add" };
 function showTab(t) {
   if (!SOURCES[t]) t = "activity";
@@ -1099,6 +1253,7 @@ function showTab(t) {
   renderDetail();
   if (t === "news") loadNews();
   if (t === "ideas") { loadIdeas(); loadPredictor(); }
+  if (t === "agents") loadAgents();
   if (t === "live" && !simpleMode) loadLive(); else stopLive();
 }
 $$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -1508,8 +1663,7 @@ $("#detail").addEventListener("click", (e) => {
   if (!b) return;
   const sym = b.dataset.news || b.dataset.filter;
   showTab("news");
-  if (news.items.some((it) => it.symbols.includes(sym))) { news.filter = sym; renderNews(); }
-  else searchNews(sym, true);  // not one of the tabs' stocks (e.g. an investor's holding): fetch its own headlines
+  openStock(sym);
 });
 
 async function paperBuy(ticker, quantity, btn) {
@@ -1895,10 +2049,11 @@ $("#pane-investors").addEventListener("click", (e) => {
   else scoreInvestor(b);
 });
 
-// ------------------------------------------------ news for every stock on the other tabs
-const NEWS_EVERY = 10 * 60_000;
+// ------------------------------------------------ the news desk (seasonality/newsdesk): stories read by the local model
+const NEWS_EVERY = 10 * 60_000, NEWS_READING = 30_000, NEWS_PLAIN = 60_000, DESK_WAIT = 90_000;
 const GROUPS = [["all", "All"], ["activity", "Activity"], ["hedge", "Overnight"], ["picks", "Picks"]];
-const news = { items: [], filter: "all", key: "", at: 0, timer: null };
+// rows: the feed for the stocks on the other tabs. search: the stock or question on screen, or null. run: which search is current.
+const news = { rows: [], items: [], plain: false, note: "", desk: null, filter: "all", key: "", at: 0, timer: null, search: null, run: 0 };
 
 function groupSymbols() {
   const g = {};
@@ -1910,28 +2065,65 @@ function newsSymbolsChanged() {
   clearTimeout(news.timer);
   news.timer = setTimeout(loadNews, 3000);  // the lists load one after another; wait for them to settle
 }
+const tagsHtml = (syms) => syms.map((s) => `<button class="tk" data-stock="${esc(s)}" title="Brief on ${esc(s)}">${esc(s)}</button>`).join("");
+const srcLink = (s, text) => (s.url ? `<a data-open="${esc(s.url)}" role="link" tabindex="0" title="${esc(s.title)}">${esc(text)}</a>` : `<span title="${esc(s.title)}">${esc(text)}</span>`);
+function itemHtml(it) {
+  return `<div class="news item ${esc(it.effect)}" data-url="${esc(it.url)}"><span class="t" title="${esc(it.facts.join(" "))}"><span class="arr">${ARR[it.effect] || "•"}</span>${esc(it.finding)}</span>
+    ${it.why ? `<div class="why">${esc(it.why)}</div>` : ""}
+    <div class="meta">${tagsHtml(it.tickers.slice(0, 4))}${it.type === "newsletter" ? `<span class="ltag">${esc(it.label)}</span>` : ""}${srcLink(it, it.publisher || "source")}${it.published ? ` · ${ago(it.published)}` : ""}${it.also.length ? ` · <span title="${esc(it.also.map((x) => `${x.publisher}: ${x.title}`).join("\n"))}">+${it.also.length} more</span>` : ""}${it.url ? `<button class="more" data-expand="${esc(it.url)}"
+      aria-expanded="${reading.open.has(it.url)}" title="Show the story here">${reading.open.has(it.url) ? "hide ▴" : "read ▾"}</button>` : ""}</div>
+    ${reading.open.has(it.url) ? articleHtml(it.url) : ""}</div>`;
+}
+function digestHtml(b) {
+  return `<div class="news broker ${esc(b.tone)}" title="${esc(b.actions.slice(0, 12).map((a) => a.title).join("\n"))}"><span class="t"><span class="arr">${ARR[b.tone] || "•"}</span>${esc(b.text)}</span>
+    <div class="meta">${tagsHtml([b.ticker])}<span class="btag">Brokers</span>${b.count} action${b.count === 1 ? "" : "s"} in two weeks · ${esc(b.source)} · ${ago(b.published)}</div></div>`;
+}
+const rowHtml = (r) => (r.type === "digest" ? digestHtml(r) : itemHtml(r));
+const waitingHtml = (n) => `<div class="msg">Reading ${n} new ${n === 1 ? "story" : "stories"}…</div>`;
+
 async function loadNews() {
   clearTimeout(news.timer);
   const syms = [...new Set(Object.values(groupSymbols()).flatMap((s) => [...s]))];
   const key = [...syms].sort().join(",");
+  // Plain mode looks again every minute (the server's headlines are cached), so the news desk is back soon after the model is.
+  const every = news.plain ? NEWS_PLAIN : news.desk?.counts.waiting ? NEWS_READING : NEWS_EVERY;
   const age = Date.now() - news.at;
-  if (!syms.length || (key === news.key && age < NEWS_EVERY)) {
-    news.timer = setTimeout(loadNews, syms.length ? NEWS_EVERY - age : 30_000);
+  if (!syms.length || (key === news.key && age < every)) {
+    news.timer = setTimeout(loadNews, syms.length ? every - age : 30_000);
     return;
   }
+  let next = NEWS_EVERY;
   try {
-    const d = await api(`/api/news?limit=80&brokers=1&newsletters=1&symbols=${encodeURIComponent(syms.join(","))}`);
-    Object.assign(news, { items: d.items, key, at: Date.now() });
+    const q = encodeURIComponent(syms.join(","));
+    const d = await api(`/api/newsdesk?symbols=${q}`);
+    const seen = new Set(d.letters.map((x) => x.id));
+    if (news.plain !== !d.status.ok) { news.filter = "all"; if (news.search?.plain) news.search = null; }
+    setNewsMode(d.status);
+    const rows = [...d.items.filter((x) => !seen.has(x.id)), ...d.letters, ...d.brokers.map((b) => ({ ...b, type: "digest", tickers: [b.ticker] }))];
+    if (news.plain) news.items = (await api(`/api/news?limit=80&brokers=1&newsletters=1&symbols=${q}`)).items;
+    rows.sort((x, y) => Date.parse(y.published) - Date.parse(x.published));
+    Object.assign(news, { rows, desk: d, key, at: Date.now() });
     renderNews();
     updated("news", d.updated);
+    next = news.plain ? NEWS_PLAIN : d.counts.waiting ? NEWS_READING : NEWS_EVERY;
   } catch (e) {
-    if (!news.items.length) { $("#news").className = "empty"; $("#news").textContent = `Unavailable (${e.message})`; }
+    if (!news.rows.length && !news.items.length && !news.search) { $("#news").className = "empty"; $("#news").textContent = `Unavailable (${e.message})`; }
   }
   clearTimeout(news.timer);
-  news.timer = setTimeout(loadNews, NEWS_EVERY);
+  news.timer = setTimeout(loadNews, next);
 }
-async function searchNews(q, isSymbol = false) {
-  const msg = $("#news-msg");
+
+// ---- Without the local model (Ollama not running, model missing, or NEWSDESK=off): the original news tab. Headlines with
+// broker actions and newsletters mixed in, and a search for one stock. news.items holds that feed.
+const plainNote = () => (news.note ? `<div class="msg">${esc(news.note)} Showing the plain headlines.</div>` : "");
+function setNewsMode(status) {
+  news.plain = !status.ok;
+  news.note = status.ok ? "" : status.note;
+  $("#news-q").placeholder = news.plain ? "News for a stock, currency or commodity" : "A stock, or a question about the news";
+  $("#news-search button").textContent = news.plain ? "Search" : "Ask";
+}
+async function plainSearch(q, isSymbol = false) {
+  const msg = $("#news-msg"), run = ++news.run;
   msg.textContent = `Looking up “${q}”…`;
   try {
     let sym = q.toUpperCase(), name = "";
@@ -1949,32 +2141,22 @@ async function searchNews(q, isSymbol = false) {
     const [n, f, b] = await Promise.all([api(`/api/news?limit=40&brokers=1&symbols=${encodeURIComponent(sym)}`),
                                          api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null),
                                          api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)]);
-    news.search = { sym, name, items: n.items, filings: f, brokers: b };
-    news.filter = "@search";
+    if (run !== news.run) return;
+    news.search = { plain: true, syms: [sym], sym, name, items: n.items, filings: f, brokers: b };
     msg.textContent = "";
     $("#news-q").value = "";
     renderNews();
     $("#pane-news").scrollTop = 0;
   } catch (e) { msg.textContent = e.message; }
 }
-$("#news-search").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const q = $("#news-q").value.trim();
-  if (q) searchNews(q);
-});
-$("#news-msg").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-nsym]");
-  if (b) searchNews(b.dataset.nsym, true);
-});
-
-function renderNews() {
+function renderPlain() {
   const groups = groupSymbols(), f = news.filter;
-  if (f === "@search" && news.search) {
+  if (news.search) {
     const x = news.search;
     $("#news-filters").innerHTML = GROUPS.map(([k, label]) => `<button data-filter="${k}">${label}</button>`).join("")
       + `<button data-filter="all" class="active" title="Back to the tabs' headlines">${esc(x.sym)} ✕</button>`;
     $("#news").className = "";
-    $("#news").innerHTML = `${x.name ? `<div class="d-sub">${esc(x.name)}</div>` : ""}`
+    $("#news").innerHTML = plainNote() + `${x.name ? `<div class="d-sub">${esc(x.name)}</div>` : ""}`
       + brokerViewHtml(x.brokers)
       + (x.items.length ? newsHtml(x.items) : `<div class="empty">No recent headlines for ${esc(x.sym)}.</div>`)
       + filingsHtml(x.filings) + (x.filings?.red_flags?.length ? fundamentalsHtml(x.filings) : "");
@@ -2003,12 +2185,134 @@ function renderNews() {
   if (!groups[f] && f !== "all" && f !== "@brokers" && !f.startsWith("@nl:")) chips.push(`<button data-filter="all" class="active" title="Show all">${esc(f)} ✕</button>`);
   $("#news-filters").innerHTML = chips.join("");
   $("#news").className = shown.length ? "" : "empty";
-  $("#news").innerHTML = shown.length ? newsHtml(shown) : !news.at ? "Loading headlines…"
-    : f.startsWith("@nl:") ? "No posts in the last 30 days (or the newsletter's feed couldn't be read)." : "No recent headlines for these stocks.";
+  $("#news").innerHTML = plainNote() + (shown.length ? newsHtml(shown) : !news.at ? "Loading headlines…"
+    : f.startsWith("@nl:") ? "No posts in the last 30 days (or the newsletter's feed couldn't be read)." : "No recent headlines for these stocks.");
+}
+
+// The search box: a stock opens its brief, a question is answered from what's stored.
+async function searchNews(q) {
+  const msg = $("#news-msg"), run = ++news.run;
+  msg.textContent = `Looking up “${q}”…`;
+  try {
+    setNewsMode(await api("/api/newsdesk/status"));
+    if (run !== news.run) return;
+    if (news.plain) return plainSearch(q);
+    const d = await api(`/api/newsdesk/find?q=${encodeURIComponent(q)}&on=${encodeURIComponent(news.search?.syms[0] || "")}`);
+    if (run !== news.run) return;
+    if (!d.question && !d.symbols.length) {
+      msg.innerHTML = d.alternatives.length ? `Which one? ${d.alternatives.slice(0, 5).map((a) => `<button type="button" class="alt" data-nsym="${esc(a.ticker)}" title="${esc(a.name)}">${esc(a.ticker)}</button>`).join("")}`
+        : `Nothing found for “${esc(q)}”. Try a ticker, “GBP to INR” or “gold”.`;
+      return;
+    }
+    $("#news-q").value = "";
+    runSearch(d.symbols.map((s) => s.ticker), d.symbols[0]?.name || "", d.question);
+  } catch (e) { if (run === news.run) msg.textContent = e.message; }
+}
+async function openStock(sym) {
+  const run = ++news.run;
+  try { setNewsMode(await api("/api/newsdesk/status")); } catch { /* the search below reports it */ }
+  if (run !== news.run) return;
+  if (!news.plain) return runSearch([sym], "", null);
+  if (news.items.some((it) => it.symbols.includes(sym))) { news.search = null; news.filter = sym; return renderNews(); }
+  return plainSearch(sym, true);
+}
+
+async function runSearch(syms, name, question) {
+  const run = ++news.run, x = { syms, name, question, desk: null, answer: null, error: "", filings: null, brokers: null };
+  const current = () => run === news.run;
+  news.search = x;
+  $("#news-msg").textContent = "";
+  renderNews();
+  $("#pane-news").scrollTop = 0;
+  if (!question) {
+    const s = encodeURIComponent(syms[0]);
+    api(`/api/filings/${s}`).then((f) => { x.filings = f; if (current()) renderNews(); }).catch(() => {});
+    api(`/api/brokers/${s}`).then((b) => { x.brokers = b; if (current()) renderNews(); }).catch(() => {});
+  }
+  try {
+    const until = Date.now() + DESK_WAIT;
+    for (const s of syms) {
+      for (;;) {      // the server reads this stock's stories first; show them as they come in
+        x.desk = await api(`/api/newsdesk/stock/${encodeURIComponent(s)}`);
+        if (!current()) return;
+        renderNews();
+        if (!x.desk.status.ok || !x.desk.counts.waiting || Date.now() > until) break;
+        await new Promise((r) => setTimeout(r, 3000));
+        if (!current()) return;
+      }
+    }
+    if (x.desk && !x.desk.status.ok) {      // the model went away meanwhile
+      setNewsMode(x.desk.status);
+      return plainSearch(syms[0], true);
+    } else {
+      x.writing = true;
+      if (current()) renderNews();
+      x.answer = await api("/api/newsdesk/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: syms, question: question || "", name }) });
+    }
+  } catch (e) { x.error = e.message; }
+  if (current()) renderNews();
+}
+function answerHtml(x) {
+  const a = x.answer, d = x.desk;
+  let body = "";
+  if (a) {
+    const by = new Map(a.sources.map((s) => [s.n, s]));
+    body = (x.question && !a.answered ? `<div class="sub">The stored news doesn't answer that${a.points.length ? ". The closest it has:" : "."}</div>` : !a.points.length ? `<div class="sub">Nothing worth reporting in the stored news.</div>` : "")
+      + (a.points.length ? `<ul>${a.points.map((p) => `<li>${esc(p.text)} <span class="cites">${p.sources.map((n) => by.get(n)).filter(Boolean).map((s) => srcLink(s, s.publisher || "source")).join(" · ")}</span></li>`).join("")}</ul>` : "");
+  } else if (x.error) body = `<div class="sub">${esc(x.error)}</div>`;
+  else body = `<div class="sub">${x.writing ? `Writing the ${x.question ? "answer" : "brief"}…` : d?.counts.waiting ? `Reading ${d.counts.waiting} new ${d.counts.waiting === 1 ? "story" : "stories"} first…` : "Fetching the latest…"}</div>`;
+  if (a && d?.counts.waiting) body += `<div class="sub">${d.counts.waiting} still being read; ask again in a minute to include ${d.counts.waiting === 1 ? "it" : "them"}.</div>`;
+  return `<div class="bview" aria-live="polite">${x.question ? `<div class="q">${esc(x.question)}</div>` : `<div class="head">In short</div>`}${body}</div>`;
+}
+function renderSearch(x) {
+  const d = x.desk;
+  $("#news-filters").innerHTML = GROUPS.map(([k, label]) => `<button data-filter="${k}">${label}</button>`).join("")
+    + `<button data-filter="all" class="active" title="Back to the feed">${esc(x.syms.join(", ") || "Question")} ✕</button>`;
+  $("#news").className = "";
+  let h = (x.name ? `<div class="d-sub">${esc(x.name)}</div>` : "") + answerHtml(x);
+  if (!x.question && d) {
+    h += d.items.map(itemHtml).join("") + (d.items.length || d.counts.waiting ? "" : `<div class="empty">${d.found || d.skipped.length ? "Nothing worth knowing in its recent stories." : `Yahoo Finance has no stories for ${esc(x.syms[0])}.`}</div>`);
+    if (d.skipped.length) h += `<details class="aside" ${$("#news .aside")?.open ? "open" : ""}><summary>${d.skipped.length} ${d.skipped.length === 1 ? "story" : "stories"} set aside</summary><ul>${d.skipped.map((s) => `<li>${srcLink(s, s.title)} <span class="sub">${esc(s.reason)}</span></li>`).join("")}</ul></details>`;
+    h += brokerViewHtml(x.brokers) + filingsHtml(x.filings) + (x.filings?.red_flags?.length ? fundamentalsHtml(x.filings) : "");
+  }
+  $("#news").innerHTML = h;
+}
+$("#news-search").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("#news-q").value.trim();
+  if (q) searchNews(q);
+});
+$("#news-msg").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-nsym]");
+  if (b) openStock(b.dataset.nsym);
+});
+
+function renderNews() {
+  if (news.plain || news.search?.plain) return renderPlain();
+  if (news.search) return renderSearch(news.search);
+  const fresh = news.rows.filter((it) => Date.now() - Date.parse(it.published) < 2 * 3600_000).length;
+  $("#n-news").textContent = fresh || "";
+  $("#n-news").title = fresh ? `${fresh} in the last 2 hours` : "";
+  const groups = groupSymbols(), f = news.filter;
+  const match = (it, k) => (k === "all" ? true : k === "@brokers" ? it.type === "digest" || it.kind === "analyst" : k === "@letters" ? it.type === "newsletter" : it.tickers.some((s) => groups[k]?.has(s)));
+  const chips = [...GROUPS, ["@brokers", "Brokers", "Rating and target changes: reported in the news, or adding up to something in two weeks of broker data"],
+                 ["@letters", "Burry", "Cassandra Unchained · Michael Burry: posts from the last 30 days"]];
+  $("#news-filters").innerHTML = chips.map(([k, label, tip]) =>
+    `<button data-filter="${k}" class="${f === k ? "active" : ""}" title="${esc(tip || "")}">${label} <span class="sub">${news.rows.filter((it) => match(it, k)).length}</span></button>`).join("");
+  const shown = news.rows.filter((it) => match(it, f)), d = news.desk;
+  const top = !d ? "" : d.counts.waiting ? waitingHtml(d.counts.waiting) : "";
+  $("#news").className = shown.length ? "" : "empty";
+  $("#news").innerHTML = top + (shown.length ? shown.map(rowHtml).join("") : !news.at ? "Loading the news…"
+    : f === "@letters" ? "No posts read in the last 30 days." : d?.counts.waiting ? "" : "Nothing worth knowing for these stocks right now.");
 }
 $("#pane-news").addEventListener("click", (e) => {
+  const t = e.target.closest("[data-stock], .tk[data-filter]");
+  if (t) return openStock(t.dataset.stock || t.dataset.filter);
   const b = e.target.closest("[data-filter]");
   if (!b) return;
+  news.run++;            // stops a search still waiting
+  news.search = null;
+  $("#news-msg").textContent = "";
   news.filter = b.dataset.filter;
   renderNews();
   $("#pane-news").scrollTop = 0;

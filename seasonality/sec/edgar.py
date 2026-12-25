@@ -102,13 +102,14 @@ def _ciks(f: CachedFetcher) -> dict[str, tuple[str, str]]:
 
 
 # ---------------------------------------------------------------- company fundamentals
-def _filings(submissions: dict, cik: str, days: int = FLAG_DAYS) -> list[dict]:
-    """Recent 8-Ks with their item numbers, newest first."""
+def _filings(submissions: dict, cik: str, days: int = FLAG_DAYS, asof: date | None = None) -> list[dict]:
+    """Recent 8-Ks with their item numbers, newest first. With `asof`, only those filed before that day."""
     rec = submissions.get("filings", {}).get("recent", {})
-    since = (date.today() - timedelta(days=days)).isoformat()
+    since = ((asof or date.today()) - timedelta(days=days)).isoformat()
+    before = asof.isoformat() if asof else "9999"
     out = []
     for i, form in enumerate(rec.get("form", [])):
-        if form not in ("8-K", "8-K/A") or rec["filingDate"][i] < since:
+        if form not in ("8-K", "8-K/A") or not since <= rec["filingDate"][i] < before:
             continue
         items = [x.strip() for x in (rec.get("items", [""] * (i + 1))[i] or "").split(",") if x.strip()]
         acc = rec["accessionNumber"][i]
@@ -119,8 +120,17 @@ def _filings(submissions: dict, cik: str, days: int = FLAG_DAYS) -> list[dict]:
     return out
 
 
-def fundamentals(symbol: str) -> dict:
+def _filed_before(companyfacts: dict, day: str) -> dict:
+    """Company facts as they stood before `day`: later filings, and the restated figures in them, left out."""
+    gaap = companyfacts.get("facts", {}).get("us-gaap", {})
+    return {**companyfacts, "facts": {"us-gaap": {
+        name: {**node, "units": {u: [x for x in xs if x.get("filed", "9999") < day] for u, xs in node.get("units", {}).items()}}
+        for name, node in gaap.items()}}}
+
+
+def fundamentals(symbol: str, asof: date | None = None) -> dict:
     """The latest quarter from the company's SEC filings, plus 8-K red flags from the last 120 days.
+    With `asof`, what the filings said before that day (for backtests).
 
     status: ok | no_contact | not_company | not_found | error. Never raises.
     """
@@ -136,9 +146,10 @@ def fundamentals(symbol: str) -> dict:
             return {"status": "not_found", "note": f"{symbol} doesn't file with the SEC (an ETF, fund or foreign listing)."}
         cik, name = hit
         sub = f.get_json(E.SUBMISSIONS % cik)
-        filings = _filings(sub, cik)
+        filings = _filings(sub, cik, asof=asof)
         try:
-            res = FX.analyse(f.get_json(FX.FACTS_URL % cik), quarters=5, name=name)
+            facts = f.get_json(FX.FACTS_URL % cik)
+            res = FX.analyse(_filed_before(facts, asof.isoformat()) if asof else facts, quarters=5, name=name)
         except (FX.FactsError, E.EdgarError) as e:
             res = {"rows": [], "ttm": {}, "error": str(e)}
         cur = res["rows"][0] if res["rows"] else {}

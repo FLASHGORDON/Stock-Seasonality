@@ -58,6 +58,7 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 | [Hot stocks and Overnight](docs/hot-stocks-and-overnight.md) | where today's volume is going, and the one-night leveraged ETF strategy |
 | [Ideas: the background analyst](docs/ideas.md) | keeps screening the market and presents a case when it finds an opportunity |
 | [Ideas: the intraday predictor](docs/predictor.md) | forecasts a stock's day before the open, tracks the live price against it, and learns from its errors |
+| [Agents](docs/agents.md) | strategies trading virtual money, run by Claude or by rules, measured against the S&P 500 |
 | [Desktop widget](docs/desktop-widget.md) | the always-on macOS widget and login setup |
 | [Mac app](docs/mac-app.md) | install, the menu-bar menu, building and signing the `.dmg` |
 | [Windows app](docs/windows.md) | download and install, run from source, the tray menu and widget, troubleshooting, building the zip |
