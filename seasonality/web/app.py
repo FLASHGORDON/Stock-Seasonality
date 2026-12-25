@@ -484,6 +484,80 @@ def news():
                           "items": N.news_for(symbols, limit, brokers, newsletters)}))
 
 
+# ---------------------------------------------------------------- the news desk: stories read by a local model
+def _symbols_arg(raw) -> list[str]:
+    symbols = [str(s).strip().upper() for s in raw if str(s).strip()]
+    bad = [s for s in symbols if not N.valid_symbol(s)]
+    if bad:
+        abort(400, f"Not a ticker symbol: {', '.join(bad[:3])}")
+    return list(dict.fromkeys(symbols))[:N.MAX_SYMBOLS]
+
+
+@app.get("/api/newsdesk")
+def newsdesk_feed():
+    """What's worth knowing about ?symbols=AAPL,MSFT: items the local model kept, and one broker line per stock."""
+    from seasonality.newsdesk import runner as ND
+    symbols = _symbols_arg(request.args.get("symbols", "").split(","))
+    return jsonify(clean({"updated": datetime.now().strftime("%H:%M:%S"), **ND.get().feed(symbols)}))
+
+
+@app.get("/api/newsdesk/stock/<symbol>")
+def newsdesk_stock(symbol: str):
+    """One stock's stored news. Asking moves its unread stories to the front; counts.waiting says how many are left."""
+    from seasonality.newsdesk import runner as ND
+    return jsonify(clean({"updated": datetime.now().strftime("%H:%M:%S"), **ND.get().ticker(_symbols_arg([symbol])[0])}))
+
+
+@app.get("/api/newsdesk/find")
+def newsdesk_find():
+    """What the search box was asked: {"question", "symbols", "alternatives"}. ?on=NVDA is the stock on screen, meant by
+    "why did it fall?"."""
+    from seasonality.newsdesk import answer as NA
+    from seasonality.newsdesk import llm, reader
+    q, on = request.args.get("q", "").strip()[:NA.MAX_QUESTION], request.args.get("on", "").strip().upper()
+    if not q:
+        abort(400, "Type a stock or a question")
+    if not NA.is_question(q):
+        match = U.lookup(q) if " " not in q or U.alias(q) else None
+        alts = [] if match else U.search(q)
+        # The best match is it when it's the only one, or a US listing with that name ("Rivian": RIVN, not RIVN.MX)
+        if alts and (len(alts) == 1 or ("." not in alts[0].ticker and q.lower() in alts[0].name.lower())):
+            match, alts = alts[0], []
+        return jsonify({"question": None, "symbols": [vars(match)] if match else [], "alternatives": [vars(c) for c in alts]})
+    found = NA.find_symbols(q, reader.listed())
+    if not found:
+        try:
+            name = NA.name_in(q)
+        except llm.LLMError:
+            name = ""
+        found = [c.ticker for c in U.search(name)[:1]] if name else []
+    if not found and N.valid_symbol(on):
+        found = [on]
+    names = reader.listed()
+    return jsonify({"question": q, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": []})
+
+
+@app.post("/api/newsdesk/ask")
+def newsdesk_ask():
+    """{"symbols": [...], "question": "..."} -> points with their sources. No question: the brief on that one stock.
+    No symbols: a question about everything stored."""
+    from seasonality.newsdesk import llm
+    from seasonality.newsdesk import runner as ND
+    body = _json_body()
+    if not isinstance(body, dict) or not isinstance(body.get("symbols", []), list) or not isinstance(body.get("question") or "", str):
+        abort(400, 'Send {"symbols": [...], "question": "..."}')
+    symbols, question = _symbols_arg(body.get("symbols", []))[:3], (body.get("question") or "").strip()
+    if not question and len(symbols) != 1:
+        abort(400, "Ask a question, or name one stock for its brief")
+    if not ND.enabled():
+        abort(422, "The news desk is turned off (NEWSDESK=off).")
+    try:
+        out = ND.get().answer(symbols, question) if question else ND.get().brief(symbols[0], str(body.get("name") or "")[:80])
+    except llm.LLMError as e:
+        abort(422, str(e))
+    return jsonify(clean(out))
+
+
 @app.get("/api/newsletters")
 def newsletters():
     """Investors' own latest posts (Michael Burry's Cassandra Unchained), newest first."""
@@ -921,14 +995,17 @@ def lan_ip() -> str:
 
 def start_background() -> None:
     """Work the server does on its own between requests: the background analyst (seasonality/analyst), the intraday
-    predictor, which locks each tracked stock's forecast before the open and scores it after the close, and the trading
-    agents (seasonality/agents), which each decide once per trading day."""
+    predictor, which locks each tracked stock's forecast before the open and scores it after the close, the trading
+    agents (seasonality/agents), which each decide once per trading day, and the news desk (seasonality/newsdesk), which
+    has the local model read new stories."""
     from seasonality.agents import runner as AG
     from seasonality.analyst import runner as AN
+    from seasonality.newsdesk import runner as ND
     from seasonality.predictor import tracker as PR
     AN.start()
     PR.start()
     AG.start()
+    ND.start()
 
 
 def serve(host: str = "0.0.0.0", port: int = 8050) -> None:

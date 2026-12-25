@@ -3,54 +3,89 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 import yfinance as yf
 
+from seasonality.analysis import seasonal as A
 from seasonality.market import news as N
-from seasonality.predictor.tracker import valid_ticker   # US-listed stocks only
+from seasonality.market.prices import fetch_prices
 
 log = logging.getLogger(__name__)
 
 BENCHMARK = "SPY"
-STYLE_N = 15       # favorable stocks per style shown to the agents
-SEC_N = 10         # of those, how many per style get their SEC numbers read
+TOP_N = 20         # best stocks of each strategy its agents can buy
+SEC_N = 10         # of those, how many get their SEC numbers read
+MIN_DAYS = 253     # a year of prices: the least momentum needs
+VOL_DAYS = 756     # three years, or as much as there is
 NEWS_N = 25
 
 
-def _tone(row: dict, style: str) -> str:
-    return row["tone"] if style == "strength" else row["dip"]["tone"]
+US_STOCK = re.compile(r"[A-Z]{1,5}(-[A-Z])?")   # NVDA, BRK-B; not BTC-USD, GC=F or a foreign listing like VOD.L
 
 
-def favorable(rows: list[dict], style: str, n: int = STYLE_N) -> list[dict]:
-    """The stocks a pick style calls Favorable, best first (the same order as the Stock picks tab)."""
+def universe(held: set[str]) -> list[str]:
+    """The pick candidates, your saved stocks and whatever the agents hold."""
     from seasonality.strategies import picks as P
-    key = P.sort_key if style == "strength" else P.dip_sort_key
-    return sorted([r for r in rows if _tone(r, style) == "good"], key=key, reverse=True)[:n]
+    return [t for t in P.candidates(P.my_tickers(), sorted(held)) if US_STOCK.fullmatch(t) and t != BENCHMARK]
+
+
+def metrics(ticker: str, name: str, p: pd.Series | None) -> dict | None:
+    """What the strategies rank on, from a price series whose last value is the latest price. Percentages, except price."""
+    p = p.dropna() if p is not None else None
+    if p is None or len(p) < MIN_DAYS:
+        return None
+    state = A.current_state(p)
+    return {"ticker": ticker, "name": name, "price": float(p.iloc[-1]),
+            "mom_12_1": (p.iloc[-22] / p.iloc[-253] - 1) * 100,   # the past year, leaving out the last month
+            "vol_3y": np.log(p).diff().iloc[-VOL_DAYS:].std() * math.sqrt(252) * 100,
+            "ret_1m": state["ret_1m"], "ret_ytd": state["ret_ytd"], "off_3m_high": state["off_3m_high"],
+            "rsi14": state["rsi14"], "vs_200d": (p.iloc[-1] / state["ma200"] - 1) * 100, "fundamentals": None}
+
+
+def ranked(rows: list[dict], style: str, n: int = TOP_N) -> list[dict]:
+    """The stocks a strategy buys, best first.
+
+    momentum: the highest 12-1 month return, if positive (Jegadeesh and Titman 1993).
+    lowvol: the less volatile half of the list, by 12-1 month return (the Conservative Formula of Blitz and van Vliet
+    2018, without its third measure, net payout yield)."""
+    if style == "lowvol":
+        calm = sorted(rows, key=lambda r: r["vol_3y"])[:len(rows) // 2]
+        return sorted(calm, key=lambda r: r["mom_12_1"], reverse=True)[:n]
+    return sorted([r for r in rows if r["mom_12_1"] > 0], key=lambda r: r["mom_12_1"], reverse=True)[:n]
+
+
+STYLES = ("momentum", "lowvol")
+
+
+def names_for(tickers: list[str]) -> dict[str, str]:
+    from seasonality.market import universe as U
+    known = U.all_known()
+    return {t: known.get(t, (None,))[0] or t for t in tickers}
 
 
 def gather(held: set[str]) -> dict:
-    """Score the pick candidates, your saved stocks and everything the agents hold, then add SEC numbers and news."""
+    """Measure the large caps, your saved stocks and everything the agents hold, then add SEC numbers and news."""
     from seasonality.sec import edgar as SD
-    from seasonality.strategies import picks as P
 
-    tickers = [t for t in P.candidates(P.my_tickers(), sorted(held)) if valid_ticker(t) and t != BENCHMARK]
-    rows = P.score_list([*tickers, BENCHMARK])
+    tickers = [*universe(held), BENCHMARK]
+    prices, names = fetch_prices(tickers, 5), names_for(tickers)
+    rows = [r for t in prices.columns if (r := metrics(t, names[t], prices[t]))]
     market = next((r for r in rows if r["ticker"] == BENCHMARK), None)
     rows = [r for r in rows if r["ticker"] != BENCHMARK]
     if not rows:
         raise ValueError("Couldn't get prices from Yahoo Finance")
-    shown = {s: favorable(rows, s) for s in P.STYLES}
-    close = {r["ticker"]: r for s in shown.values() for r in s[:SEC_N]} | {r["ticker"]: r for r in rows if r["ticker"] in held}
+    close = {r["ticker"]: r for s in STYLES for r in ranked(rows, s, SEC_N)} | {r["ticker"]: r for r in rows if r["ticker"] in held}
 
     def fund(r: dict) -> None:
-        if r.get("fundamentals") is None:
-            try:
-                r["fundamentals"] = SD.fundamentals(r["ticker"])
-            except Exception as e:  # the filings are extra evidence; decide without them
-                log.warning("Agents: SEC data for %s failed: %s", r["ticker"], e)
+        try:
+            r["fundamentals"] = SD.fundamentals(r["ticker"])
+        except Exception as e:  # the filings are extra evidence; decide without them
+            log.warning("Agents: SEC data for %s failed: %s", r["ticker"], e)
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(fund, close.values()))
     try:

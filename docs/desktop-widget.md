@@ -48,8 +48,8 @@ It has eight tabs, and it remembers the last one you opened:
 - **Picks:** search (stocks, currencies, commodities), your saved stocks, and the favorable picks in either style.
   The detail panel shows each check, the SEC numbers and red flags, and a **Paper buy** button.
 - **Investors:** search a fund, see its 13F holdings and changes, and score them with your rules.
-- **News:** headlines for the stocks on the other tabs, plus a search for anything else, with SEC filings. Broker
-  actions and [Michael Burry's Substack posts](investors-and-news.md) are mixed in, each with its own filter.
+- **News:** what happened to the stocks on the other tabs, [read by a local model](investors-and-news.md) with links to the
+  sources, plus a box that takes a stock or a question. Brokers and Michael Burry's posts each have their own filter.
 - **Ideas:** at the top, the [intraday predictor](predictor.md): each tracked stock's live price against the forecast
   locked before the open, with a mini chart; click one to expand a large chart and its details. Track a stock from the box under it. Below, the cases the
   [background analyst](ideas.md) has open. Click one to expand the case for and against, what

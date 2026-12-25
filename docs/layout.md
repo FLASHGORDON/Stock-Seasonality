@@ -22,6 +22,11 @@ seasonality/
               market.py         what the agents see (scored stocks, SEC, headlines) and the quotes orders fill at
               brain.py          who decides: Claude (Claude Code on your plan, or an API key) or plain rules
               store.py, runner.py   cache/agents.json; the loop: one decision per agent per trading day
+  newsdesk/   reader.py, check.py   the local model reads one story: what happened, to whom, worth knowing? + number check
+              digest.py         two weeks of broker actions -> one line per stock (rules)
+              answer.py         briefs and answers from stored items, every sentence with its sources
+              llm.py            Ollama client: JSON answers, your questions ahead of background reading
+              store.py, runner.py   cache/news.db; the background loop
   config/     paths.py          where cache/, reports/ and .env live (source tree, or the app's folder: ~/Library/Application
                                 Support on macOS, %APPDATA% on Windows)
               settings.py       API keys and SEC contact in .env, behind the Settings page

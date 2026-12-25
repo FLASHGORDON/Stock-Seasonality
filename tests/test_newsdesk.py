@@ -1,0 +1,309 @@
+"""The news desk: what the reader keeps, the number check, broker digests, storage, answers and the API (offline: the
+model's answers are given)."""
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from seasonality.newsdesk import answer as A
+from seasonality.newsdesk import digest as D
+from seasonality.newsdesk import llm, runner
+from seasonality.newsdesk import reader as R
+from seasonality.newsdesk.check import unsupported
+from seasonality.newsdesk.store import Store
+
+KNOWN = {"NVDA": "NVIDIA Corp", "AMD": "ADVANCED MICRO DEVICES INC", "AAPL": "Apple Inc.", "DAL": "DELTA AIR LINES, INC."}
+TEXT = ("Nvidia said on Tuesday it will buy the chip designer Example Labs for $1.5 billion in cash, its second purchase this year. "
+        "The deal should close in March, the company said, and adds 1,200 engineers to its data-center business.")
+GOOD = {"kind": "deal", "event_date": "2026-12-22", "finding": "Nvidia agreed to buy Example Labs for $1.5 billion in cash.",
+        "facts": ["The deal adds 1,200 engineers."], "tickers": ["NVDA"], "effect": "good", "matters": "high",
+        "why": "Expands its data-center business.", "same_as": 0}
+
+
+def ago(hours: float) -> str:
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+
+def item(id_="s1", symbols=("NVDA",), hours=1.0, **kw):
+    return {"id": id_, "title": "This stock might soar next quarter", "summary": "", "publisher": "Example Wire", "url": f"https://x.example/{id_}",
+            "published": ago(hours), "symbols": list(symbols), **kw}
+
+
+def story(**kw):
+    return {**item(), "published": "2026-12-23T12:00:00Z", "feeds": ["NVDA"], "type": "story", **kw}
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """Give the model's next answers; returns the prompts it was sent."""
+    sent, answers = [], []
+
+    def ask(system, user, schema, max_tokens=700, urgent=False):
+        sent.append(user)
+        a = answers.pop(0) if len(answers) > 1 else answers[0]
+        if isinstance(a, Exception):
+            raise a
+        return a
+    monkeypatch.setattr(llm, "ask", ask)
+    monkeypatch.setattr(llm, "status", lambda: {"ok": True, "model": "test", "note": None})
+    monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": TEXT})
+    monkeypatch.setattr(R, "listed", lambda: KNOWN)
+    monkeypatch.setattr(R, "reported_on", lambda t: None)
+
+    def use(*a):
+        answers[:] = a
+        return sent
+    return use
+
+
+@pytest.fixture
+def desk(tmp_path, monkeypatch, model):
+    monkeypatch.setattr(runner.N, "ticker_news", lambda s: [])
+    monkeypatch.setattr(runner.N, "_newsletters", lambda syms: [])
+    monkeypatch.setattr(D.B, "feed_items", lambda s, days=14: [])
+    monkeypatch.setattr(A, "_company", lambda s: [])
+    return runner.Desk(Store(tmp_path / "news.db"))
+
+
+# ---------------------------------------------------------------- checks
+def test_numbers_must_be_in_the_source():
+    assert not unsupported("bought for $1.5 billion, its 2nd deal", TEXT)          # "second" counts as 2
+    assert not unsupported("Revenue was $35.1 billion, up 12%", "revenue of $35,082 million rose 12.04%")
+    assert unsupported("bought for $1.6 billion", TEXT) == [1.6]
+    assert unsupported("up 13%", "rose 12.04%") == [13]
+
+
+def test_companies_must_be_named_in_the_article():
+    assert R.about(["NVDA", "AAPL", "ZZZZ"], ["AAPL"], TEXT, KNOWN) == ["NVDA"]    # Apple's feed, but not about Apple
+    assert R.about(["$nvda", "GC=F"], ["GC=F"], TEXT, KNOWN) == ["NVDA", "GC=F"]
+    assert R.about(["AMD"], [], "Advanced Micro Devices rose", KNOWN) == ["AMD"]
+    assert R.about(["AMD"], [], "Advanced materials rose", KNOWN) == []
+
+
+# ---------------------------------------------------------------- reader
+def test_keeps_a_real_event(model):
+    model(GOOD)
+    v = R.read(story(), [], KNOWN)
+    assert v["state"] == "kept" and v["tickers"] == ["NVDA"] and v["facts"] == ["The deal adds 1,200 engineers."]
+
+
+@pytest.mark.parametrize("change, reason", [
+    ({"kind": "prediction"}, "might happen"),
+    ({"event_date": "2026-11-19"}, "old news"),
+    ({"kind": "earnings", "event_date": "unknown"}, "old news"),
+    ({"matters": "low"}, "matters"),
+    ({"tickers": ["AAPL"]}, "not about"),
+    ({"finding": "Nvidia agreed to buy Example Labs for $9 billion."}, "figures"),
+    ({"kind": "analyst", "finding": "24/7 Wall St. upgraded Nvidia to Buy."}, "website"),
+])
+def test_sets_aside(model, monkeypatch, change, reason):
+    model({**GOOD, **change})
+    if "24/7" in change.get("finding", ""):
+        monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": TEXT + " 24/7 Wall St. rates it Buy."})
+    v = R.read(story(), [], KNOWN)
+    assert v["state"] == "skipped" and reason in v["reason"]
+
+
+def test_quoted_earnings_are_old_unless_just_filed(model, monkeypatch):
+    model({**GOOD, "kind": "earnings", "event_date": "2026-12-23"})     # the model gives the article's own date
+    monkeypatch.setattr(R, "reported_on", lambda t: "2026-11-19")
+    assert R.read(story(), [], KNOWN)["reason"] == "repeats old news"
+    monkeypatch.setattr(R, "reported_on", lambda t: "2026-12-22")
+    assert R.read(story(), [], KNOWN)["state"] == "kept"
+
+
+def test_unreadable_page_without_a_summary_never_reaches_the_model(model, monkeypatch):
+    sent = model(GOOD)
+    monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "unavailable"})
+    v = R.read(story(), [], KNOWN)
+    assert v["state"] == "skipped" and "only a headline" in v["reason"] and not sent
+
+
+def test_a_websites_own_target_is_not_broker_news(model, monkeypatch):
+    model({**GOOD, "kind": "analyst", "finding": "Analysts raised the Nvidia price target to $128.", "effect": "bad"})
+    monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": TEXT + " Our 24/7 Wall St. price target for Nvidia is $128."})
+    assert "website" in R.read(story(), [], KNOWN)["reason"]
+    monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": TEXT + " Baird raised its price target to $128."})
+    v = R.read(story(), [], KNOWN)
+    assert v["state"] == "kept" and v["effect"] == "good"      # a raised target, whatever the model called it
+
+
+def test_newsletter_views_are_kept(model):
+    model({**GOOD, "kind": "opinion", "matters": "low", "tickers": []})
+    v = R.read(story(type="newsletter", feeds=["CRWD"]), [], KNOWN)
+    assert v["state"] == "kept" and v["tickers"] == ["CRWD"]
+
+
+# ---------------------------------------------------------------- broker digest
+def action(kind, firm, target=None, prior=None, to="Buy", frm="Hold", hours=5):
+    return {"kind": kind, "firm": firm, "to_grade": to, "from_grade": frm, "target": target, "prior_target": prior, "tone": "neutral",
+            "title": firm, "target_change_pct": (target / prior - 1) * 100 if target and prior else None, "published": ago(hours)}
+
+
+def test_digest_rolls_up_what_matters():
+    d = D.summarize("NVDA", [action("downgrade", "Alpha", 150, 200, "Hold", "Buy"), action("target_down", "Beta", 180, 200), action("target_down", "Gamma", 190, 200)])
+    assert d["tone"] == "bad" and d["count"] == 3
+    assert d["text"] == ("Alpha downgraded it to Hold from Buy; price targets: 3 cut, now $150 to $190; biggest move Alpha, -25% to $150.")
+
+
+def test_digest_ignores_routine_actions():
+    assert D.summarize("NVDA", []) is None
+    assert D.summarize("NVDA", [action("reiterate", "Alpha", 200, 200), action("initiation", "Beta", 210)]) is None
+    assert D.summarize("NVDA", [action("target_up", "Alpha", 205, 200), action("target_down", "Beta", 195, 200)]) is None
+    assert "cut its target" in D.summarize("NVDA", [action("target_down", "Alpha", 160, 200)])["text"]
+
+
+# ---------------------------------------------------------------- store and loop
+def test_reads_searched_stock_first_then_newest(desk):
+    s = desk.store
+    s.add([item("old-amd", ["AMD"], 9), item("new", ["NVDA"], 1), item("mid", ["NVDA"], 2)])
+    s.watch(["NVDA"])
+    s.watch(["AMD"], urgent=True)
+    assert [s.claim()["id"] for _ in range(3)] == ["old-amd", "new", "mid"]
+    assert s.claim() is None                                             # all being read
+
+
+def test_story_left_half_read_is_read_after_a_restart(desk):
+    desk.store.add([item()])
+    assert desk.store.claim() and desk.store.claim() is None
+    Store(desk.store.path).reclaim()
+    assert desk.store.claim()["id"] == "s1"
+
+
+def test_story_is_stored_under_its_stock_and_read_once(desk, model):
+    sent = model(GOOD)
+    desk.store.add([item(symbols=["AAPL", "NVDA"])])
+    assert desk.store.add([item(symbols=["AMD"])]) == 0                  # the same story in another feed
+    assert desk.read_next() and not desk.read_next() and len(sent) == 1
+    assert [i["finding"] for i in desk.store.kept(["NVDA"], 7)] == [GOOD["finding"]]
+    assert desk.store.kept(["AAPL"], 7) == [] and desk.store.kept([], 7) == []
+    assert desk.store.counts(["AMD"]) == {"waiting": 0, "kept": 1, "skipped": 0}
+
+
+def test_any_ticker_can_be_searched(desk, model, monkeypatch):
+    """Not on any list, foreign, and last in the news weeks ago."""
+    sent = model({**GOOD, "tickers": ["TCS"], "finding": "Tata Consultancy won a contract."})
+    monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": "Tata Consultancy Services said on Tuesday it won a large contract from a bank."})
+    monkeypatch.setattr(runner.N, "company_info", lambda s: {"name": "Tata Consultancy Services Limited"})
+    monkeypatch.setattr(runner.N, "ticker_news", lambda s: [item(f"t{n}", ["TCS.NS"], hours=24 * (20 + n)) for n in range(8)])
+    d = desk.ticker("TCS.NS")
+    assert d["counts"]["waiting"] == runner.QUIET_STORIES and d["found"] == 8
+    desk.store.drop_queued(time.time() - 7 * 86400)         # the background's clean-up leaves them alone
+    while desk.read_next():
+        pass
+    d = desk.ticker("TCS.NS")
+    assert len(sent) == 5 and len(d["items"]) == 5 and d["items"][0]["tickers"] == ["TCS.NS"]
+
+
+def test_busy_stock_reads_only_the_last_week():
+    assert len(runner.Desk.worth_reading([item(str(n), hours=30 * n) for n in range(10)])) == 6
+
+
+def test_second_report_joins_the_first(desk, model):
+    model(GOOD, {**GOOD, "same_as": 1})
+    desk.store.add([item("a", hours=5)])
+    desk.read_next()
+    desk.store.add([item("b", hours=1)])
+    desk.read_next()
+    [i] = desk.store.kept(["NVDA"], 7)
+    assert i["id"] == "a" and [x["url"] for x in i["also"]] == ["https://x.example/b"]
+
+
+def test_ollama_down_keeps_the_story_and_bad_answers_give_up(desk, model):
+    desk.store.add([item()])
+    model(llm.LLMError("Ollama isn't running", down=True))
+    for _ in range(5):
+        with pytest.raises(llm.LLMError):
+            desk.read_next()
+    assert desk.store.counts()["waiting"] == 1
+    model(llm.LLMError("cut off"))
+    for _ in range(3):
+        with pytest.raises(llm.LLMError):
+            desk.read_next()
+    assert desk.store.counts() == {"waiting": 0, "kept": 0, "skipped": 1}
+
+
+def test_people_go_ahead_of_background_reading():
+    g, order = llm._Gate(), []
+    g.enter(False)
+
+    def call(name, urgent):
+        g.enter(urgent)
+        order.append(name)
+        g.leave()
+    threads = []
+    for args in (("background", False), ("person", True)):
+        threads.append(threading.Thread(target=call, args=args))
+        threads[-1].start()
+        time.sleep(0.05)
+    g.leave()
+    for t in threads:
+        t.join(2)
+    assert order == ["person", "background"]
+
+
+# ---------------------------------------------------------------- answers
+SRCS = [{"n": 1, "kind": "story", "title": "T", "publisher": "Wire", "url": "https://x.example/1", "published": "2026-12-22", "text": "Bought Example Labs for $1.5 billion."},
+        {"n": 2, "kind": "brokers", "title": "B", "publisher": "Yahoo", "url": None, "published": "2026-12-23", "text": "3 targets cut."}]
+
+
+def test_answer_drops_sentences_without_support(model):
+    model({"answered": True, "points": [{"text": "It bought Example Labs for $1.5 billion [1].", "sources": [1]},
+                                        {"text": "It bought Example Labs for $1.5 billion.", "sources": [2]},   # figure not in that source
+                                        {"text": "The shares will rise.", "sources": []}, {"text": "More.", "sources": [9]}]})
+    a = A.write(SRCS, "NVDA", "what did it buy?")
+    assert a["points"] == [{"text": "It bought Example Labs for $1.5 billion.", "sources": [1]}] and a["dropped"] == 3
+    assert [s["url"] for s in a["sources"]] == ["https://x.example/1"] and a["answered"]
+
+
+def test_no_sources_no_model_call(model):
+    sent = model({"answered": True, "points": []})
+    assert A.write([], "NVDA")["answered"] is False and not sent
+
+
+def test_brief_is_reused_until_news_changes(desk, model):
+    sent = model(GOOD)
+    desk.store.add([item("a")])
+    desk.read_next()
+    model({"answered": True, "points": [{"text": "It bought Example Labs.", "sources": [1]}]})
+    desk.brief("NVDA")
+    desk.brief("NVDA")
+    assert len(sent) == 2
+    model(GOOD)
+    desk.store.add([item("b")])
+    desk.read_next()
+    model({"answered": True, "points": [{"text": "It bought Example Labs.", "sources": [1]}]})
+    desk.brief("NVDA")
+    assert len(sent) == 4
+
+
+def test_what_the_search_box_was_asked():
+    assert A.is_question("why is nvidia falling") and A.is_question("NVDA news?") and not A.is_question("GBP to INR")
+    assert not A.is_question("Berkshire Hathaway")
+    assert A.find_symbols("why is Nvidia falling?", KNOWN) == ["NVDA"]
+    assert A.find_symbols("Is AMD ahead of $dal on AI?", {**KNOWN, "AI": "C3"}) == ["DAL", "AMD"]
+    assert A.find_symbols("what happened to gold today", KNOWN) == ["GC=F"]
+    assert A.find_symbols("what happened today", KNOWN) == []
+
+
+# ---------------------------------------------------------------- API
+def test_api(desk, model, monkeypatch):
+    from seasonality.web.app import app
+    monkeypatch.setattr(runner, "_desk", desk)
+    model(GOOD)
+    desk.store.add([item()])
+    desk.read_next()
+    c = app.test_client()
+    d = c.get("/api/newsdesk?symbols=NVDA").get_json()
+    assert d["status"]["ok"] and d["items"][0]["tickers"] == ["NVDA"] and d["counts"]["waiting"] == 0
+    assert c.get("/api/newsdesk/stock/NVDA").get_json()["items"][0]["url"] == "https://x.example/s1"
+    assert c.get("/api/newsdesk?symbols=not a ticker").status_code == 400
+    assert c.get("/api/newsdesk/find?q=why is Nvidia falling?").get_json()["symbols"][0]["ticker"] == "NVDA"
+    model({"answered": True, "points": [{"text": "It bought Example Labs.", "sources": [1]}]})
+    assert c.post("/api/newsdesk/ask", json={"symbols": ["NVDA"], "question": "what did it buy?"}).get_json()["points"]
+    assert c.post("/api/newsdesk/ask", json={"symbols": []}).status_code == 400
+    assert c.post("/api/newsdesk/ask", data="x").status_code == 415
+    model(llm.LLMError("Ollama isn't running", down=True))
+    r = c.post("/api/newsdesk/ask", json={"symbols": ["NVDA"], "question": "why?"})
+    assert r.status_code == 422 and "Ollama" in r.get_json()["error"]

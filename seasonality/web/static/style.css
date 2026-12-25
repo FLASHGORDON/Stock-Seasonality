@@ -190,6 +190,19 @@ input:focus, select:focus, button:focus-visible { outline: 2px solid var(--s1); 
 .chart-box.tall { height: 380px; }
 .chart-box.short { height: 220px; }
 .legend-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+/* News desk (News tab): brief or answer with sources, then the stored items */
+.desk-status { font-size: 13px; color: var(--ink-2); margin: 10px 0; }
+.desk-status.warn { border-left: 3px solid var(--warning); padding-left: 10px; }
+.desk-points { margin: 12px 0; font-size: 15px; line-height: 1.55; max-width: 75ch; }
+.cites { font-size: 12px; color: var(--muted); white-space: normal; }
+.cites a, .desk-item .small a { color: var(--s1); }
+.desk-list { list-style: none; padding: 0; margin: 8px 0 0; }
+.desk-item { padding: 10px 0; border-top: 1px solid var(--border); max-width: 80ch; }
+.desk-item .arrow { display: inline-block; width: 1em; }
+.desk-item.good .arrow { color: var(--good); } .desk-item.bad .arrow { color: var(--critical); }
+.desk-facts { margin: 4px 0; padding-left: 32px; color: var(--ink-2); font-size: 13px; }
+.desk-skipped { margin-top: 12px; font-size: 13px; } .desk-skipped summary { cursor: pointer; color: var(--ink-2); }
+.desk-skipped li { margin: 4px 0; }
 /* What brokers are saying (News tab) */
 .brokers { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .brokers .result-head { align-items: center; gap: 10px; justify-content: flex-start; }

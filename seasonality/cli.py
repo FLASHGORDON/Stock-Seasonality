@@ -295,6 +295,20 @@ def interactive(years: int) -> int:
             return 0
 
 
+def cmd_agents_backtest(days: int, decisions: int, cash: float, assume_yes: bool) -> int:
+    from seasonality.agents import backtest as BT
+    calls = 3 * decisions
+    print(f"Replays the last {days} trading days with ${cash:,.0f} per agent. Claude is asked up to {calls + BT.SPARE_CALLS} times.")
+    if not assume_yes and input("Go ahead? [y/N] ").strip().lower() not in ("y", "yes"):
+        return 0
+    out = BT.run(days, decisions, cash, say=print)
+    print(f"\n{out['first']} to {out['last']}, {out['calls']} Claude requests")
+    print(f"{'Agent':28}{'Value':>12}{'Gain':>11}{'Return':>9}{'Trades':>8}")
+    for name, value, n in BT.table(out):
+        print(f"{name:28}{value:>12,.2f}{value - cash:>+11,.2f}{(value / cash - 1) * 100:>+8.2f}%{n:>8}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     from seasonality.config.settings import load_dotenv
 
@@ -326,6 +340,12 @@ def main(argv: list[str] | None = None) -> int:
     h.add_argument("--sell-due", action="store_true", help="paper-sell overnight positions bought on an earlier day")
     h.add_argument("--execute", action="store_true", help="sell what's due, then paper-buy tonight's picks")
     h.add_argument("-y", "--yes", action="store_true", help="don't ask before placing paper orders")
+    b = sub.add_parser("agents-backtest", help="replay the trading agents over recent days (asks Claude a few times)")
+    b.add_argument("--days", type=int, default=30, choices=range(5, 61), metavar="5-60", help="trading days (default 30)")
+    b.add_argument("--decisions", type=int, default=6, choices=range(1, 13), metavar="1-12",
+                   help="times each of the three Claude agents decides, evenly spread (default 6)")
+    b.add_argument("--cash", type=float, default=10_000, help="virtual $ per agent (default 10000)")
+    b.add_argument("-y", "--yes", action="store_true", help="don't ask before spending Claude requests")
     sub.add_parser("paper-check", help="test the Trading 212 Practice API key (no orders placed)")
     sub.add_parser("universe", help="list built-in tickers")
     w = sub.add_parser("serve", help="start the browser dashboard")
@@ -348,6 +368,8 @@ def main(argv: list[str] | None = None) -> int:
                          "dip" if args.dip else "strength")
     if args.cmd in ("overnight", "hedge"):
         return cmd_hedge(args.budget, args.picks, args.buy, args.sell_due, args.yes, args.execute)
+    if args.cmd == "agents-backtest":
+        return cmd_agents_backtest(args.days, args.decisions, args.cash, args.yes)
     if args.cmd == "paper-check":
         return cmd_paper_check()
     if args.cmd == "universe":

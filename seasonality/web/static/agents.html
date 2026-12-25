@@ -69,6 +69,9 @@
       </form>
     </section>
     <p class="err" id="msg" role="alert" hidden></p>
+    <section class="card" id="mode-card" hidden><div class="head"><div class="segmented" role="group" aria-label="Which results">
+      <button type="button" data-style="" data-mode="live">Live</button><button type="button" data-style="" data-mode="past" id="mode-past">Backtest</button></div>
+      <p class="fine" id="mode-note" style="flex:1 1 380px"></p></div></section>
     <section class="card" id="chart-card" hidden>
       <h2>Return since the start</h2>
       <p class="fine">Change in each agent's value. Solid: Claude decides. Dashed: rules only. Gray: the S&amp;P 500 benchmark.</p>
@@ -94,11 +97,14 @@
     const when = (iso) => new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
     const modelName = (m) => { const x = /(haiku|sonnet|opus|fable)(?:-(\d+)-(\d+))?/.exec(m || ""); return x ? `Claude ${x[1][0].toUpperCase()}${x[1].slice(1)}${x[2] ? ` ${x[2]}.${x[3]}` : ""}` : m || "Claude"; };
     // The color says which strategy, solid or dashed says who decides
-    const LINE = { "strength-claude": ["--s1", false], "strength-rules": ["--s1", true], "dip-claude": ["--s2", false],
-                   "dip-rules": ["--s2", true], claude: ["--s3", false], benchmark: ["--muted", false] };
+    const LINE = { "momentum-claude": ["--s1", false], "momentum-rules": ["--s1", true], "lowvol-claude": ["--s2", false],
+                   "lowvol-rules": ["--s2", true], claude: ["--s3", false], benchmark: ["--muted", false] };
 
-    let data = null, chart = null, sel = location.hash.slice(1) || "claude", armed = null, last = "";
-    const key = (id) => `<i class="key ${LINE[id][1] ? "dash" : ""}" style="border-color:var(${LINE[id][0]})"></i>`;
+    const line = (id) => LINE[id] || ["--muted", false];   // an agent this page doesn't know: the app needs a restart
+    let data = null, mode = null, chart = null, sel = location.hash.slice(1) || "claude", armed = null, last = "";
+    const past = () => mode === "past" && data.backtest;
+    const shown = () => (past() ? data.backtest.agents : data.agents);   // the agents the page is showing
+    const key = (id) => `<i class="key ${line(id)[1] ? "dash" : ""}" style="border-color:var(${line(id)[0]})"></i>`;
 
     function renderStatus() {
       const s = data.status;
@@ -116,11 +122,24 @@
       $("#backend").onchange = (e) => post("backend", { backend: e.target.value });
     }
 
+    function renderMode() {
+      const b = data.backtest;
+      // until the live agents have traded, the backtest is the more useful thing to open on
+      if (!mode) mode = b && !data.agents.some((a) => a.n_trades) ? "past" : "live";
+      $("#mode-card").hidden = !b;
+      if (!b) return;
+      document.querySelectorAll("[data-mode]").forEach((x) => { x.classList.toggle("active", x.dataset.mode === mode); x.setAttribute("aria-pressed", x.dataset.mode === mode); });
+      $("#mode-past").textContent = `Backtest: ${b.days} trading days`;
+      $("#mode-note").innerHTML = past()
+        ? `<b>Simulated on past prices</b>, ${day(b.first)} to ${day(b.last)}, from ${usd(b.cash, 0)} each. Claude decided ${b.claude_days} times per agent (${b.calls} requests); the rules re-rank monthly. Claude saw no headlines, and today's stock list flatters the stock pickers.`
+        : "Real time: one decision per trading day since you started them.";
+    }
+
     function renderGrid() {
       const notStarted = data.agents.filter((a) => !a.started);
-      $("#starter").hidden = !notStarted.length || !data.status.enabled;
+      $("#starter").hidden = past() || !notStarted.length || !data.status.enabled;
       $("#start-all").textContent = notStarted.length === data.agents.length ? "Start all" : "Start the rest";
-      $("#grid").innerHTML = data.agents.map((a) => {
+      $("#grid").innerHTML = shown().map((a) => {
         const name = `<span class="name">${key(a.id)}${esc(a.name)}${a.started && !a.active ? '<span class="badge">paused</span>' : ""}</span>`;
         if (!a.started) return `<div class="agent">${name}<p class="fine">${esc(a.about)}</p>
           <div><button class="secondary sm" data-start="${a.id}">Start</button></div></div>`;
@@ -133,7 +152,7 @@
     }
 
     function renderChart() {
-      const on = data.agents.filter((a) => a.started && a.history.length);
+      const on = shown().filter((a) => a.started && a.history.length);
       $("#chart-card").hidden = !on.length;
       if (chart) { chart.destroy(); chart = null; }
       if (!on.length) return;
@@ -148,8 +167,8 @@
       chart = new Chart($("#chart"), {
         type: "line",
         data: { labels, datasets: series.map(({ a, values }) => ({
-          label: a.name, data: values, borderColor: css(LINE[a.id][0]), backgroundColor: css(LINE[a.id][0]), borderWidth: 2,
-          borderDash: LINE[a.id][1] ? [6, 4] : [], pointRadius: labels.length < 3 ? 4 : 0, pointHoverRadius: 5, spanGaps: true, tension: 0 })) },
+          label: a.name, data: values, borderColor: css(line(a.id)[0]), backgroundColor: css(line(a.id)[0]), borderWidth: 2,
+          borderDash: line(a.id)[1] ? [6, 4] : [], pointRadius: labels.length < 3 ? 4 : 0, pointHoverRadius: 5, spanGaps: true, tension: 0 })) },
         options: {
           responsive: true, maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
           scales: {
@@ -184,10 +203,10 @@
     }
 
     function renderDetail() {
-      const a = data.agents.find((x) => x.id === sel && x.started) || data.agents.find((x) => x.started);
+      const a = shown().find((x) => x.id === sel && x.started) || shown().find((x) => x.started);
       if (!a) { $("#detail").innerHTML = ""; return; }
-      const buttons = a.id === "benchmark" ? "" : `<button class="secondary sm" data-act="${a.active ? "pause" : "resume"}" data-id="${a.id}">${a.active ? "Pause" : "Resume"}</button>`;
-      const canReset = a.id !== "benchmark" || data.agents.filter((x) => x.started).length === 1;
+      const buttons = a.id === "benchmark" || past() ? "" : `<button class="secondary sm" data-act="${a.active ? "pause" : "resume"}" data-id="${a.id}">${a.active ? "Pause" : "Resume"}</button>`;
+      const canReset = !past() && (a.id !== "benchmark" || data.agents.filter((x) => x.started).length === 1);
       $("#detail").innerHTML = `
         <section class="card"><div class="head"><h2>${esc(a.name)}</h2>${buttons}
           ${canReset ? `<button class="secondary sm" data-act="reset" data-id="${a.id}">${armed === a.id ? "Confirm: clear its cash and record" : "Reset"}</button>` : ""}</div>
@@ -198,16 +217,16 @@
             <td class="n" title="${esc(p.price_date)}">${usd(p.price)}</td><td class="n">${usd(p.value)}</td><td class="n">${p.weight.toFixed(1)}%</td><td class="n ${tone(p.gain_pct)}">${pct(p.gain_pct)}</td></tr>`).join("")}
           <tr><td>Cash</td><td></td><td></td><td></td><td class="n">${usd(a.cash)}</td><td class="n">${(a.cash / a.value * 100).toFixed(1)}%</td><td></td></tr></table></div>`
           : `<p class="empty">All in cash: ${usd(a.cash)}.</p>`}</section>
-        <section class="card"><h3>Decisions</h3>${a.decisions.length ? a.decisions.slice(0, 10).map(decisionHtml).join("")
+        <section class="card"><h3>Decisions${past() ? " (backtest)" : ""}</h3>${a.decisions.length ? a.decisions.slice(0, 10).map(decisionHtml).join("")
           : `<p class="empty">${a.active ? "None yet. It decides once per trading day, from 9:45 a.m. New York time." : "None yet; it's paused."}</p>`}</section>
-        <section class="card"><h3>Trades</h3>${a.trades.length ? `<div class="scroll"><table class="t">
+        <section class="card"><h3>Trades${past() ? " (backtest)" : ""}</h3>${a.trades.length ? `<div class="scroll"><table class="t">
           <tr><th>Day</th><th></th><th>Stock</th><th class="n">Shares</th><th class="n">Price</th><th class="n">Amount</th><th class="n">Gain</th><th>Why</th></tr>
           ${a.trades.map((t) => `<tr><td>${day(t.date)}</td><td>${ORDER[t.action]}</td><td><b>${esc(t.ticker)}</b></td><td class="n">${shares(t.shares)}</td><td class="n">${usd(t.price)}</td>
             <td class="n">${usd(t.usd)}</td><td class="n ${tone(t.gain)}">${isNum(t.gain) ? usd(t.gain) : ""}</td><td class="why">${esc(t.reason)}</td></tr>`).join("")}</table></div>
           ${a.n_trades > a.trades.length ? `<p class="fine">The latest ${a.trades.length} of ${a.n_trades}.</p>` : ""}` : `<p class="empty">No trades yet.</p>`}</section>`;
     }
 
-    function render() { renderStatus(); renderGrid(); renderChart(); renderDetail(); }
+    function render() { renderStatus(); renderMode(); renderGrid(); renderChart(); renderDetail(); }
     function show(d) {
       const text = JSON.stringify(d);
       if (text === last) return;   // nothing new: leave the page (and an open tooltip or menu) alone
@@ -226,6 +245,10 @@
     }
     const start = (ids) => { if ($("#start-form").reportValidity()) post("start", { ids, cash: Number($("#cash").value) }); };
 
+    $("#mode-card").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mode]");
+      if (b) { mode = b.dataset.mode; armed = null; render(); }
+    });
     $("#start-form").addEventListener("submit", (e) => { e.preventDefault(); start(data.agents.filter((a) => !a.started).map((a) => a.id)); });
     $("#grid").addEventListener("click", (e) => {
       const s = e.target.closest("[data-start]"), c = e.target.closest("[data-sel]");

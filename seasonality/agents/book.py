@@ -6,7 +6,7 @@ from datetime import date
 
 MAX_POSITION = 0.20    # of the agent's value, in one stock, after a buy
 CASH_RESERVE = 0.05    # of the agent's value, kept in cash after a buy
-MAX_BUYS = 5           # per decision
+MAX_BUYS = 10          # per decision
 MIN_ORDER = 50.0       # dollars; smaller buys are refused, and a smaller leftover holding is sold with the rest
 SLIPPAGE = 0.0005      # each fill is this much worse than the quote, for the spread
 MAX_DRIFT = 0.20       # a quote this far from the price the decision was based on is treated as bad data

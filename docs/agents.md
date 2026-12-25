@@ -15,21 +15,36 @@ Open it from the widget's **Agents** tab, **🤖 Agents** in the dashboard's top
 
 | Agent | Who decides | What it can buy |
 |---|---|---|
-| Buy strength | Claude | up to 15 stocks the [Buy strength](picks-and-trading.md) checks call Favorable |
-| Buy strength, rules only | rules | the same stocks |
-| Buy the dip | Claude | up to 15 stocks the Buy the dip checks call Favorable |
-| Buy the dip, rules only | rules | the same stocks |
-| Claude's choice | Claude | any stock the app scores: ~60 large caps, your saved stocks and what the agents hold |
+| Momentum | Claude | the 20 stocks with the best past-year return, leaving out the last month |
+| Momentum, rules only | rules | the same ranking: the top 10 |
+| Low volatility | Claude | the 20 best past-year returns within the calmer half of the list |
+| Low volatility, rules only | rules | the same ranking: the top 10 |
+| Claude's choice | Claude | any stock on the list |
 | S&P 500 benchmark | nobody | buys SPY once and holds it, reinvesting its dividends |
 
-The benchmark always starts with the first agent, since the others are measured against it.
+The list is ~60 large caps, your saved stocks and what the agents hold; US stocks only. The benchmark always starts with the
+first agent, since the others are measured against it.
 
-**The rules** hold the five best Favorable stocks at 19% each. They sell a stock when its checks turn Unfavorable, or
-after 20 trading days if it's no longer Favorable.
+**The rules** hold their top 10 at 9.5% each and re-rank on the first trading day of each month (and when they start).
+
+### Where the strategies come from
+
+- **Momentum** (Jegadeesh and Titman, 1993): the past year's winners, skipping the last month, tend to keep winning for months.
+  It held up on [later data](https://www.nber.org/system/files/working_papers/w7159/w7159.pdf) than the original study used. It
+  can also crash.
+- **Low volatility with momentum:** a simpler form of the
+  [Conservative Formula](https://alphaarchitect.com/the-conservative-formula-quantitative-investing-made-easy/) (Blitz and van
+  Vliet, 2018). The original picks 100 of 1,000 stocks and also ranks on dividends and buybacks; this leaves that out.
+
+They replaced Buy strength and Buy the dip, whose picks did worse than the whole list over the two years to November 2026
+(average next-20-day return +0.2% and +0.6%, against +1.2% for the list and +2.8% for the momentum top 10; on the same dates the
+low-volatility top 10 made +1.3%). Published effects tend to
+[shrink after publication](https://econpapers.repec.org/RePEc:bla:jfinan:v:71:y:2016:i:1:p:5-32), and this list of today's large
+caps favors momentum, so don't expect those numbers to repeat.
 
 ## A trading day
 
-1. From **9:45 a.m. New York time** (free quotes can lag the open by 15 minutes), the app scores the stocks and collects
+1. From **9:45 a.m. New York time** (free quotes can lag the open by 15 minutes), the app ranks the stocks and collects
    SEC numbers and headlines. If the app starts later in the day, the agents decide then, up to 10 minutes before the close.
 2. Each agent decides once: buys, sells or nothing, with a reason for each order.
 3. The app checks every order (below) and fills it at the latest price, made 0.05% worse to stand in for the spread.
@@ -43,7 +58,7 @@ The app has to be running on that day for the agents to trade. NYSE holidays and
 |---|---|
 | Largest position after a buy | 20% of the agent's value |
 | Cash kept after a buy | 5% of the agent's value |
-| Buys per day | 5, of at least $50 each |
+| Buys per day | 10, of at least $50 each |
 | Short selling, borrowing | never |
 | Prices | only a quote from today; one over 20% away from the price it was decided on is refused as bad data |
 
@@ -79,8 +94,28 @@ agent for its holdings, decisions and trades. **vs S&P 500** compares it with th
 **Pause** stops an agent trading; it keeps its holdings and their value still updates. **Reset** clears it so it can start
 again (its old record moves to `archive` in `cache/agents.json`). Only this computer can start, pause or reset agents.
 
-There's no backtest of Claude's decisions on purpose: Claude may already know how past prices turned out, so it would look
-better than it should.
+## Backtest
+
+```bash
+uv run main.py agents-backtest                 # the last 30 trading days, 6 decisions per Claude agent: 18 requests
+uv run main.py agents-backtest --days 20 --decisions 4 --cash 25000
+```
+
+It replays all six agents and shows the result under **Backtest** on the Agents page and in the widget, next to **Live**. It's
+kept in `cache/agents_backtest.json`, never in the live agents' record, and each run replaces the last. It asks before
+using any Claude requests, never makes more than it says (two spare for retries), and doesn't count toward the live daily limit.
+
+Each morning is rebuilt from what was known then: earlier closes, that day's open, and SEC filings made before that day.
+Orders fill at the open and values are taken at the close, with the same limits and costs as live. The rules re-rank
+monthly; Claude decides on evenly spread days and holds in between.
+
+Read it with care:
+
+- **A month is luck as much as skill.** Run it again and Claude's answers differ too.
+- **The stock list is today's:** large caps and your saved stocks as they stand now, which flatters every agent but the benchmark.
+- **Claude gets no headlines** (old ones aren't available).
+- **Claude's memory:** a test is only fair on days after the model's knowledge cutoff. The model used is shown on each decision;
+  check its cutoff before testing older periods.
 
 If two copies of the app run from the same folder, only the first one trades. The other shows the agents without changing them.
 
@@ -88,7 +123,7 @@ If two copies of the app run from the same folder, only the first one trades. Th
 
 | Endpoint | |
 |---|---|
-| `GET /api/agents` | every agent with its holdings, trades, decisions and daily values, plus the status |
+| `GET /api/agents` | every agent with its holdings, trades, decisions and daily values, the status and the last backtest |
 | `POST /api/agents/start` | `{"ids": ["claude"], "cash": 10000}` (this computer only, like the rest) |
 | `POST /api/agents/<id>/pause`, `/resume`, `/reset` | `{}` |
 | `POST /api/agents/backend` | `{"backend": "plan"}` or `"api"` |

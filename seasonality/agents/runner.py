@@ -12,6 +12,7 @@ import threading
 import time as clock_time
 from datetime import datetime, time, timedelta
 
+from seasonality.agents import backtest as BT
 from seasonality.agents import book as B
 from seasonality.agents import brain as BR
 from seasonality.agents import market as M
@@ -30,19 +31,21 @@ DAILY_CALLS = 9                           # Claude requests per day, all agents 
 
 BENCH = "benchmark"
 AGENTS = {   # id -> name, who decides, pick style, what it does
-    "strength-claude": {"name": "Buy strength", "by": "claude", "style": "strength",
-                        "about": "Claude trades the stocks the Buy strength checks call Favorable."},
-    "strength-rules": {"name": "Buy strength, rules only", "by": "rules", "style": "strength",
-                       "about": "The same stocks, without Claude: the five best in equal slots."},
-    "dip-claude": {"name": "Buy the dip", "by": "claude", "style": "dip",
-                   "about": "Claude trades the pullbacks the Buy the dip checks call Favorable."},
-    "dip-rules": {"name": "Buy the dip, rules only", "by": "rules", "style": "dip",
-                  "about": "The same stocks, without Claude: the five best in equal slots."},
+    "momentum-claude": {"name": "Momentum", "by": "claude", "style": "momentum",
+                        "about": "Claude trades the 20 stocks that rose most over the past year, leaving out the last month."},
+    "momentum-rules": {"name": "Momentum, rules only", "by": "rules", "style": "momentum",
+                       "about": "The same ranking, without Claude: the top 10 in equal amounts, re-ranked monthly."},
+    "lowvol-claude": {"name": "Low volatility", "by": "claude", "style": "lowvol",
+                      "about": "Claude trades the calmer half of the list, best past-year gains first."},
+    "lowvol-rules": {"name": "Low volatility, rules only", "by": "rules", "style": "lowvol",
+                     "about": "The same ranking, without Claude: the top 10 in equal amounts, re-ranked monthly."},
     "claude": {"name": "Claude's choice", "by": "claude", "style": "free",
-               "about": "Claude picks from every stock the app scores, with any approach."},
+               "about": "Claude picks from every stock on the list, with any approach."},
     BENCH: {"name": "S&P 500 benchmark", "by": "benchmark", "style": None,
             "about": "Buys an S&P 500 fund (SPY) once and holds it."},
 }
+RETIRED = {"strength-claude": "momentum-claude", "strength-rules": "momentum-rules",   # replaced strategies -> what took over
+           "dip-claude": "lowvol-claude", "dip-rules": "lowvol-rules"}
 MIN_CASH, MAX_CASH = 1_000, 10_000_000
 
 
@@ -82,6 +85,20 @@ class Runner:
         if self._lockfile and not self.owner:   # the other copy quit: carry on from what it saved
             self.store.load()
         self.owner = self._lockfile is not None
+        if self.owner:
+            self.retire()
+
+    def retire(self) -> None:
+        """Replace agents of retired strategies: the old record goes to the archive, and the new one starts with the same cash."""
+        with self.store.lock:
+            agents = self.store.data["agents"]
+            for old in [i for i in agents if i in RETIRED]:
+                gone = agents.pop(old)
+                self.store.data["archive"].append(gone)
+                if RETIRED[old] not in agents:
+                    agents[RETIRED[old]] = {**B.new_agent(RETIRED[old], gone["start_cash"], self.clock().date()), "active": gone["active"]}
+                log.info("Agents: %s replaced by %s", old, RETIRED[old])
+                self.store.save()
 
     def _loop(self) -> None:
         while True:
@@ -233,6 +250,8 @@ class Runner:
             B.update_prices(agent, quotes)
             results = B.apply_orders(agent, answer["orders"], quotes, allowed, today, names, limits=id_ != BENCH)
             B.record_value(agent, today)
+            if answer.get("rebalanced"):
+                agent["rebalanced"] = answer["rebalanced"]
             self._finish(agent, now, "done", "", summary=answer["summary"], orders=results, **meta)
 
     def _finish(self, agent: dict, now: datetime, status: str, note: str, **more) -> None:
@@ -319,7 +338,9 @@ class Runner:
         with self.store.lock:
             d = self.store.data
             backend, today = d["backend"], now.date().isoformat()
-            bench = d["agents"].get(BENCH)
+            bench, past = d["agents"].get(BENCH), BT.load(self.store.path.parent)
+            if past and not set(AGENTS) <= set(past["agents"]):
+                past = None   # made with strategies since replaced
             return {"status": {
                         "enabled": enabled(), "owner": self.owner, "working": self.working, "last_error": d["last_error"],
                         "backend": backend, "model": BR.model(backend),
@@ -329,7 +350,10 @@ class Runner:
                         "next_decision": self._next_decision(now),
                         "limits": {"max_position": B.MAX_POSITION, "cash_reserve": B.CASH_RESERVE, "max_buys": B.MAX_BUYS,
                                    "slippage": B.SLIPPAGE}},
-                    "agents": [self._summary(i, spec, d["agents"].get(i), bench) for i, spec in AGENTS.items()]}
+                    "agents": [self._summary(i, spec, d["agents"].get(i), bench) for i, spec in AGENTS.items()],
+                    "backtest": {**{k: past[k] for k in ("made", "first", "last", "days", "claude_days", "calls", "cash")},
+                                 "agents": [self._summary(i, spec, past["agents"].get(i), past["agents"].get(BENCH))
+                                            for i, spec in AGENTS.items()]} if past else None}
 
     def _summary(self, id_: str, spec: dict, a: dict | None, bench: dict | None) -> dict:
         out = {"id": id_, "name": spec["name"], "by": spec["by"], "about": spec["about"], "started": None}
