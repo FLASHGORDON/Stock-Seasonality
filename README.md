@@ -9,6 +9,25 @@ unemployment and the yield curve come from FRED. Company filings come from SEC E
 > Educational tool, not investment advice. Five years gives only five samples per calendar month, and the
 > backtest in each report shows how often the outlook was actually right.
 
+## The widget
+
+<img src="docs/images/widget-news-brief.png" alt="News tab: a short brief on NVIDIA, each point with its source" width="270"> <img src="docs/images/widget-activity.png" alt="Activity tab: hot stocks, with a chart and key numbers" width="270"> <img src="docs/images/widget-picks.png" alt="Picks tab: saved stocks and the ranked picks" width="270">
+
+Left to right: **News** (a model on your computer reads the stories and gives you what happened, with sources),
+**Activity** (where the day's volume is going) and **Picks** (your stocks and the ranked ones, with a verdict).
+
+To run it on a Mac from source:
+
+```bash
+git clone https://github.com/FLASHGORDON/Stock-Seasonality.git && cd Stock-Seasonality
+uv sync --group app
+macos/install.sh            # the widget, now and at every login
+ollama pull qwen3.5:9b      # optional: the news reader (needs Ollama, https://ollama.com)
+```
+
+[Every tab with a screenshot, and how to run, stop and move it](docs/desktop-widget.md). On Windows:
+[Run on Windows](docs/windows.md).
+
 ## Quick start
 
 **Mac app (no coding):** open the `.dmg`, drag **Stock Seasonality** into Applications and open it. The widget appears
@@ -54,11 +73,12 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 |---|---|
 | [Dashboard](docs/dashboard.md) | analyze a stock (bullish or bearish plan), scan groups, the browser dashboard on your network |
 | [Stock picks and paper trading](docs/picks-and-trading.md) | Buy strength and Buy the dip rankings, SEC fundamentals, search, Trading 212 Practice orders and order limits |
-| [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F, headlines with 8-K filings and broker actions, what brokers are saying about a stock, and the article reader |
+| [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F; news read by a local model, with answers and sources; 8-K filings; what brokers are saying |
 | [Hot stocks and Overnight](docs/hot-stocks-and-overnight.md) | where today's volume is going, and the one-night leveraged ETF strategy |
 | [Ideas: the background analyst](docs/ideas.md) | keeps screening the market and presents a case when it finds an opportunity |
 | [Ideas: the intraday predictor](docs/predictor.md) | forecasts a stock's day before the open, tracks the live price against it, and learns from its errors |
-| [Desktop widget](docs/desktop-widget.md) | the always-on macOS widget and login setup |
+| [Agents](docs/agents.md) | strategies trading virtual money, run by Claude or by rules, measured against the S&P 500 |
+| [Desktop widget](docs/desktop-widget.md) | every tab with a screenshot, how to run it, move it and set it up |
 | [Mac app](docs/mac-app.md) | install, the menu-bar menu, building and signing the `.dmg` |
 | [Windows app](docs/windows.md) | download and install, run from source, the tray menu and widget, troubleshooting, building the zip |
 | [Terminal](docs/terminal.md) | every `main.py` command, the price cache and the built-in ticker groups |

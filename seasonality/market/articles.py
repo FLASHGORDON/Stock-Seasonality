@@ -153,6 +153,23 @@ def trim(text: str, lo: int = MIN_WORDS, hi: int = MAX_WORDS) -> tuple[str, bool
 
 def article(url: str) -> dict:
     """{"status": "ok", "url", "title", "text", "words", "truncated"} or {"status": "unavailable", "url", "reason"}."""
+    return _cut(_page(url), MIN_WORDS, MAX_WORDS)
+
+
+def full(url: str, words: int) -> dict:
+    """The same, with up to `words` words: for the news desk's reader, which needs more than the opening."""
+    return _cut(_page(url), words * 3 // 4, words)
+
+
+def _cut(page: dict, lo: int, hi: int) -> dict:
+    if page["status"] != "ok":
+        return page
+    body, truncated = trim(page["text"], lo, hi)
+    return {**page, "text": body, "words": len(body.split()), "truncated": truncated}
+
+
+def _page(url: str) -> dict:
+    """The whole readable text of a page, cached."""
     url = url.strip()
     with _lock:
         hit = _cache.get(url)
@@ -169,9 +186,7 @@ def article(url: str) -> dict:
             text = _from_html(doc)
         if len(text.split()) < TOO_SHORT:
             raise ArticleError("Only a teaser is public (subscription or app required)")
-        body, truncated = trim(text)
-        out = {"status": "ok", "url": final, "title": title, "text": body, "words": len(body.split()),
-               "truncated": truncated}
+        out = {"status": "ok", "url": final, "title": title, "text": text}
     except (ArticleError, requests.RequestException, ValueError) as e:
         reason = str(e) if isinstance(e, ArticleError) else "Couldn't load the page"
         log.info("article %s: %s", url, e)

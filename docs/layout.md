@@ -18,6 +18,15 @@ seasonality/
               model.py          intraday model: features before the open, ridge per target, walk-forward test, corrections, scoring
               tracker.py        locks each tracked stock's forecast at 09:25 ET, follows it live, scores it after the close
               db.py, data.py    cache/predictor.db (bars, forecasts, errors, models); Yahoo hourly and minute bars
+  agents/     book.py           trading agents' virtual wallets: order limits, simulated fills, splits and dividends
+              market.py         what the agents see (scored stocks, SEC, headlines) and the quotes orders fill at
+              brain.py          who decides: Claude (Claude Code on your plan, or an API key) or plain rules
+              store.py, runner.py   cache/agents.json; the loop: one decision per agent per trading day
+  newsdesk/   reader.py, check.py   the local model reads one story: what happened, to whom, worth knowing? + number check
+              digest.py         two weeks of broker actions -> one line per stock (rules)
+              answer.py         briefs and answers from stored items, every sentence with its sources
+              llm.py            Ollama client: JSON answers, your questions ahead of background reading
+              store.py, runner.py   cache/news.db; the background loop
   config/     paths.py          where cache/, reports/ and .env live (source tree, or the app's folder: ~/Library/Application
                                 Support on macOS, %APPDATA% on Windows)
               settings.py       API keys and SEC contact in .env, behind the Settings page
@@ -45,7 +54,7 @@ seasonality/
   web/        app.py            Flask API + server (main.py serve)
               simple.py         Simple view (plain words), ask.py = Ask Claude
               static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
-                                ideas.html, predict.html, settings.html; Chart.js vendored, works offline on the LAN
+                                ideas.html, predict.html, agents.html, settings.html; Chart.js vendored, works offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
 windows/                        build_app.ps1 + StockSeasonality.spec = the Windows app; install.ps1 runs it from source
 .github/workflows/windows.yml   tests on Windows, builds the Windows zip and checks the packaged app starts
