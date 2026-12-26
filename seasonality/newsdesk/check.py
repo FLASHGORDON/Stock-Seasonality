@@ -24,3 +24,17 @@ def unsupported(text: str, source: str) -> list[float]:
     have = {n for n, _ in numbers(source)} | {float(_WORDS[w]) for w in re.findall(r"[a-z]+", source.lower()) if w in _WORDS}
     have |= {n / 1000 for n in have if n >= 1000}
     return [n for n, d in numbers(text) if not any(abs(h - n) <= 0.5 * 10 ** -d + 1e-9 for h in have)]
+
+
+_RATED = re.compile(r"\b(?:price targets?|targets?|ratings?|upgrade[sd]?|downgrade[sd]?)\b", re.I)
+_RAISED = re.compile(r"\b(?:raise[sd]?|upgrade[sd]?|lift(?:s|ed)|hike[sd]?|increase[sd]?|boost(?:s|ed))\b", re.I)
+_CUT = re.compile(r"\b(?:cuts?|lower(?:s|ed)|downgrade[sd]?|reduce[sd]?|trim(?:s|med)|slash(?:es|ed))\b", re.I)
+
+
+def effect(kind: str | None, finding: str | None) -> str:
+    """The arrow next to a story: "good" or "bad" only when a broker raised or cut a rating or target, else "neutral".
+    Rules, not the model: it called a product launch bad and a raised target bad."""
+    if kind != "analyst" or not _RATED.search(finding or ""):
+        return "neutral"
+    up, down = bool(_RAISED.search(finding)), bool(_CUT.search(finding))
+    return "good" if up and not down else "bad" if down and not up else "neutral"

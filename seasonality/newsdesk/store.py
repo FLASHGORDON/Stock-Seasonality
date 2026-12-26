@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from seasonality.config.paths import CACHE_DIR
+from seasonality.newsdesk.check import effect
 
 PATH = CACHE_DIR / "news.db"
 MAX_TRIES = 3
@@ -24,7 +25,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS stories (
     id TEXT PRIMARY KEY, type TEXT NOT NULL, title TEXT NOT NULL, url TEXT, publisher TEXT, label TEXT, summary TEXT,
     published TEXT, ts REAL NOT NULL, state TEXT NOT NULL, claimed REAL NOT NULL DEFAULT 0, tries INTEGER NOT NULL DEFAULT 0,
-    kind TEXT, finding TEXT, facts TEXT, effect TEXT, matters TEXT, why TEXT, reason TEXT, basis TEXT, same_as TEXT,
+    kind TEXT, finding TEXT, facts TEXT, matters TEXT, why TEXT, reason TEXT, basis TEXT, same_as TEXT,
     model TEXT, read_at TEXT
 );
 CREATE TABLE IF NOT EXISTS story_tickers (
@@ -120,9 +121,9 @@ class Store:
 
     def save(self, story_id: str, v: dict, model: str) -> None:
         with self.lock, self.connect() as con:
-            con.execute("UPDATE stories SET state=?, kind=?, finding=?, facts=?, effect=?, matters=?, why=?, reason=?, basis=?, "
+            con.execute("UPDATE stories SET state=?, kind=?, finding=?, facts=?, matters=?, why=?, reason=?, basis=?, "
                         "same_as=?, model=?, read_at=? WHERE id=?",
-                        (v["state"], v["kind"], v["finding"], json.dumps(v["facts"]), v["effect"], v["matters"], v["why"], v["reason"],
+                        (v["state"], v["kind"], v["finding"], json.dumps(v["facts"]), v["matters"], v["why"], v["reason"],
                          v["basis"], v["same_as"], model, datetime.now(timezone.utc).isoformat(timespec="seconds"), story_id))
             con.execute("DELETE FROM story_tickers WHERE story_id = ? AND role = 'about'", (story_id,))
             con.executemany("INSERT INTO story_tickers VALUES (?, 'about', ?)", [(t, story_id) for t in v["tickers"]])
@@ -142,9 +143,9 @@ class Store:
             tick = {"about": [], "feed": []}
             for x in con.execute("SELECT ticker, role FROM story_tickers WHERE story_id = ? ORDER BY rowid", (r["id"],)):
                 tick[x["role"]].append(x["ticker"])
-            out.append({**{k: r[k] for k in ("id", "type", "title", "url", "publisher", "label", "published", "kind", "finding", "effect",
+            out.append({**{k: r[k] for k in ("id", "type", "title", "url", "publisher", "label", "published", "kind", "finding",
                                             "matters", "why", "reason", "basis", "same_as")},
-                        "facts": json.loads(r["facts"] or "[]"), "tickers": tick["about"], "feeds": tick["feed"]})
+                        "effect": effect(r["kind"], r["finding"]), "facts": json.loads(r["facts"] or "[]"), "tickers": tick["about"], "feeds": tick["feed"]})
         return out
 
     @staticmethod

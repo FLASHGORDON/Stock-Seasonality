@@ -217,7 +217,7 @@ function pointsHtml(a, asked) {
     <span class="cites">${p.sources.map((n) => by.get(n)).filter(Boolean).map((s) => sourceLink(s, s.publisher || "source")).join(" · ")}</span></li>`).join("")}</ul>` : ""}`;
 }
 function itemHtml(it, sym) {
-  return `<li class="desk-item ${esc(it.effect)}"><div><b><span class="arrow" title="${esc(it.effect)} for the company">${ARROW[it.effect] || "•"}</span> ${esc(it.finding)}</b></div>
+  return `<li class="desk-item ${esc(it.effect)}"><div><b><span class="arrow" title="${it.effect === "good" ? "Rating or target raised" : it.effect === "bad" ? "Rating or target cut" : ""}">${ARROW[it.effect] || "•"}</span> ${esc(it.finding)}</b></div>
     ${it.facts.length ? `<ul class="desk-facts">${it.facts.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>` : ""}
     <div class="small">${sourceLink(it, it.publisher || "source")} · ${whenHtml(it.published)}${it.also.length ? ` · also ${it.also.map((s) => sourceLink(s, s.publisher || "source")).join(", ")}` : ""}${it.basis === "summary" ? " · from the feed's summary, the page couldn't be read" : ""}${chipsHtml(it.tickers, sym)}
     ${it.url ? `<button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false">Read ▾</button><div class="article" hidden></div>` : ""}</div></li>`;

@@ -10,14 +10,14 @@ from seasonality.newsdesk import answer as A
 from seasonality.newsdesk import digest as D
 from seasonality.newsdesk import llm, runner
 from seasonality.newsdesk import reader as R
-from seasonality.newsdesk.check import unsupported
+from seasonality.newsdesk.check import effect, unsupported
 from seasonality.newsdesk.store import Store
 
 KNOWN = {"NVDA": "NVIDIA Corp", "AMD": "ADVANCED MICRO DEVICES INC", "AAPL": "Apple Inc.", "DAL": "DELTA AIR LINES, INC."}
 TEXT = ("Nvidia said on Tuesday it will buy the chip designer Example Labs for $1.5 billion in cash, its second purchase this year. "
         "The deal should close in March, the company said, and adds 1,200 engineers to its data-center business.")
 GOOD = {"kind": "deal", "event_date": "2026-12-22", "finding": "Nvidia agreed to buy Example Labs for $1.5 billion in cash.",
-        "facts": ["The deal adds 1,200 engineers."], "tickers": ["NVDA"], "effect": "good", "matters": "high",
+        "facts": ["The deal adds 1,200 engineers."], "tickers": ["NVDA"], "matters": "high",
         "why": "Expands its data-center business.", "same_as": 0}
 
 
@@ -81,6 +81,19 @@ def test_companies_must_be_named_in_the_article():
     assert R.about(["AMD"], [], "Advanced materials rose", KNOWN) == []
 
 
+@pytest.mark.parametrize("kind, finding, arrow", [
+    ("analyst", "Tigress lowered its Nvidia price target to $360 from $425.", "bad"),
+    ("analyst", "UBS upgraded Rivian to Buy.", "good"),
+    ("analyst", "UBS raised its rating but cut its target.", "neutral"),
+    ("analyst", "Baird kept its Buy rating.", "neutral"),
+    ("product", "Tesla began rolling out its Semi truck.", "neutral"),
+    ("deal", "Caterpillar expanded its collaboration with NVIDIA.", "neutral"),
+    ("capital", "Apple raised its dividend.", "neutral"),
+])
+def test_arrows_only_for_broker_changes(kind, finding, arrow):
+    assert effect(kind, finding) == arrow
+
+
 # ---------------------------------------------------------------- reader
 def test_keeps_a_real_event(model):
     model(GOOD)
@@ -121,12 +134,12 @@ def test_unreadable_page_without_a_summary_never_reaches_the_model(model, monkey
 
 
 def test_a_websites_own_target_is_not_broker_news(model, monkeypatch):
-    model({**GOOD, "kind": "analyst", "finding": "Analysts raised the Nvidia price target to $128.", "effect": "bad"})
+    model({**GOOD, "kind": "analyst", "finding": "Analysts raised the Nvidia price target to $128."})
     monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": TEXT + " Our 24/7 Wall St. price target for Nvidia is $128."})
     assert "website" in R.read(story(), [], KNOWN)["reason"]
     monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": TEXT + " Baird raised its price target to $128."})
     v = R.read(story(), [], KNOWN)
-    assert v["state"] == "kept" and v["effect"] == "good"      # a raised target, whatever the model called it
+    assert v["state"] == "kept"
 
 
 def test_newsletter_views_are_kept(model):

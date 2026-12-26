@@ -39,7 +39,6 @@ noise even with real figures. So are ratings and picks by the publication itself
 - finding: event: one plain sentence, naming the company, with exact figures, no hype or "could". Noise: at most 8 words on what the article is.
 - facts: event: up to 2 other concrete facts that explain it, short. Noise: none.
 - tickers: symbols of the companies the event happened to, not ones mentioned in passing.
-- effect: on those companies.
 - matters: high (changes profits, control or legal position), medium (worth knowing for a holder), low (trivia).
 - why: event: at most 10 words on why a holder cares. Noise: empty.
 - same_as: number of the already known item about the same event, or 0."""
@@ -52,12 +51,11 @@ SCHEMA = {
         "finding": {"type": "string"},
         "facts": {"type": "array", "items": {"type": "string"}, "maxItems": 2},
         "tickers": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
-        "effect": {"type": "string", "enum": ["good", "bad", "mixed", "unclear"]},
         "matters": {"type": "string", "enum": ["high", "medium", "low"]},
         "why": {"type": "string"},
         "same_as": {"type": "integer"},
     },
-    "required": ["kind", "event_date", "finding", "facts", "tickers", "effect", "matters", "why", "same_as"],
+    "required": ["kind", "event_date", "finding", "facts", "tickers", "matters", "why", "same_as"],
 }
 
 _GENERIC = {"the", "american", "united", "first", "general", "national", "global", "international", "new", "bank", "advanced",
@@ -67,14 +65,6 @@ _GENERIC = {"the", "american", "united", "first", "general", "national", "global
 _PUBLISHERS = re.compile(r"24/7 Wall|Motley Fool|Zacks|Simply Wall|Seeking Alpha|TIKR|TipRanks|InvestorPlace", re.I)
 _OWN_RATING = re.compile(rf"\bour (?:own )?(?:{_PUBLISHERS.pattern})?[^.]{{0,20}}(?:price target|rating|model)|(?:{_PUBLISHERS.pattern})[^,;]{{0,15}}"
                          r"(?:price target|rating|rates|rank)", re.I)
-_RAISED = re.compile(r"\b(raise[sd]?|upgrade[sd]?|lift(?:s|ed)|hike[sd]?|increase[sd]?|boost(?:s|ed))\b", re.I)
-_CUT = re.compile(r"\b(cuts?|lower(?:s|ed)|downgrade[sd]?|reduce[sd]?|trim(?:s|med)|slash(?:es|ed))\b", re.I)
-
-
-def broker_effect(finding: str) -> str | None:
-    """A rating or target change speaks for itself; the model sometimes marks a raised target as bad."""
-    up, down = bool(_RAISED.search(finding)), bool(_CUT.search(finding))
-    return "good" if up and not down else "bad" if down and not up else None
 
 
 def listed() -> dict[str, str]:
@@ -168,7 +158,7 @@ def read(story: dict, recent: list[dict], known: dict[str, str] | None = None, u
     known = listed() if known is None else known
     letter = story.get("type") == "newsletter"      # an investor's own post: their view is the news
     text, basis = _source(story)
-    base = {"state": "skipped", "basis": basis, "kind": None, "finding": None, "facts": [], "tickers": [], "effect": None,
+    base = {"state": "skipped", "basis": basis, "kind": None, "finding": None, "facts": [], "tickers": [],
             "matters": None, "why": None, "same_as": None, "reason": None}
     if len(text.split()) < 12:
         return {**base, "reason": "the page couldn't be read, so there's only a headline"}
@@ -189,10 +179,8 @@ def read(story: dict, recent: list[dict], known: dict[str, str] | None = None, u
     if letter:              # posts are already tagged with the tickers they name
         tickers = list(dict.fromkeys([*tickers, *story["feeds"]]))
     why = " ".join(str(out.get("why") or "").split())[:200]
-    row = {**base, "kind": kind, "finding": finding, "facts": facts, "tickers": tickers, "effect": out.get("effect"),
+    row = {**base, "kind": kind, "finding": finding, "facts": facts, "tickers": tickers,
            "matters": matters, "why": why if why and not unsupported(why, whole) else None}
-    if kind == "analyst" or re.search(r"price target|\brating\b", finding, re.I):
-        row["effect"] = broker_effect(finding) or row["effect"]
     if not finding or unsupported(finding, whole):
         return {**row, "finding": None, "reason": "the model's summary had figures the article doesn't, so it was dropped"}
     if not letter:
