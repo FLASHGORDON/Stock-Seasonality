@@ -3,6 +3,7 @@ name = "stock-seasonality"
 version = "0.1.0"
 description = "Stock seasonality analysis, forecasts, reports and a browser dashboard"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "yfinance>=1.0",

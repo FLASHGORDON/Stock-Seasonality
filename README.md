@@ -90,3 +90,8 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 ```bash
 uv run pytest      # offline: synthetic data and recorded SEC fixtures, no network or API calls
 ```
+
+## License
+
+[MIT](LICENSE). Two bundled parts keep their own MIT notices: the [SEC readers](seasonality/sec/LICENSE) and
+[Chart.js](seasonality/web/static/vendor/chart.umd.js).
