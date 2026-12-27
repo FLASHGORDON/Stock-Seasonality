@@ -5,8 +5,16 @@
 // Uses app.js's helpers ($, api, esc, pct, money, showMode...).
 
 const MONTH_FULL = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-const SPANS = [["1M", "1 month"], ["3M", "3 months"], ["6M", "6 months"]];
-const today = { sym: load("heroSym", "^GSPC"), span: Math.min(2, Number(load("heroSpan", "1")) || 0), list: "board", dir: "up", year: null, board: null, seen: {}, outlooks: {}, season: null, sectors: null, hot: null, line: null, timer: null, started: false, run: 0 };
+const AHEAD = ["1 month", "3 months", "6 months"];
+// How far back the chart goes, per button: [which AHEAD follows it, times that length]. It never looks further ahead than 6 months.
+const SPANS = [[0, 1], [1, 1], [2, 1], [2, 2], [2, 4], [2, 8]];
+const back = (i) => today.season.horizons[SPANS[i][0]] * SPANS[i][1];
+/** Is there more to see at this length than at the one before it? A young stock has nothing for the longer ones. */
+const reaches = (i) => !i || !today.season || !!today.season.error || today.season.recent.values.length - 1 > back(i - 1);
+/** The length on screen: the one chosen, or the longest this stock has. */
+const spanNow = () => { let i = today.span; while (!reaches(i)) i--; return i; };
+const ahead = () => SPANS[spanNow()][0];
+const today = { sym: load("heroSym", "^GSPC"), span: Math.min(5, Number(load("heroSpan", "1")) || 0), list: "board", edit: false, dir: "up", year: null, board: null, seen: {}, outlooks: {}, season: null, sectors: null, hot: null, line: null, timer: null, started: false, run: 0 };
 try { Object.assign(today.seen, JSON.parse(load("heroSeen", "{}"))); } catch { /* old or damaged: names fill in again */ }
 
 const quoteOf = (sym) => [...(today.board?.board || []), ...(today.board?.mine || [])].find((x) => x.symbol === sym) || today.seen[sym];
@@ -24,18 +32,106 @@ const up = (a, b) => a - b;
 function renderList() {
   if (!today.board) return;
   $$("#lists button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.list === today.list));
-  const rows = today.board[today.list];
-  $("#markets").innerHTML = rows.length ? rows.map((q) => {
+  const mine = today.list === "mine", rows = mine ? mineRows() : today.board.board, box = $("#markets"), was = box.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  $("#edit-mine").setAttribute("aria-pressed", mine && today.edit);
+  $("#add-mine").hidden = !mine;
+  if (mine && today.edit && rows.length) {
+    box.innerHTML = rows.map((q, i) => `<div class="m-row edit"><b>${esc(q.name)}</b>${q.name === q.symbol ? "" : `<small>${esc(q.symbol)}</small>`}
+      ${[["up", "↑", "Move up", !i], ["down", "↓", "Move down", i === rows.length - 1], ["drop", "×", "Remove", false]].map(([act, sign, say, off]) => `<button type="button" data-mine="${act}" data-of="${esc(q.symbol)}" aria-label="${say}: ${esc(q.name)}" title="${say}" ${off ? "disabled" : ""}>${sign}</button>`).join("")}</div>`).join("");
+    if (was) (box.querySelector(`[data-mine="${was.mine}"][data-of="${CSS.escape(was.of || "")}"]:not(:disabled)`) || $("#edit-mine")).focus({ preventScroll: true });
+    return;
+  }
+  box.innerHTML = rows.length ? rows.map((q) => {
     const o = today.outlooks[q.symbol];
-    return `<button type="button" class="m-row" data-sym="${esc(q.symbol)}" aria-pressed="${q.symbol === today.sym}">${dir(q.change_pct)}
+    return `<button type="button" class="m-row" data-sym="${esc(q.symbol)}" aria-pressed="${q.symbol === today.sym}" title="${esc(q.name)}${isNum(o?.up) ? `. Month ahead: up ${o.up} of ${o.years} years` : ""}">${dir(q.change_pct)}
       <b>${esc(q.name)}</b><span class="n">${quotePrice(q)}</span><span class="n">${move(q.change_pct)}</span>
       <small>${isNum(o?.up) ? `Month ahead: up ${o.up} of ${o.years} years` : o ? "Too new for past years" : "&nbsp;"}</small></button>`;
-  }).join("") : `<div class="empty">${none("Keep stocks here to follow them.")}<button type="button" class="btn-g" data-goto="picks">Add stocks</button></div>`;
+  }).join("") : `<div class="empty">${none("Keep stocks here to follow them.")}</div>`;
+  if (was?.sym) box.querySelector(`[data-sym="${CSS.escape(was.sym)}"]`)?.focus({ preventScroll: true });
 }
+
+// ---- your stocks: add, remove, reorder. The list is the one Stock picks and the desktop widget use.
+/** In your list's own order, which is newer than the last prices when it has just been changed. */
+const mineRows = () => (state.mine ? state.mine.map((t) => today.board.mine.find((q) => q.symbol === t) || { symbol: t, name: t, ...today.seen[t] }) : today.board.mine);
+function mineChanged(tickers) {
+  setMyPicks(tickers);
+  renderList();
+  reloadPicks();
+  loadBoard();
+  fast("/api/outlooks", (o) => { today.outlooks = o; renderList(); }).catch(() => { /* the list works without them */ });
+}
+async function addMine(ticker, name) {
+  if (myPicks().includes(ticker)) { shutAdd(); return toast(`${name || ticker} is already on your list`); }
+  try {
+    const { tickers } = await postJSON("/api/picks/mine", { ticker, years: state.years });
+    if (name) today.seen[ticker] = { symbol: ticker, name, ...today.seen[ticker] };
+    shutAdd();
+    mineChanged(tickers);
+    $("#markets").scrollTop = 1e6;
+  } catch (e) { toast(e.message, true); }
+}
+async function editMine(act, ticker) {
+  const list = [...myPicks()], i = list.indexOf(ticker), to = i + (act === "up" ? -1 : 1);
+  try {
+    if (act === "drop") return mineChanged((await api(`/api/picks/mine/${encodeURIComponent(ticker)}`, { method: "DELETE" })).tickers);
+    if (i < 0 || !list[to]) return;
+    [list[i], list[to]] = [list[to], list[i]];
+    const { tickers } = await api("/api/picks/mine", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tickers: list }) });
+    setMyPicks(tickers);
+    renderList();
+  } catch (e) { toast(e.message, true); }
+}
+const adding = { hits: [], at: -1, run: 0 };
+const addForm = $("#add-mine form"), addInput = $("#add-mine input");
+function openAdd() { $("#add-mine .add-row").hidden = true; addForm.hidden = false; addInput.value = ""; addInput.focus(); }
+function shutAdd() {
+  const had = addForm.contains(document.activeElement);
+  adding.run++; adding.hits = []; drawAdd();
+  addForm.hidden = true; $("#add-mine .add-row").hidden = false;
+  if (had) $("#add-mine .add-row").focus({ preventScroll: true });
+}
+function drawAdd(say = "") {
+  const el = $("#add-sug");
+  el.hidden = !adding.hits.length && !say;
+  addInput.setAttribute("aria-expanded", !el.hidden);
+  el.innerHTML = say ? `<p>${esc(say)}</p>` : adding.hits.map((x, i) => `<div role="option" id="add-${i}" class="${i === adding.at ? "on" : ""}" aria-selected="${i === adding.at}" data-i="${i}"><b>${esc(x.ticker)}</b> ${esc(x.name)}</div>`).join("");
+  if (adding.at >= 0) addInput.setAttribute("aria-activedescendant", `add-${adding.at}`); else addInput.removeAttribute("aria-activedescendant");
+}
+addInput.addEventListener("input", async () => {
+  const run = ++adding.run, hits = await matches(addInput.value);
+  if (run !== adding.run) return;
+  Object.assign(adding, { hits: hits.filter((x) => !myPicks().includes(x.ticker)).slice(0, 6), at: -1 });
+  drawAdd();
+});
+addInput.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") return shutAdd();
+  if ((e.key !== "ArrowDown" && e.key !== "ArrowUp") || !adding.hits.length) return;
+  e.preventDefault();
+  const n = adding.hits.length;
+  adding.at = e.key === "ArrowDown" ? (adding.at + 1) % n : (adding.at <= 0 ? n : adding.at) - 1;
+  drawAdd();
+});
+$("#add-sug").addEventListener("mousedown", (e) => { const o = e.target.closest("[data-i]"); if (o) { e.preventDefault(); const x = adding.hits[o.dataset.i]; addMine(x.ticker, x.name); } });
+addForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const q = addInput.value.trim();
+  if (!q) return;
+  const known = adding.hits[adding.at] || adding.hits.find((x) => x.ticker.toLowerCase() === q.toLowerCase());
+  if (known) return addMine(known.ticker, known.name);
+  const run = ++adding.run;                       // not one we know by heart: ask Yahoo, and let the reader choose
+  drawAdd("Looking it up…");
+  try {
+    const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+    if (run !== adding.run) return;
+    if (match?.ticker.toLowerCase() === q.toLowerCase()) return addMine(match.ticker, match.name);
+    Object.assign(adding, { hits: [match, ...alternatives].filter(Boolean).slice(0, 6), at: -1 });
+    drawAdd(adding.hits.length ? "" : `Nothing found for “${q}”`);
+  } catch (err) { if (run === adding.run) drawAdd(err.message); }
+});
 
 // ---------------------------------------------------------------- the chosen market
 /** What the chart and the facts say about a span, worked out from the past years' paths. Null without past years. */
-function outlook(span = today.span) {
+function outlook(span = ahead()) {
   const s = today.season;
   if (!s || s.error || !s.years.length) return null;
   const h = s.horizons[span], paths = s.paths.map((p) => p.slice(0, h + 1)), ends = paths.map((p) => p[h]);
@@ -67,10 +163,13 @@ const paint = {
     if (c.$ends) {
       const now = x.getPixelForValue(c.$now), py = y.getPixelForValue(c.$last);
       ctx.fillStyle = css("--ink"); ctx.beginPath(); ctx.arc(now, py, 4, 0, 7); ctx.fill();
-      ctx.fillStyle = css("--muted"); ctx.font = `600 11px ${font}`; ctx.textBaseline = "top"; ctx.textAlign = "left"; ctx.fillText("Today", now + 8, a.top);
+      ctx.fillStyle = css("--muted"); ctx.font = `600 11px ${font}`; ctx.textBaseline = "top"; const tight = a.right - now < 48;
+      ctx.textAlign = tight ? "right" : "left"; ctx.fillText("Today", now + (tight ? -8 : 8), a.top); ctx.textAlign = "left";
       // Where the range ends, named and pushed apart when the lines finish close together.
       const l = c.$ends.map(([k, v]) => ({ k, v, y: y.getPixelForValue(c.$last * (1 + v / 100)) })).sort((p, q) => p.y - q.y);
       l[0].y = Math.min(l[0].y, l[1].y - 36); l[2].y = Math.max(l[2].y, l[1].y + 36);
+      const low = Math.max(0, a.top + 8 - l[0].y);      // a short chart: keep the top one in the picture, and the others clear of it
+      l[0].y += low; l[1].y = Math.max(l[1].y, l[0].y + 34); l[2].y = Math.max(l[2].y, l[1].y + 34);
       ctx.textBaseline = "middle";
       for (const e of l) {
         ctx.fillStyle = css(e.v >= 0 ? "--pos-text" : "--neg-text"); ctx.font = `650 14px ${font}`; ctx.fillText(pct(e.v), a.right + 12, e.y - 7);
@@ -86,22 +185,22 @@ function drawChart() {
   today.line?.destroy(); today.line = null;
   const s = today.season;
   if (!s || s.error || $("#today-mode").hidden) return;
-  const o = outlook(), back = s.horizons[today.span], dates = s.recent.dates.slice(-back - 1), real = s.recent.values.slice(-back - 1), now = real.length - 1, last = real[now];
-  const labels = o ? [...dates, ...nextDates(dates[now], o.h, s.every_day)] : dates, lead = Array(now).fill(null), ahead = (p) => [...lead, ...p.map((v) => last * (1 + v / 100))];
-  const color = css(last >= real[0] ? "--pos" : "--neg"), blue = css("--accent"), clear = "transparent", year = o && today.year !== null ? s.years.indexOf(today.year) : -1, small = window.innerWidth < 700;
+  const o = outlook(), far = back(spanNow()), dates = s.recent.dates.slice(-far - 1), real = s.recent.values.slice(-far - 1), now = real.length - 1, last = real[now];
+  const labels = o ? [...dates, ...nextDates(dates[now], o.h, s.every_day)] : dates, lead = Array(now).fill(null), next = (p) => [...lead, ...p.map((v) => last * (1 + v / 100))];
+  const color = css(last >= real[0] ? "--pos" : "--neg"), blue = css("--accent"), clear = "transparent", year = o && today.year !== null ? s.years.indexOf(today.year) : -1, small = $("#chart").parentElement.clientWidth < 520;
   const fade = ({ chart: c }) => { if (!c.chartArea) return clear; const g = c.ctx.createLinearGradient(0, c.chartArea.top, 0, c.chartArea.bottom); g.addColorStop(0, `${color}59`); g.addColorStop(1, `${color}00`); return g; };
   const c = today.line = new Chart($("#chart"), {
     type: "line", plugins: [paint],
     data: { labels, datasets: [
       { data: real, borderColor: color, borderWidth: 2, fill: "start", backgroundColor: fade },
-      ...(o ? [{ data: ahead(o.p90), borderColor: clear, fill: "+1", backgroundColor: `${blue}1f` }, { data: ahead(o.p10), borderColor: clear },
-        { data: ahead(o.p75), borderColor: clear, fill: "+1", backgroundColor: `${blue}38` }, { data: ahead(o.p25), borderColor: clear },
-        { data: ahead(o.p50), borderColor: blue, borderWidth: 2.5 }] : []),
-      ...(year >= 0 ? [{ data: ahead(o.paths[year]), borderColor: css("--ink"), borderWidth: 1.5 }] : []),
+      ...(o ? [{ data: next(o.p90), borderColor: clear, fill: "+1", backgroundColor: `${blue}1f` }, { data: next(o.p10), borderColor: clear },
+        { data: next(o.p75), borderColor: clear, fill: "+1", backgroundColor: `${blue}38` }, { data: next(o.p25), borderColor: clear },
+        { data: next(o.p50), borderColor: blue, borderWidth: 2.5 }] : []),
+      ...(year >= 0 ? [{ data: next(o.paths[year]), borderColor: css("--ink"), borderWidth: 1.5 }] : []),
     ].map((d) => ({ pointRadius: 0, pointHoverRadius: 0, borderJoinStyle: "round", ...d })) },
     options: {
       layout: { padding: { right: o ? 78 : 0 } }, interaction: { mode: "index", intersect: false },
-      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { ...dateTicks(small ? 4 : 8, { month: "short", day: "numeric" }), color: css("--muted") } },
+      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { ...dateTicks(small ? 4 : 8, spanNow() > 2 ? { month: "short", year: "numeric" } : { month: "short", day: "numeric" }), color: css("--muted") } },
         y: { grid: { color: css("--line") }, border: { display: false }, ticks: { color: css("--muted"), maxTicksLimit: 6, callback: axisPrice } } },
       plugins: { legend: { display: false }, tooltip: { enabled: false, external: ({ tooltip: t }) => readChart(t.opacity ? t.dataPoints?.[0]?.dataIndex : null) } },
     },
@@ -116,7 +215,7 @@ function readChart(i) {
   const r = today.line?.$read, el = $("#read"), q = quoteOf(today.sym) || { symbol: today.sym, currency: today.sym.startsWith("^") ? "" : undefined };
   if (!r) return void (el.textContent = "");
   const day = (k) => fmtDate(r.labels[k], { month: "short", day: "numeric", year: "numeric" });
-  if (!isNum(i)) el.innerHTML = r.year >= 0 ? `<b>${today.year}</b> ended ${move(r.o.ends[r.year], 1)}` : r.o ? `Blue: the range past years covered from today's date` : `Too new to have past years`;
+  if (!isNum(i)) el.innerHTML = r.year >= 0 ? `<b>${today.year}</b> ended ${move(r.o.ends[r.year], 1)}` : r.o ? `Blue: the next ${AHEAD[ahead()].replace(/^1 /, "")} in past years` : `Too new to have past years`;
   else if (i <= r.now) el.innerHTML = `<b>${quotePrice(q, r.real[i])}</b> ${move((r.real[i] / r.real[0] - 1) * 100)} · ${day(i)}`;
   else {
     const k = i - r.now, v = r.year >= 0 ? r.o.paths[r.year][k] : r.o.p50[k];
@@ -125,7 +224,12 @@ function readChart(i) {
 }
 function renderMain() {
   const s = today.season, o = outlook(), q = quoteOf(today.sym);
-  $$("#spans button").forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.span) === today.span));
+  $$("#spans button").forEach((b) => {
+    const i = Number(b.dataset.span);
+    b.setAttribute("aria-pressed", i === spanNow());
+    b.disabled = !reaches(i);
+    b.title = b.disabled ? `Prices for ${nameOf(today.sym)} only go back to ${fmtDate(s.recent.dates[0], { month: "short", year: "numeric" })}` : "";
+  });
   const last = s && !s.error ? s.recent.values[s.recent.values.length - 1] : null, price = isNum(q?.price) ? q.price : last;
   $("#main-head").innerHTML = `<div><h1>${esc(nameOf(today.sym))}</h1><p class="quiet">${q?.live ? "Live" : q?.as_of ? `Closed ${fmtDate(q.as_of, { weekday: "short", month: "short", day: "numeric" })}` : /^[A-Z.]+$/.test(today.sym) ? esc(today.sym) : "&nbsp;"}</p></div>
     <div class="big"><b>${quotePrice(q || { symbol: today.sym }, price)}</b>${isNum(q?.change_pct) ? `<span>${dir(q.change_pct)}${move(q.change_pct)}</span>` : ""}</div>`;
@@ -137,20 +241,20 @@ function renderMain() {
     box.innerHTML = !s ? `<div class="bone tall"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div>` : `<h2>Past years</h2>${none(s.error || "This one hasn't traded long enough to compare with past years.")}<button type="button" class="btn-g" data-analyze="${esc(today.sym)}">Full analysis</button>`;
     return;
   }
-  const share = (o.up / o.n) * 100, edge = share - o.base, date = new Date(`${s.date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "long" });
+  const share = (o.up / o.n) * 100, edge = share - o.base, date = new Date(`${s.date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   const say = Math.abs(edge) < 10 ? "About the usual odds." : `${edge > 0 ? "Better" : "Worse"} than the usual odds.`;
   const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-  box.innerHTML = `<h2>${SPANS[today.span][1]} from ${date}</h2>
+  box.innerHTML = `<h2>${AHEAD[ahead()]} from ${date}</h2>
     <p class="score"><b>${o.up}</b> of ${o.n} years</p><p class="say">${esc(theName(today.sym)).replace(/^t/, "T")} was higher. ${say}</p>
     <div class="gauge" role="img" aria-label="${share.toFixed(0)}% from this date, ${o.base.toFixed(0)}% from any date"><i style="width:${share.toFixed(1)}%"></i><u style="left:${o.base.toFixed(1)}%"></u></div>
     <div class="ends"><span>This date <b>${share.toFixed(0)}%</b></span><span>Any date <b>${o.base.toFixed(0)}%</b></span></div>
     <dl>${row("Middle year", move(o.p50[o.h], 1))}${row("Best", `${move(o.ends[o.best], 1)} <small>${s.years[o.best]}</small>`)}${row("Worst", `${move(o.ends[o.worst], 1)} <small>${s.years[o.worst]}</small>`)}${row("Usual dip on the way", move(o.dip, 1))}</dl>
     <h2>Years higher after</h2>
-    <div class="odds">${SPANS.map(([, label], i) => { const x = outlook(i); return `<div class="${i === today.span ? "on" : ""}"><span>${label}</span><span class="track"><i style="width:${((x.up / x.n) * 100).toFixed(0)}%"></i></span><b>${x.up}/${x.n}</b></div>`; }).join("")}</div>
+    <div class="odds">${AHEAD.map((label, i) => { const x = outlook(i); return `<div class="${i === ahead() ? "on" : ""}"><span>${label}</span><span class="track"><i style="width:${((x.up / x.n) * 100).toFixed(0)}%"></i></span><b>${x.up}/${x.n}</b></div>`; }).join("")}</div>
     <button type="button" class="btn-g main-btn" data-analyze="${esc(today.sym)}">Full analysis</button>
     <p class="quiet">A small sample: context, not a forecast.</p>`;
   const top = Math.max(0.1, ...o.ends), low = Math.max(0.1, ...o.ends.map((v) => -v)), unit = 100 / (top + low);
-  bars.innerHTML = `<h2>Each year, ${SPANS[today.span][1]} on</h2><div class="bars" style="--n:${o.n};--zero:${(top * unit).toFixed(1)}%">${s.years.map((y, i) => { const v = o.ends[i];
+  bars.innerHTML = `<h2>Each year, ${AHEAD[ahead()]} on</h2><div class="bars" style="--n:${o.n};--zero:${(top * unit).toFixed(1)}%">${s.years.map((y, i) => { const v = o.ends[i];
     return `<button type="button" data-year="${y}" aria-pressed="${y === today.year}" aria-label="${y}: ${pct(v)}" title="${y}: ${pct(v)}"><span><i class="${v > 0 ? "up" : "down"}" style="${v > 0 ? `bottom:${(low * unit).toFixed(1)}%` : `top:${(top * unit).toFixed(1)}%`};height:${Math.max(1.5, Math.abs(v) * unit).toFixed(1)}%"></i></span><small>${String(y).slice(2)}</small></button>`; }).join("")}</div>`;
 }
 
@@ -196,6 +300,7 @@ async function show(sym, name) {
   save("heroSym", sym);
   if (today.seen[sym]) save("heroSeen", JSON.stringify({ [sym]: { symbol: sym, name: today.seen[sym].name } }));
   renderList(); redraw();
+  if (!$("#today-mode").hidden) newsTree((t) => t.show(sym));
   try { await fast(`/api/season?symbol=${encodeURIComponent(sym)}`, (s) => { today.season = s; redraw(); renderCalendar(); }, still); }
   catch (e) { if (still() && !today.season) { today.season = { error: e.message }; redraw(); renderCalendar(); } }
 }
@@ -226,20 +331,27 @@ async function startToday() {
   api(`/api/news?limit=12&symbols=${syms.map(encodeURIComponent).join(",")}`).then(renderHeadlines).catch(fail("#headlines"));
 }
 function showToday() {
+  hostTree("today");                             // research.js: the news tree, for the chosen market
   if (!today.started) return startToday();
   renderList(); redraw();
+  if (today.board && myPicks().some((t) => !today.board.mine.some((q) => q.symbol === t))) loadBoard();      // one was added on another page
 }
 
 // ---------------------------------------------------------------- header search: "/" to focus, then a ticker or a name
 const search = { all: null, hits: [], at: -1 };
-async function suggest() {
-  const q = $("#site-q").value.trim().toLowerCase();
+/** The stocks we know by heart that fit what's typed, best first. */
+async function matches(text) {
+  const q = text.trim().toLowerCase();
   if (!search.all) {
-    try { search.all = Object.values(await api("/api/universe")).flat().filter((x, i, a) => a.findIndex((y) => y.ticker === x.ticker) === i); } catch { search.all = null; return; }
-    if (q !== $("#site-q").value.trim().toLowerCase()) return suggest();
+    try { search.all = Object.values(await api("/api/universe")).flat().filter((x, i, a) => a.findIndex((y) => y.ticker === x.ticker) === i); } catch { return []; }
   }
   const rank = (x) => { const t = x.ticker.toLowerCase(), n = x.name.toLowerCase(); return t === q ? 0 : t.startsWith(q) ? 1 : n.startsWith(q) ? 2 : n.includes(q) ? 3 : 9; };
-  search.hits = q ? search.all.map((x) => [rank(x), x]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).slice(0, 7).map(([, x]) => x) : [];
+  return q ? search.all.map((x) => [rank(x), x]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).map(([, x]) => x) : [];
+}
+async function suggest() {
+  const typed = $("#site-q").value, hits = await matches(typed);
+  if (typed !== $("#site-q").value) return;
+  search.hits = hits.slice(0, 7);
   search.at = -1;
   drawSuggest();
 }
@@ -304,8 +416,15 @@ $("#today-mode").addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b) return;
   const d = b.dataset;
-  if (d.sym) { show(d.sym, d.name); if (!b.closest(".side")) $("#main").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
-  else if (d.list) { today.list = d.list; renderList(); }
+  if (d.read) return toggleArticle(b);
+  if (d.mine === "edit") { today.edit = !(today.edit && today.list === "mine"); today.list = "mine"; return renderList(); }
+  if (d.mine === "add") return openAdd();
+  if (d.mine === "shut") return shutAdd();
+  if (d.mine) return editMine(d.mine, d.of);
+  if (d.newsym && b.id === "tree-brief") { showMode("news"); window.scrollTo({ top: 0 }); $("#news-q").value = d.newsym; return loadNews(d.newsym, nameOf(d.newsym)); }
+  if (d.newsym) return show(d.newsym);
+  if (d.sym) { const beside = b.closest(".side"); show(d.sym, d.name); if (!beside) $("#main").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
+  else if (d.list) { today.list = d.list; today.edit = false; shutAdd(); renderList(); $("#markets").scrollTop = 0; }
   else if (d.span) { today.span = Number(d.span); save("heroSpan", d.span); redraw(); }
   else if (d.dir) { today.dir = d.dir; renderMovers(); }
   else if (d.year) {

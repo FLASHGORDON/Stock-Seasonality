@@ -1,9 +1,12 @@
 /* The Today page's own layout. Colors, glass and the header are in style.css. */
 /* ---- Layout ---- */
 #today-mode { font-size: 14px; line-height: 1.45; }
-.glassy { display: grid; grid-template-columns: 300px repeat(3, minmax(0, 1fr)); gap: 12px; max-width: 1712px; margin: 0 auto; padding: 12px 16px; }
+.glassy { display: grid; grid-template-columns: 300px minmax(0, 1fr) clamp(440px, 33%, 580px); gap: 12px; max-width: 1712px; margin: 0 auto; padding: 12px 16px; }
 .main { grid-column: 2 / -1; min-height: min(780px, calc(100vh - 90px)); scroll-margin-top: 78px; }
-.cal-box { grid-column: 1 / -1; padding: 20px 22px; }
+/* The chosen stock's news tree, tall and narrow, beside the calendar */
+#today-tree { grid-column: 3 / -1; min-width: 0; min-height: 480px; }
+#today-tree > #news-tree { height: 100%; margin: 0; }
+.cal-box { grid-column: 1 / 3; min-width: 0; padding: 16px 18px; }
 .lists { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .glassy h2 { margin: 0; font-size: 11.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
 .glassy p { margin: 0; }
@@ -13,21 +16,45 @@
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--chip); }
 .seg button { padding: 4px 13px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .seg button:hover { color: var(--ink); }
+.seg button:disabled { opacity: 0.35; cursor: default; }
 .seg button[aria-pressed="true"] { background: var(--chip-2); color: var(--ink); }
-.seg.wide { display: flex; margin: 0 4px 10px; }
+.seg.wide { display: flex; flex: 1; }
 .seg.wide button { flex: 1; }
 .btn-g { padding: 9px 16px; border: 0; border-radius: 9px; background: var(--chip-2); color: var(--ink); font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .btn-g:hover { filter: brightness(1.15); }
 
 /* ---- Market list ---- */
 .side { display: flex; flex-direction: column; padding: 14px 10px 10px; }
-#markets { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
-.m-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 58px; gap: 1px 8px; align-items: baseline; padding: 7px 10px; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
+#markets { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.side-top { display: flex; align-items: center; gap: 6px; margin: 0 4px 8px; }
+.pencil { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 9px; background: var(--chip); color: var(--ink-2); font-size: 17px; line-height: 1; cursor: pointer; }
+.pencil:hover { color: var(--ink); background: var(--chip-2); }
+.pencil[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.add-row { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 4px; padding: 7px 10px; border: 0; border-radius: 9px; background: none; color: var(--accent); font-weight: 600; text-align: left; cursor: pointer; }
+.add-row[hidden], #add-mine form[hidden] { display: none; }
+.add-row:hover { background: var(--chip); }
+.add-row i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--chip-2); font-style: normal; font-size: 16px; line-height: 1; }
+#add-mine form { position: relative; display: flex; gap: 6px; margin: 4px 4px 0; }
+#add-mine input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--chip); color: var(--ink); font: inherit; }
+.add-sug { position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 3; padding: 4px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }
+.add-sug > * { padding: 7px 8px; border-radius: 7px; font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-sug div { cursor: pointer; }
+.add-sug div:hover, .add-sug .on { background: var(--sel); }
+.add-sug b { color: var(--ink); }
+.m-row { display: grid; width: 100%; grid-template-columns: 12px minmax(0, 1fr) auto 58px; gap: 0 8px; align-items: baseline; padding: 4px 10px; line-height: 1.35; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
 .m-row:hover, .s-row:hover { background: var(--chip); }
 .m-row[aria-pressed="true"] { background: var(--sel); }
 .m-row b { font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-row small { grid-column: 2 / -1; font-size: 11.5px; color: var(--muted); }
-.side-foot { margin-top: 8px !important; padding: 10px 10px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.m-row.edit { display: flex; align-items: center; gap: 4px; cursor: default; }
+.m-row.edit b { flex: 0 1 auto; }
+.glassy .m-row.edit small { display: block; margin: 0 auto 0 4px; }
+.m-row.edit b:not(:has(+ small)) { margin-right: auto; }
+.m-row.edit button { flex: none; width: 26px; height: 26px; border: 0; border-radius: 7px; background: var(--chip); color: var(--ink-2); font-size: 14px; line-height: 1; cursor: pointer; }
+.m-row.edit button:hover { background: var(--chip-2); color: var(--ink); }
+.m-row.edit button:disabled { opacity: 0.3; pointer-events: none; }
+.m-row.edit [data-mine="drop"]:hover { color: var(--neg-text); }
+.side-foot { margin-top: auto !important; padding: 10px 10px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .empty { display: grid; gap: 12px; justify-items: start; padding: 8px 10px; }
 
 /* ---- The chosen market ---- */
@@ -85,9 +112,11 @@
 .cal { margin-top: 8px; }
 .cal th.now { color: var(--ink); }
 .cal th.now::after { content: "now"; margin-left: 5px; color: var(--accent); }
-.cal .rowhead { width: 190px; }
+.cal.heatmap th { padding: 3px 4px; font-size: 11.5px; }
+.cal.heatmap .rowhead { width: 150px; font-size: 12.5px; white-space: nowrap; }
+.cal.heatmap td { height: 28px; min-width: 40px; padding: 0 2px; font-size: 11.5px; }
 .cal .own .rowhead { color: var(--ink); font-weight: 700; }
-.cal .own td { height: 38px; font-weight: 650; }
+.cal.heatmap .own td { height: 32px; font-weight: 650; }
 
 /* ---- Lists ---- */
 .col { display: flex; flex-direction: column; padding: 18px 12px 14px; }
@@ -109,22 +138,31 @@
 @keyframes breathe { to { opacity: 0.4; } }
 @media (prefers-reduced-motion: reduce) { .bone, .wait .plot-box::before { animation: none; } }
 
+@media (max-width: 1320px) {
+  .cal.heatmap { border-spacing: 2px; }
+  .cal.heatmap .rowhead { width: 132px; font-size: 12px; }
+  .cal.heatmap td { min-width: 34px; padding: 0; font-size: 11px; }
+}
 @media (max-width: 1180px) {
-  .glassy { grid-template-columns: 280px repeat(2, minmax(0, 1fr)); }
+  .cal-box { padding: 14px; }
+  .cal.heatmap th { padding: 3px 1px; }
+  .cal.heatmap td { font-size: 10.5px; letter-spacing: -0.02em; }
+  .glassy { grid-template-columns: 280px minmax(0, 1fr) 380px; }
   .main-body { grid-template-columns: minmax(0, 1fr); }
   #verdict { padding: 18px 0 0; border-left: 0; border-top: 1px solid var(--line); }
-  .side { align-self: start; }
   #verdict { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 32px; align-items: start; }
   #verdict > * { grid-column: 1; }
   #verdict > dl { grid-column: 2; grid-row: 1 / span 5; margin: 0; }
   #verdict > dl + h2, #verdict > .odds { grid-column: 1 / -1; }
   #verdict > dl + h2 { margin-top: 20px; }
+  .side { align-self: start; }
   .lists { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lists > :last-child { grid-column: 1 / -1; }
 }
 @media (max-width: 860px) {
   .glassy { grid-template-columns: minmax(0, 1fr); padding: 10px; }
   .glassy > * { grid-column: 1 / -1 !important; }
+  #today-tree { height: 560px; }
   .main { order: -1; padding: 16px; }
   .lists { grid-template-columns: minmax(0, 1fr); }
   #verdict { display: flex; align-items: stretch; }
@@ -135,4 +173,74 @@
   #read { text-align: left; min-height: 38px; }
   .plot-box { flex: none; height: 270px; }
   .bars small { font-size: 9.5px; }
+}
+
+/* Both rows of cards on one screen: the first takes what the second leaves. On a very tall window there's room for all of it anyway. */
+@media (min-width: 1181px) and (max-height: 1260px) {
+  .glassy { --second: 380px; }
+  .glassy > .side, .glassy > .main { height: clamp(380px, 100vh - var(--second) - 102px, 780px); min-height: 0; }
+  .cal-box, #today-tree { height: var(--second); min-height: 0; }
+
+  .side { padding: 10px 10px 6px; }
+  .side-top { margin-bottom: 4px; }
+  .m-row { padding: 2px 10px; font-size: 13px; line-height: 1.4; }
+  .m-row small { display: none; }                /* the odds are in the row's tooltip, and beside the chart */
+  .side-foot { padding: 5px 10px 0; font-size: 11.5px; }
+
+  .main { padding: 12px 20px; }
+  .main-head { min-height: 0; align-items: center; }
+  .main-head > div:first-child { display: flex; align-items: baseline; gap: 12px; }
+  .main-head h1 { font-size: 21px; }
+  .big b { font-size: 25px; }
+  .main-body { grid-template-columns: minmax(0, 1fr) clamp(380px, 38%, 470px); gap: 22px; margin-top: 8px; padding-top: 10px; min-height: 0; }
+  .plot { min-height: 0; }
+  .plot-top { margin-bottom: 8px; }
+  .plot-box { min-height: 0; }
+  #year-bars { margin-top: 6px; padding-top: 8px; }
+  .bars { margin-top: 2px; }
+  .bars button { padding: 1px 0 0; }
+  .bars span { height: 42px; }
+
+  #verdict { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(5, auto) 1fr auto; column-gap: 24px; align-items: start; padding-left: 22px; }
+  #verdict > * { grid-column: 1; }
+  #verdict > dl, #verdict > dl + h2, #verdict > .odds { grid-column: 2; }
+  #verdict > dl { grid-row: 1 / span 5; margin: -5px 0 0; font-size: 13px; }
+  #verdict > dl div { padding: 5px 0; }
+  #verdict > dl div:first-child { border-top: 0; }
+  #verdict > dl + h2 { grid-row: 6; margin-top: 10px; }
+  #verdict > .odds { grid-row: 6 / span 2; margin: 30px 0 0; }
+  #verdict > .odds div { padding: 3px 0; }
+  #verdict > .main-btn { grid-row: 6; align-self: end; margin: 8px 0 6px; padding: 7px 16px; }
+  #verdict > .main-btn + .quiet { grid-row: 7; font-size: 11.5px; }
+  .score { margin-top: 6px !important; font-size: 16px; }
+  .score b { font-size: 44px; }
+  .say { margin-top: 4px !important; font-size: 13.5px; }
+  .gauge { margin: 12px 0 7px; }
+
+  .cal-box { padding: 12px 16px; }
+  .cal { margin-top: 2px; }
+  .cal.heatmap { border-spacing: 2px; }
+  .cal.heatmap th { padding-top: 1px; padding-bottom: 1px; }
+  .cal.heatmap td, .cal.heatmap .own td { height: 23px; }
+}
+@media (min-width: 1181px) and (max-width: 1320px) and (max-height: 1260px) {
+  .main-body { grid-template-columns: minmax(0, 1fr) 348px; gap: 16px; }
+  #verdict { column-gap: 18px; padding-left: 16px; }
+  .ends { font-size: 11.5px; }
+}
+/* Wide enough: the list runs down beside both rows, at its full size, and the month table gives up the width. */
+@media (min-width: 1420px) and (max-height: 1260px) {
+  .glassy { grid-template-columns: 290px minmax(0, 1fr) clamp(430px, 30%, 580px); }
+  .glassy > .side { grid-row: 1 / span 2; height: calc(clamp(380px, 100vh - var(--second) - 102px, 780px) + var(--second) + 12px); padding: 14px 10px 10px; }
+  .glassy > .cal-box { grid-column: 2; }
+  .side-top { margin-bottom: 8px; }
+  .m-row { padding: 4px 10px; font-size: inherit; line-height: 1.35; }
+  .m-row small { display: block; }
+  .side-foot { padding: 8px 10px 0; font-size: 12px; }
+}
+@media (min-width: 1420px) and (max-width: 1700px) and (max-height: 1260px) {
+  .cal-box { padding: 12px 14px; }
+  .cal.heatmap th { padding-left: 1px; padding-right: 1px; }
+  .cal.heatmap .rowhead { width: 128px; font-size: 11.5px; }
+  .cal.heatmap td { min-width: 34px; padding: 0; font-size: 10.5px; letter-spacing: -0.02em; }
 }

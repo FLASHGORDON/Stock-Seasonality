@@ -68,3 +68,9 @@ def test_refuses_local_and_private_addresses(monkeypatch):
 
 def test_trim_keeps_short_text_whole():
     assert AR.trim("One two three.") == ("One two three.", False)
+
+
+def test_paragraphs_survive_the_cut():
+    text = "\n\n".join(["One two three four five."] * 100)
+    cut, short = AR.trim(text)
+    assert short and cut.count("\n\n") == 79 and len(cut.split()) == 400

@@ -332,3 +332,119 @@ def test_status_says_when_there_is_no_model(desk, monkeypatch):
     assert not d["ok"] and "Ollama" in d["note"]
     monkeypatch.setenv("NEWSDESK", "off")
     assert "turned off" in c.get("/api/newsdesk/status").get_json()["note"]
+
+
+# ---------------------------------------------------------------- the 3D tree
+def test_tree_links_companies_by_story_newest_first(desk, monkeypatch):
+    from seasonality.web import app as W
+    monkeypatch.setattr(runner, "_desk", desk)
+    monkeypatch.setattr(W.P, "my_tickers", lambda: ["NVDA", "AMD"])
+    desk.store.add([item("old", hours=9 * 24), item("ancient", hours=15 * 24), item("new", ("NVDA", "AMD"), hours=1)])
+    with desk.store.connect() as con:       # what the reader decided, without depending on its rules
+        con.execute("UPDATE stories SET state = 'kept', kind = 'deal', finding = title, facts = '[]'")
+        con.execute("INSERT INTO story_tickers SELECT ticker, 'about', story_id FROM story_tickers WHERE role = 'feed'")
+    c = W.app.test_client()
+    d = c.get("/api/newsdesk/tree").get_json()
+    assert [(i["id"], i["tickers"]) for i in d["items"]] == [("new", ["NVDA", "AMD"]), ("old", ["NVDA"])]
+    assert [x["ticker"] for x in d["companies"]] == ["NVDA", "AMD"] and d["days"] == 14
+    assert [i["id"] for i in c.get("/api/newsdesk/tree?days=7").get_json()["items"]] == ["new"]
+    assert [x["ticker"] for x in c.get("/api/newsdesk/tree?symbols=AAPL,NVDA").get_json()["companies"]] == ["NVDA", "AMD", "AAPL"]
+    assert c.get("/api/newsdesk/tree?days=x").status_code == 400
+
+
+def test_tree_markets_show_what_was_listed_under_them(desk, monkeypatch):
+    from seasonality.web import app as W
+    monkeypatch.setattr(runner, "_desk", desk)
+    monkeypatch.setattr(W.P, "my_tickers", lambda: ["NVDA", "GC=F"])
+    desk.store.add([item("m", ("^GSPC", "NVDA")), item("c", ("NVDA",), hours=2)])
+    with desk.store.connect() as con:
+        con.execute("UPDATE stories SET state = 'kept', finding = title, facts = '[]'")
+        con.execute("INSERT INTO story_tickers VALUES ('NVDA', 'about', 'c')")
+    c = W.app.test_client()
+    d = c.get("/api/newsdesk/tree?only=1&symbols=^GSPC").get_json()
+    assert [(i["id"], i["tickers"]) for i in d["items"]] == [("m", ["^GSPC"])]
+    assert [(x["ticker"], x["name"], x["market"]) for x in d["companies"]] == [("^GSPC", "S&P 500", True)]
+    assert [i["id"] for i in c.get("/api/newsdesk/tree?only=1&symbols=NVDA").get_json()["items"]] == ["c"]      # only what's about it
+    assert [x["ticker"] for x in c.get("/api/newsdesk/tree").get_json()["companies"]] == ["NVDA", "GC=F"]
+    assert c.get("/api/newsdesk/tree?only=1").status_code == 400
+
+
+def test_tree_set_aside_and_cut(desk, monkeypatch):
+    monkeypatch.setattr(runner, "TREE_STORIES", 2)
+    desk.store.add([item(f"s{h}", hours=h) for h in (1, 2, 3)])
+    with desk.store.connect() as con:
+        con.execute("UPDATE stories SET state = 'kept', finding = title, facts = '[]' WHERE id != 's1'")
+        con.execute("UPDATE stories SET state = 'skipped', reason = 'opinion' WHERE id = 's1'")
+        con.execute("INSERT INTO story_tickers SELECT ticker, 'about', story_id FROM story_tickers WHERE role = 'feed'")
+    d = desk.tree(["NVDA"])
+    assert [i["id"] for i in d["items"]] == ["s2", "s3"] and not d["cut"]
+    d = desk.tree(["NVDA"], aside=True)
+    assert [i["id"] for i in d["items"]] == ["s1", "s2"] and d["cut"] == ["NVDA"]
+    assert d["items"][0]["aside"] and d["items"][0]["facts"] == ["Set aside: opinion"]
+
+
+def test_tree_without_the_model_shows_headlines(desk, monkeypatch):
+    monkeypatch.setattr(llm, "status", lambda: {"ok": False, "model": "test", "note": "Ollama isn't running."})
+    monkeypatch.setattr(runner.N, "ticker_news", lambda s: [item("both", ("NVDA", "AMD")), item("old", (s,), hours=20 * 24)])
+    d = desk.tree(["NVDA", "AMD"])
+    assert [(i["id"], i["tickers"]) for i in d["items"]] == [("both", ["NVDA", "AMD"])] and not d["status"]["ok"]
+
+
+# ---------------------------------------------------------------- the week's news (main.py news)
+def test_week_is_spread_over_its_days_and_named_headlines_go_first():
+    rows = [item(f"today{n}", hours=n + 1) for n in range(5)] + [item("named", hours=9, title="Nvidia buys a lab"), item("old", hours=100)]
+    assert [i["id"] for i in runner.spread(rows, 3, "NVIDIA Corp", "NVDA")] == ["named", "old", "today0"]
+
+
+def test_fetch_week_queues_each_story_once_and_says_how_far_back_it_got(desk, monkeypatch):
+    feeds = {"NVDA": [item(f"n{h}", hours=h) for h in range(1, 61)], "^GSPC": [item("n1", ("^GSPC",)), item("last-month", ("^GSPC",), hours=700)], "AMD": []}
+    asked = []
+    monkeypatch.setattr(runner.N, "ticker_news", lambda s, count: asked.append(count) or feeds[s])
+    got = desk.fetch_week(list(feeds), per_stock=4)
+    assert set(asked) == {runner.WEEK_DEEP} and got["new"] == 4
+    rows = {s["symbol"]: s for s in got["stocks"]}
+    assert (rows["NVDA"]["found"], rows["NVDA"]["picked"]) == (60, 4) and rows["NVDA"]["reach"] == pytest.approx(2.5, abs=0.01)
+    assert rows["^GSPC"]["found"] == 1 and rows["^GSPC"]["reach"] is None and rows["AMD"]["found"] == 0
+    assert desk.fetch_week(list(feeds), per_stock=4)["new"] == 0          # run again: nothing twice
+
+
+def test_news_command(desk, model, monkeypatch, capsys):
+    from seasonality import cli
+    from seasonality.strategies import picks as P
+    model(GOOD)
+    monkeypatch.setattr(P, "my_tickers", lambda: ["NVDA", "GC=F"])
+    monkeypatch.setattr(runner, "Desk", lambda: desk)
+    monkeypatch.setattr(runner.N, "ticker_news", lambda s, count: [item()] if s == "NVDA" else [])
+    monkeypatch.setattr(runner.N, "company_info", lambda s: {})
+    assert runner.on_panel()[0] == "^GSPC" and runner.on_panel().count("GC=F") == 1 and runner.on_panel()[-1] == "NVDA"
+    monkeypatch.setattr(llm, "status", lambda: {"ok": False, "model": "test", "note": "Ollama isn't running."})
+    assert cli.main(["news"]) == 1 and "saved" in capsys.readouterr().out and desk.store.counts(["NVDA"])["waiting"] == 1
+    monkeypatch.setattr(llm, "status", lambda: {"ok": True, "model": "test", "note": None})
+    assert cli.main(["news"]) == 0 and "1 worth knowing" in capsys.readouterr().out
+    assert [i["finding"] for i in desk.store.kept(["NVDA"], 7)] == [GOOD["finding"]]
+
+
+def test_stopping_the_command_puts_the_story_back(desk, monkeypatch):
+    desk.store.add([item()])
+    monkeypatch.setattr(runner.R, "read", lambda *a: (_ for _ in ()).throw(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        desk.read_next()
+    assert desk.store.claim()["id"] == "s1"
+
+
+def test_tree_adds_the_latest_broker_ratings_below_the_stories(desk, monkeypatch):
+    from seasonality.web import app as W
+    monkeypatch.setattr(runner, "_desk", desk)
+    desk.store.add([item("s", hours=2)])
+    with desk.store.connect() as con:
+        con.execute("UPDATE stories SET state = 'kept', finding = title, facts = '[]'")
+        con.execute("INSERT INTO story_tickers VALUES ('NVDA', 'about', 's')")
+    rows = [{**action("reiterate" if n == 0 else "downgrade" if n == 1 else "target_up", f"Firm {n}", hours=24 * (45 + n)), "id": f"b{n}", "type": "broker",
+             "tone": "bad" if n == 1 else "good", "url": None, "publisher": f"Firm {n}"} for n in range(20)]
+    asked = []
+    monkeypatch.setattr(D.B, "feed_items", lambda s, days=14: asked.append((s, days)) or rows)
+    get = lambda q: W.app.test_client().get(f"/api/newsdesk/tree?only=1&{q}").get_json()["items"]
+    items = get("ratings=1&symbols=NVDA,^GSPC")
+    assert asked == [("NVDA", 90)] and [i["id"] for i in items] == ["s"] + [f"b{n}" for n in range(1, 13)]      # not the repeated rating
+    assert (items[1]["effect"], items[1]["matters"], items[2]["effect"]) == ("bad", "high", "good")
+    assert [i["id"] for i in get("symbols=NVDA")] == ["s"]

@@ -25,6 +25,7 @@ NEWS_TTL = 10 * 60
 INFO_TTL = 30 * 60
 SPARK_TTL = 10 * 60
 MAX_SYMBOLS = 60
+LATEST = 10         # stories Yahoo gives per symbol unless asked for more: a couple of hours of Nvidia, days of most others
 BROKER_LIMIT = 40   # broker actions shown in a feed, on top of the headlines
 SYMBOL_RE = re.compile(r"^\^?[A-Z0-9][A-Z0-9.\-]{0,11}(=[XF])?$")  # stocks, ^VIX, GC=F, GBPINR=X, BTC-USD
 
@@ -71,11 +72,11 @@ def parse_item(raw: dict, symbol: str) -> dict | None:
     }
 
 
-def ticker_news(symbol: str) -> list[dict]:
-    """Yahoo's stories for the symbol. For a London stock, also those in the UK press that name it (uknews.py)."""
+def ticker_news(symbol: str, count: int = LATEST) -> list[dict]:
+    """Yahoo's newest stories for the symbol, up to `count` (it stops at about 200). For a London stock, also those in the UK press that name it (uknews.py)."""
     def compute():
         try:
-            raw = yf.Ticker(symbol).news or []
+            raw = yf.Ticker(symbol).get_news(count=count) or []
         except Exception as e:
             log.warning("News for %s failed: %s", symbol, e)
             raw = []
@@ -85,7 +86,7 @@ def ticker_news(symbol: str) -> list[dict]:
             seen = {i["title"].lower() for i in items}      # Yahoo carries some UK papers too
             items += [i for i in UK.for_symbol(symbol, name) if i["title"].lower() not in seen]
         return items
-    return _cached(("news", symbol), NEWS_TTL, compute)
+    return _cached(("news", symbol, count), NEWS_TTL, compute)
 
 
 def merge(per_symbol: dict[str, list[dict]], limit: int) -> list[dict]:

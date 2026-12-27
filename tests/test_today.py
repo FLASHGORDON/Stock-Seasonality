@@ -62,7 +62,7 @@ def test_api(monkeypatch):
     c = W.app.test_client()
     s = c.get("/api/season?symbol=^GSPC").get_json()
     assert len(s["paths"]) == len(s["years"]) and all(len(v) == 127 for v in s["paths"])
-    assert s["base_up_pct"] == [100] * 3 and len(s["months"]) == 12 and len(s["recent"]["dates"]) == 127
+    assert s["base_up_pct"] == [100] * 3 and len(s["months"]) == 12 and len(s["recent"]["dates"]) == 8 * 126 + 1      # 4 years back, 6 months ahead
     o = c.get("/api/outlooks").get_json()
     assert o["AAPL"]["up"] == o["AAPL"]["years"] > 0 and len(o["^GSPC"]["spark"]) == 30
     assert c.get("/api/season?symbol=NOPE").status_code == 404 and c.get("/api/season?symbol=<x>").status_code == 400
@@ -124,3 +124,33 @@ def test_refresh_replaces_the_saved_answer_and_your_list_has_its_own(monkeypatch
     assert ask("a=1&refresh=1") == 2 and ask("a=1&fast=1") == 2      # a forced download is what the next visit sees
     mine.append("TSLA")
     assert ask("a=1&fast=1") == 3                                    # a changed list never shows the old ranking
+
+
+def test_every_stock_of_yours_is_listed_and_a_new_one_shows_at_once(monkeypatch, tmp_path):
+    monkeypatch.setattr(W, "_SAVED", tmp_path)
+    monkeypatch.setattr(W, "_cache", {})
+    mine = [f"T{n}" for n in range(17)]
+    monkeypatch.setattr(W.P, "my_tickers", lambda: list(mine))
+    monkeypatch.setattr(W.H, "live_quotes", lambda t: {})
+    ask = lambda: [q["symbol"] for q in W.app.test_client().get("/api/today?fast=1").get_json()["mine"]]
+    assert ask() == mine
+    mine.append("NEW")
+    assert ask() == mine          # not the saved answer for the old list
+
+
+def test_answers_saved_by_other_code_are_not_used(monkeypatch, tmp_path):
+    monkeypatch.setattr(W, "_SAVED", tmp_path)
+    monkeypatch.setattr(W.P, "my_tickers", lambda: [])
+    price = {"now": 1.0}
+    monkeypatch.setattr(W.H, "live_quotes", lambda t: {"^GSPC": {"price": price["now"], "change_pct": 0.1, "as_of": None}})
+
+    def ask():
+        W._cache.clear()
+        return W.app.test_client().get("/api/today?fast=1").get_json()["board"][0]["price"]
+    monkeypatch.setattr(W, "_VERSION", "old")
+    assert ask() == 1.0
+    price["now"] = 2.0
+    assert ask() == 1.0
+    monkeypatch.setattr(W, "_VERSION", "new")
+    assert ask() == 2.0
+    W._cache.clear()

@@ -56,10 +56,20 @@ seasonality/
   web/        app.py            Flask API + server (main.py serve)
               simple.py         Simple view (plain words), ask.py = Ask Claude, today.py = the Today page's numbers
               static/           dashboard (index.html, app.js, today.js + today.css = Today, research.js = Investors + News,
+                                news-tree.js + news-tree.css = the 3D news tree,
                                 shell.js = header + theme on every page), widget.html,
-                                ideas.html, predict.html, agents.html, settings.html; Chart.js vendored, works offline on the LAN
+                                ideas.html, predict.html, agents.html, settings.html; Chart.js and three.js vendored, work offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
 windows/                        build_app.ps1 + StockSeasonality.spec = the Windows app; install.ps1 runs it from source
 .github/workflows/windows.yml   tests on Windows, builds the Windows zip and checks the packaged app starts
 tests/                          offline tests (synthetic data and recorded SEC fixtures): uv run pytest
+```
+
+`static/vendor/three.bundle.js` holds only the parts of three.js that `news-tree.js` uses. To use another part or update
+it: `npm i three esbuild`, put the two `export { ... } from` lines below in `entry.js`, run
+`npx esbuild entry.js --bundle --minify --format=esm --outfile=three.bundle.js`, and put the license comment back on top.
+
+```js
+export { AdditiveBlending, BufferGeometry, Color, DoubleSide, Float32BufferAttribute, Mesh, PerspectiveCamera, Points, QuadraticBezierCurve3, Scene, ShaderMaterial, Vector3, WebGLRenderer } from "three";
+export { OrbitControls } from "three/addons/controls/OrbitControls.js";
 ```

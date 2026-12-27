@@ -9,8 +9,18 @@ const newsState = { sym: null, name: null };
 window.onModeShown = (mode) => {
   if (mode === "investors" && !$("#inv-known").innerHTML) renderInvestorQuick();
   if (mode === "news" && !newsState.sym) renderNewsQuick();
-  if (mode === "news") { loadNewsletters(); newsMode().catch(() => {}); }
+  if (mode === "news") { loadNewsletters(); newsMode().catch(() => {}); hostTree("news"); }
 };
+// The 3D tree (news-tree.js) brings three.js with it, so it's loaded the first time the News tab opens.
+// There's one, and it moves to the page being shown: small on Today, for the chosen market, or whole on News.
+let treeOn = "";
+function hostTree(page) {
+  if (treeOn === page) return newsTree((t) => t.open());
+  treeOn = page;
+  $(page === "today" ? "#today-tree" : "#news-split").append($("#news-tree"));
+  newsTree((t) => t.host(page === "today", page === "today" ? today.sym : $("#news-split").classList.contains("on") ? newsState.sym : null));
+}
+const newsTree = (use) => import("/static/news-tree.js").then(use).catch((e) => console.error("News tree:", e));
 
 // ---------------------------------------------------------------- investors
 function renderInvestorQuick() {
@@ -142,11 +152,94 @@ const HINT = {
 async function newsMode() {
   const s = await api("/api/newsdesk/status");
   deskOff = s.ok ? "" : s.note;
-  $("#news-form .hint").textContent = s.ok ? HINT.desk : HINT.plain;
+  $("#news-hint").textContent = s.ok ? HINT.desk : HINT.plain;
   $('label[for="news-q"]').textContent = s.ok ? "Ask the news, or name a stock" : "News for a stock, currency or commodity";
   $("#news-q").placeholder = s.ok ? "NVDA, gold, or a question: why is Nvidia falling?" : "Ticker, company, currency or commodity, e.g. NVDA, GBP to INR, gold";
   return s.ok;
 }
+
+// ---- The page is split. With a stock: brokers and company filings on the left, the news tree turned to it on the right, and
+// the brief underneath. Without one: the latest news on the left, each story showing its company on the tree, and the
+// answer to a question on top.
+function splitNews(on) {
+  const split = $("#news-split"), out = $("#news-out");
+  if (on === split.classList.contains("on")) return;
+  split.classList.toggle("on", on);
+  $("#news-company").classList.toggle("latest", !on);
+  $("#news-company").setAttribute("aria-label", on ? "Brokers and company filings" : "Latest news");
+  if (on) {
+    split.after(out);
+    $("#news-form").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });     // both panes in the window
+  } else { split.before(out); companyShown = ""; latestShown = ""; latestPane(); }
+}
+let stories = null, latestShown = "";
+/** news-tree.js: the stories on the tree, on every load. */
+window.onTreeStories = (d) => { stories = d; latestPane(); };
+function latestPane() {
+  const pane = $("#news-company");
+  if (!stories || !pane.classList.contains("latest")) return;
+  const names = new Map(stories.companies.map((c) => [c.ticker, c.name || c.ticker])), rows = stories.items.filter((i) => i.type !== "broker" && !i.aside);
+  const html = `<div class="result-head"><h2>Latest news</h2></div>
+    <p class="small">Point at a story to find its company on the tree. Click to open it there.</p>
+    <div class="late-list">${rows.map((i) => `<button type="button" class="late ${esc(i.effect)}" data-late="${esc(i.id)}" data-on="${esc(i.tickers.join(" "))}">
+      <small><b>${esc(i.tickers.map((t) => names.get(t)).join(", "))}</b> · ${whenHtml(i.published)}</small><span>${i.effect === "neutral" ? "" : `<span class="arrow">${ARROW[i.effect]}</span> `}${esc(i.finding)}</span></button>`).join("")
+      || `<p class="small">No stories yet. They come in while the app runs; <code>main.py news</code> fetches the last 7 days.</p>`}</div>`;
+  if (html !== latestShown) {                    // leave the reader's place alone when nothing changed
+    const at = $(".late-list", pane)?.scrollTop || 0;
+    pane.innerHTML = latestShown = html;
+    $(".late-list", pane).scrollTop = at;
+  }
+  if (!rows.some((i) => i.id === pointing)) pointAt(rows[0]?.id);        // the newest, until the reader points at another
+  else markLate();
+}
+let pointing = null, turned = { sym: null, sel: null };
+function pointAt(id) {
+  pointing = id || null;
+  markLate();
+  newsTree((t) => t.point(pointing));
+}
+/** The row the tree is showing: the open story, or the one pointed at. With a company chosen there, its other stories too. */
+function markLate() {
+  $$("#news-company .late").forEach((b) => {
+    b.classList.toggle("sel", b.dataset.late === (turned.sym ? turned.sel : pointing));
+    b.classList.toggle("here", !!turned.sym && b.dataset.on.split(" ").includes(turned.sym));
+  });
+}
+/** news-tree.js: what the tree is turned to. */
+window.onTreeTurn = (sym, sel) => {
+  const other = sym !== turned.sym;
+  turned = { sym, sel };
+  markLate();
+  const box = $("#news-company .late-list"), row = box && sym && (box.querySelector(".sel") || (other && box.querySelector(".here")));
+  if (row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = row.offsetTop - 40;
+};
+for (const type of ["mouseover", "focusin"]) $("#news-company").addEventListener(type, (e) => { const b = e.target.closest("[data-late]"); if (b && b.dataset.late !== pointing) pointAt(b.dataset.late); });
+$("#news-company").addEventListener("click", (e) => { const b = e.target.closest("[data-late]"); if (b) { pointAt(b.dataset.late); newsTree((t) => t.pick(b.dataset.late)); } });
+let companyShown = "";
+async function companyPane(sym, name) {
+  splitNews(true);
+  newsTree((t) => t.show(sym));
+  if (companyShown === sym) return;              // already there, e.g. the model went away while the page was filling
+  companyShown = sym;
+  const pane = $("#news-company"), q = encodeURIComponent(sym), here = () => companyShown === sym;
+  pane.innerHTML = `<div class="result-head"><h2>${esc(name || sym)} <span class="sub">${name ? esc(sym) : ""}</span></h2>
+      <button type="button" class="secondary sm" data-unsplit>Close</button></div>
+    <div class="row"><button type="button" class="secondary sm" data-pick="${esc(sym)}">Check it in Stock picks</button>
+      <button type="button" class="secondary sm" data-analyze="${esc(sym)}">Full analysis</button></div>
+    <div id="company-brokers"><p class="desk-status"><span class="spinner inline"></span>What brokers are saying…</p></div>
+    <div id="company-filings"><p class="desk-status"><span class="spinner inline"></span>Company filings…</p></div>`;
+  const none = (title, text) => `<section class="brokers"><h3>${title}</h3><p class="small">${esc(text)}</p></section>`;
+  // Each fills in as it arrives: brokers don't wait for the SEC
+  api(`/api/brokers/${q}`).then((b) => (b.status === "ok" ? brokersHtml(b) : none("What brokers are saying", b.note || "No analyst coverage.")),
+    (e) => none("What brokers are saying", e.message)).then((html) => { if (here()) $("#company-brokers").innerHTML = html; });
+  api(`/api/filings/${q}`).then((f) => (f.status === "ok" ? `<section class="brokers">${fundamentalsHtml(f)}</section>` : f.rns || f.status === "no_contact"
+    ? `<section class="brokers"><h3>Company filings</h3>${fundamentalsHtml(f)}</section>` : none("Company filings", f.note || "Not available.")),
+    (e) => none("Company filings", e.message)).then((html) => { if (here()) $("#company-filings").innerHTML = html; });
+}
+/** news-tree.js: another company was chosen in the tree. A stock's page beside it follows. */
+window.onTreeCompany = (sym, name) => {
+  if (sym && sym !== newsState.sym && $("#news-split").classList.contains("on")) { $("#news-q").value = sym; loadNews(sym, name); }
+};
 
 async function plainSearch(q) {
   const out = $("#news-out"), run = ++newsRun;
@@ -156,6 +249,7 @@ async function plainSearch(q) {
     if (run !== newsRun) return;
     if (match) return plainNews(match.ticker, match.name);
     if (alternatives.length === 1) return plainNews(alternatives[0].ticker, alternatives[0].name);
+    splitNews(false);
     out.innerHTML = alternatives.length
       ? `<div class="card confirm-card"><h3>Which one?</h3><div class="alt-list">${altButtons(alternatives)}</div></div>`
       : `<div class="card error">Nothing found for “${esc(q)}”.</div>`;
@@ -165,11 +259,10 @@ async function plainSearch(q) {
 async function plainNews(sym, name) {
   const out = $("#news-out"), run = ++newsRun;
   Object.assign(newsState, { sym, name });
-  loading(out, `Headlines${/[=^.]/.test(sym) ? "" : " and SEC filings"} for ${sym}…`);
+  companyPane(sym, name);
+  loading(out, `Headlines for ${sym}…`);
   try {
-    const [n, f, b] = await Promise.all([api(`/api/news?limit=50&brokers=1&symbols=${encodeURIComponent(sym)}`),
-                                         api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null),
-                                         api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)]);
+    const n = await api(`/api/news?limit=50&brokers=1&symbols=${encodeURIComponent(sym)}`);
     if (run !== newsRun) return;
     const items = n.items.map((it) => it.type === "broker" ? brokerItemHtml(it) : `<li style="margin-bottom:8px"><a href="${esc(it.url)}" target="_blank" rel="noopener"><b>${esc(it.title)}</b></a>
         <div class="small">${esc(it.publisher)}${it.published ? ` · ${esc(new Date(it.published).toLocaleString())}` : ""}
@@ -177,18 +270,15 @@ async function plainNews(sym, name) {
         ${it.summary ? `<div class="small">${esc(it.summary.slice(0, 240))}${it.summary.length > 240 ? "…" : ""}</div>` : ""}
         <button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false" style="margin-top:4px">Read ▾</button>
         <div class="article" hidden></div></li>`).join("");
-    out.innerHTML = `<div class="card">${deskOff ? `<p class="desk-status warn">${esc(deskOff)} Showing the plain headlines.</p>` : ""}<div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2>
-        <div class="sub">Yahoo Finance headlines and broker actions · updated ${esc(n.updated)}</div></div>
-        <div class="row"><button class="secondary" data-pick="${esc(sym)}">Check it in Stock picks</button>
-          <button class="secondary" data-analyze="${esc(sym)}">Full analysis</button></div></div>
-      ${b && b.status === "ok" ? brokersHtml(b) : ""}
-      ${items ? `<h3 style="margin-top:16px">Headlines and broker actions</h3><ul style="list-style:none;padding:0;margin:8px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}
-      ${f && (f.status !== "not_company" || f.rns) ? fundamentalsHtml(f) : ""}</div>`;
+    out.innerHTML = `<div class="card">${deskOff ? `<p class="desk-status warn">${esc(deskOff)} Showing the plain headlines.</p>` : ""}<h2>Headlines and broker actions <span class="sub">${esc(sym)}</span></h2>
+        <div class="sub">Yahoo Finance · updated ${esc(n.updated)}</div>
+      ${items ? `<ul style="list-style:none;padding:0;margin:12px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}</div>`;
   } catch (e) { errorBox(out, e.message); }
 }
 
 async function searchNews(q) {
   const out = $("#news-out"), run = ++newsRun;
+  if (/[\s?]/.test(q)) splitNews(false);         // a question, most likely: its answer goes on top
   loading(out, `Looking up “${q}”…`);
   try {
     if (!(await newsMode())) return run === newsRun ? plainSearch(q) : undefined;
@@ -197,10 +287,11 @@ async function searchNews(q) {
     if (run !== newsRun) return;
     if (d.question) return askNews(d.question, d.symbols);
     if (d.symbols.length) return loadNews(d.symbols[0].ticker, d.symbols[0].name);
+    splitNews(false);
     out.innerHTML = d.alternatives.length
       ? `<div class="card confirm-card"><h3>Which one?</h3><div class="alt-list">${altButtons(d.alternatives)}</div></div>`
       : `<div class="card error">Nothing found for “${esc(q)}”.</div>`;
-  } catch (e) { if (run === newsRun) errorBox(out, e.message); }
+  } catch (e) { if (run === newsRun) { splitNews(false); errorBox(out, e.message); } }
 }
 
 const leftHtml = (d) => (d && d.counts.waiting ? `<p class="desk-status">${d.counts.waiting} ${d.counts.waiting === 1 ? "story is" : "stories are"} still being read; search again in a minute to include them.</p>` : "");
@@ -247,6 +338,7 @@ async function readUp(sym, run, draw) {
 
 async function askNews(question, symbols) {
   const out = $("#news-out"), run = ++newsRun, syms = symbols.map((s) => s.ticker);
+  splitNews(false);
   if (syms.length === 1) Object.assign(newsState, { sym: syms[0], name: symbols[0].name });
   out.innerHTML = `<div class="card"><h2>${esc(question)}</h2>
     <div class="sub">${syms.length ? `From stored news on${chipsHtml(syms)}` : "From the stored news on every stock you follow"}</div>
@@ -272,15 +364,10 @@ async function loadNews(sym, name) {
   catch (e) { return errorBox(out, e.message); }
   if (run !== newsRun) return;
   Object.assign(newsState, { sym, name });
-  out.innerHTML = `<div class="card"><div class="result-head"><div><h2>${esc(name || sym)} <span class="sub">${esc(sym)}</span></h2></div>
-      <div class="row"><button class="secondary" data-pick="${esc(sym)}">Check it in Stock picks</button>
-        <button class="secondary" data-analyze="${esc(sym)}">Full analysis</button></div></div>
+  companyPane(sym, name);
+  out.innerHTML = `<div class="card"><h2>Brief <span class="sub">${esc(name || sym)}</span></h2>
     <div id="desk-wait"><p class="desk-status"><span class="spinner inline"></span>Fetching the latest…</p></div>
-    <div id="desk-answer"></div><div id="desk-items"></div><div id="desk-company"></div></div>`;
-  Promise.all([api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null), api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)])
-    .then(([f, b]) => {
-      if (run === newsRun) $("#desk-company").innerHTML = (b && b.status === "ok" ? brokersHtml(b) : "") + (f && (f.status !== "not_company" || f.rns) ? fundamentalsHtml(f) : "");
-    });
+    <div id="desk-answer"></div><div id="desk-items"></div></div>`;
   let shown = "";
   const draw = (d) => {
     $("#desk-wait").innerHTML = deskNote(d);
@@ -375,7 +462,7 @@ async function toggleArticle(btn) {
   }
   box.dataset.loaded = a.status === "ok" ? "1" : "";
   box.innerHTML = a.status === "ok"
-    ? `<p style="margin:8px 0;font-size:15px;line-height:1.6;max-width:72ch">${esc(a.text)}</p>
+    ? `${a.text.split(/\n+/).map((p) => `<p class="story-text">${esc(p)}</p>`).join("")}
        <p class="legend-note">${a.words} words${a.truncated ? ", the opening of the story" : ""} · <a href="${esc(a.url)}" target="_blank" rel="noopener">Continue at the source ↗</a></p>`
     : `<p class="legend-note">${esc(a.reason || "Couldn't read this one")}. <a href="${esc(btn.dataset.read)}" target="_blank" rel="noopener">Open it at the source ↗</a></p>`;
 }
@@ -384,6 +471,13 @@ $("#news-form").addEventListener("submit", (e) => { e.preventDefault(); const q 
 $("#news-mode").addEventListener("click", (e) => {
   const r = e.target.closest("[data-read]");
   if (r) return toggleArticle(r);
+  if (e.target.closest("[data-unsplit]")) {
+    newsRun++;                                   // stop filling the page that's being closed
+    Object.assign(newsState, { sym: null, name: null });
+    $("#news-q").value = $("#news-out").innerHTML = "";
+    splitNews(false);
+    return newsTree((t) => t.all());
+  }
   const b = e.target.closest("[data-newsym], .alt[data-ticker], [data-pick], [data-analyze]");
   if (!b) return;
   if (b.dataset.newsym) { $("#news-q").value = b.dataset.newsym; loadNews(b.dataset.newsym); }

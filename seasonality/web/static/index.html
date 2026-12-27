@@ -6,6 +6,7 @@
   <title>Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/today.css">
+  <link rel="stylesheet" href="/static/news-tree.css">
   <script src="/static/shell.js"></script>
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
@@ -16,15 +17,22 @@
   <section id="today-mode">
     <div class="glassy">
       <section class="glass side" aria-label="Markets">
-        <div class="seg wide" id="lists" role="group" aria-label="Which list"><button type="button" data-list="board">Markets</button><button type="button" data-list="mine">Your stocks</button></div>
+        <div class="side-top"><div class="seg wide" id="lists" role="group" aria-label="Which list"><button type="button" data-list="board">Markets</button><button type="button" data-list="mine">Your stocks</button></div>
+          <button type="button" class="pencil" id="edit-mine" data-mine="edit" aria-pressed="false" aria-label="Edit your stocks" title="Edit your stocks"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z M14 6.5l3.5 3.5"/></svg></button></div>
         <div id="markets"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div>
+        <div id="add-mine" hidden>
+          <button type="button" class="add-row" data-mine="add"><i>+</i> Add a stock</button>
+          <form hidden><div class="add-sug" role="listbox" id="add-sug" hidden></div>
+            <input type="text" role="combobox" aria-label="Add a stock: ticker or company" aria-controls="add-sug" aria-expanded="false" aria-autocomplete="list" placeholder="Ticker or company" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <button type="button" class="pencil" data-mine="shut" aria-label="Cancel">×</button></form>
+        </div>
         <p class="side-foot"><span id="clock"></span></p>
       </section>
       <section class="glass main" id="main" aria-label="Chosen market">
         <div class="main-head" id="main-head"></div>
         <div class="main-body">
           <div class="plot">
-            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="Span"><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button></div><p id="read"></p></div>
+            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="How far back"><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button><button type="button" data-span="3">1Y</button><button type="button" data-span="4">2Y</button><button type="button" data-span="5">4Y</button></div><p id="read"></p></div>
             <div class="plot-box"><canvas id="chart" role="img" aria-label="Price up to today, then the range past years covered from this date"></canvas><p id="chart-msg"></p></div>
             <div id="year-bars"></div>
           </div>
@@ -32,6 +40,7 @@
         </div>
       </section>
       <section class="glass cal-box"><h2>Average return by month, up to 20 years</h2><div id="sectors"><div class="bone tall"></div></div></section>
+      <div id="today-tree"></div>
       <div class="lists">
       <section class="glass col"><div class="col-head"><h2>Moving</h2><div class="seg" id="dirs" role="group" aria-label="Direction"><button type="button" data-dir="up">Up</button><button type="button" data-dir="down">Down</button></div></div><div id="movers"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="hot">All hot stocks</button></section>
       <section class="glass col"><div class="col-head"><h2>Favorable now</h2><span class="quiet">chance up, 20 days</span></div><div id="today-picks"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="picks">All picks</button></section>
@@ -212,10 +221,13 @@
         </div>
         <button class="primary" type="submit">Search</button>
         <div id="news-quick" class="quick"></div>
-        <p class="hint">A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and
-          stock lists are set aside. It can misread a story, so open the source before acting on it.</p>
       </form>
       <div id="news-out"></div>
+      <div id="news-split">
+        <aside class="card latest" id="news-company" aria-label="Latest news"></aside>
+        <section class="card" id="news-tree" aria-label="News tree"></section>
+      </div>
+      <p class="hint" id="news-hint"></p>
       <div id="news-letters"></div>
     </section>
   </main>

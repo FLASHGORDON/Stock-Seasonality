@@ -82,3 +82,16 @@ def test_news_feed_mixes_in_broker_actions(monkeypatch):
     r = web.app.test_client().get("/api/news?symbols=NVDA&brokers=1")
     assert r.status_code == 200 and r.get_json()["items"][0]["firm"] == "Wells Fargo"
     assert web.app.test_client().get("/api/brokers/GC=F").get_json()["status"] == "not_covered"
+
+
+def test_an_empty_lookup_is_retried_and_never_replaces_real_ratings(monkeypatch):
+    good, answers, clock = pd.DataFrame({"Firm": ["Alpha"]}), [], {"now": 1000.0}
+    monkeypatch.setattr(B, "_last", {})
+    monkeypatch.setattr(B.time, "time", lambda: clock["now"])
+    monkeypatch.setattr(B.yf, "Ticker", lambda s: type("T", (), {"upgrades_downgrades": answers.pop(0)})())
+    answers += [pd.DataFrame(), good, None]
+    assert B._raw_actions("NVDA") is None and B._raw_actions("NVDA") is None and len(answers) == 2      # waits a minute
+    clock["now"] += B.RETRY + 1
+    assert B._raw_actions("NVDA") is good
+    clock["now"] += B.TTL + 1
+    assert B._raw_actions("NVDA") is good and not answers              # Yahoo gave nothing: the last ones stay

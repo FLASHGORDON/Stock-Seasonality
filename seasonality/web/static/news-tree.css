@@ -1,0 +1,150 @@
+/* The news tree (news-tree.js): whole on the News page, small on Today. A see-through black card like the others; nearly
+   solid in the light theme, because the tree is drawn with light and needs the dark behind it. */
+#news-tree {
+  --ink: #f2f5fb; --ink-2: #b9c4d8; --muted: #8292ad; --line: rgba(255, 255, 255, 0.09); --line-2: rgba(255, 255, 255, 0.2); --chip: rgba(255, 255, 255, 0.08); --chip-2: rgba(255, 255, 255, 0.18);
+  --accent: #7cc4ff; --s1: #7cc4ff; --pos: #4fe0a0; --neg: #ff6f7d; --good: #4fe0a0; --critical: #ff6f7d; --border: var(--line); --surface-2: var(--chip); --panel: rgba(10, 16, 30, 0.86);
+  color-scheme: dark; position: relative; height: clamp(580px, 84vh, 980px); padding: 0; overflow: hidden; color: var(--ink); background: rgba(5, 8, 14, 0.5); border-color: var(--edge);
+}
+:root[data-theme="light"] #news-tree { background: rgba(20, 28, 44, 0.9); }
+.tree-stage, .tree-stage canvas, .tree-labels, .tree-lines { position: absolute; inset: 0; }
+.tree-stage canvas { display: block; cursor: grab; opacity: 0.88; -webkit-mask-image: linear-gradient(transparent 56px, #000 104px); mask-image: linear-gradient(transparent 56px, #000 104px); }      /* fades out under the heading */
+.tree-stage:focus, .tree-open:focus { outline: none; }
+.tree-stage canvas:active { cursor: grabbing; }
+.tree-stage.over canvas { cursor: pointer; }
+.tree-lines { width: 100%; height: 100%; pointer-events: none; fill: none; }
+.tree-lines path { stroke: rgba(160, 190, 235, 0.2); stroke-width: 1; }
+.tree-lines path.on { stroke: rgba(255, 255, 255, 0.85); }
+.tree-labels { pointer-events: none; overflow: hidden; }
+.tree-labels > * { position: absolute; left: 0; top: 0; white-space: nowrap; }
+.tree-labels button { pointer-events: auto; border: 0; background: none; cursor: pointer; }
+.tree-co { padding: 2px 6px; color: var(--ink); font-size: 14px; font-weight: 680; letter-spacing: 0.02em; text-shadow: 0 0 10px #060a14, 0 0 4px #060a14, 0 1px 2px #060a14; }
+.tree-co span { margin-left: 5px; font-size: 12px; font-weight: 500; color: var(--ink-2); }
+.tree-co.none { color: var(--muted); font-weight: 500; font-size: 12px; }
+.tree-co:hover { color: var(--accent); }
+.tree-story { height: 22px; padding: 0 4px; font-size: 12.5px; line-height: 22px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; text-shadow: 0 0 6px #060a14; }
+.tree-story.left { text-align: right; }
+.tree-story time { margin-right: 7px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tree-story i { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; }
+.tree-story.aside { color: var(--muted); }
+.tree-story:hover, .tree-story.on { color: #fff; }
+.tree-story.tip { padding: 0 10px; border-radius: 7px; background: var(--panel); color: #fff; max-width: 420px; }
+/* The chosen story, opened in its headline's place */
+.tree-labels > .tree-open { pointer-events: auto; white-space: normal; z-index: 2; overflow-y: auto; overscroll-behavior: contain; padding: 0 12px; border: 1px solid rgba(124, 196, 255, 0.5); border-radius: 10px; background: var(--panel); animation: tree-open 0.25s ease-out; }
+.tree-open .desk-list { margin: 0; }
+.tree-open .desk-item { border: 0; padding: 10px 14px 10px 0; font-size: 13px; }
+.tree-open .desk-facts { padding-left: 24px; font-size: 12.5px; }
+.tree-labels .tree-open .secondary { background: var(--chip-2); }
+.tree-labels .tree-open .chip { background: var(--chip); }
+.tree-open .story-text { margin: 7px 0; max-width: none; font-size: 13.5px; line-height: 1.45; color: var(--ink); }
+.tree-open .desk-item { max-width: none; }
+/* Reading: the story has the pane's whole height, and what steers the whole tree steps aside until it's closed */
+@media (min-width: 761px) {
+  .reading:not(.compact) .tree-head { right: calc(var(--card) + 16px); padding-right: 0; }
+  .reading:not(.compact) .tree-head label, .reading:not(.compact) .tree-head .seg { display: none; }
+  .reading:not(.compact) .tree-zoom { right: calc(var(--card) + 26px); }
+  .reading:not(.compact) .tree-key { display: none; }
+}
+.compact .tree-labels > .tree-open { z-index: 3; padding: 0 10px; background: rgba(8, 13, 24, 0.96); }        /* Today: over the whole little card */
+.compact .tree-open .story-text { font-size: 13px; }
+.tree-open .tree-fold { position: sticky; top: 4px; float: right; margin: 4px -8px 0 4px; width: 24px; height: 24px; border-radius: 6px; font-size: 17px; line-height: 1; color: var(--ink-2); }
+.tree-open .tree-fold:hover { background: var(--chip-2); color: #fff; }
+@keyframes tree-open { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tree-labels > .tree-open { animation: none; } }
+.tree-head { position: absolute; inset: 0 0 auto; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; padding: 16px 20px 22px; pointer-events: none; }
+.tree-head > * { pointer-events: auto; }
+.tree-head > div:first-child { flex: 1 1 240px; pointer-events: none; }
+#news-tree .tree-head h2 { margin: 0; font-size: 19px; font-weight: 680; letter-spacing: -0.015em; text-transform: none; color: var(--ink); }
+.tree-head .sub { color: var(--muted); font-size: 12px; }
+.tree-head label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+.tree-head input[type="checkbox"] { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.tree-key { position: absolute; left: 20px; bottom: 14px; z-index: 1; display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding-right: 110px; font-size: 11.5px; color: var(--muted); pointer-events: none; }
+.tree-key i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; }
+.tree-key .age { width: 46px; height: 4px; border-radius: 2px; vertical-align: middle; }
+.tree-zoom { position: absolute; right: 16px; bottom: 14px; z-index: 1; display: flex; gap: 4px; }
+.tree-zoom button { width: 32px; height: 32px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--panel); font-size: 17px; line-height: 1; cursor: pointer; }
+.tree-msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; color: var(--ink-2); pointer-events: none; }
+.tree-list { position: absolute; top: 74px; right: 16px; bottom: 58px; z-index: 2; width: 350px; padding: 0 10px 10px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line-2); border-radius: 12px; background: var(--panel); }
+.tree-list h3 { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; margin: 0 -10px 4px; padding: 10px 14px; background: #0a101e; }
+.tree-list h3 span { flex: 1; }
+.tree-list .desk-list { margin: 0; }
+.tree-list .desk-item { padding: 10px; border-radius: 8px; border-top: 0; cursor: pointer; }
+.tree-list .desk-item:hover { background: var(--chip); }
+.tree-list .desk-item.sel { background: rgba(124, 196, 255, 0.16); }
+.tree-list .desk-facts { padding-left: 28px; }
+/* The latest news, or a searched stock's brokers and filings, on the left; the tree on the right. Both as tall as the window allows. */
+#news-split { display: grid; grid-template-columns: minmax(340px, 30%) minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
+#news-split > .card { height: clamp(440px, 100vh - 264px, 980px); margin: 0; }
+/* Brokers and filings each scroll on their own, so both are always in sight. */
+#news-company { display: flex; flex-direction: column; padding: 16px 18px 0; }
+#news-company > div { flex: none; }
+#news-company > #company-brokers, #news-company > #company-filings { flex: 1 1 0; min-height: 0; overflow-y: auto; margin: 0 -18px; padding: 0 18px 12px; }
+#news-company > #company-brokers { flex-grow: 1.35; margin-top: 12px; }
+#company-filings { border-top: 1px solid var(--edge); background: var(--chip); border-radius: 0 0 var(--radius) var(--radius); }
+#news-company .brokers { margin-top: 0; border-top: 0; }
+#news-company #company-filings .brokers > div { margin-top: 0 !important; }
+#news-split.on #tree-brief { display: none; }
+#news-form { scroll-margin-top: 78px; }
+#news-company .result-head { flex-wrap: nowrap; align-items: flex-start; }
+#news-company .broker-grid { grid-template-columns: minmax(0, 1fr); }
+#news-company .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#news-hint { margin: 0 6px 12px; }
+@media (max-width: 1080px) {
+  #news-split { grid-template-columns: minmax(0, 1fr); }
+  #news-split > #news-company { height: auto; }
+  #news-split > #news-company.latest { height: 380px; }
+  #news-company > #company-brokers, #news-company > #company-filings { flex: none; max-height: 380px; }
+}
+@media (max-width: 760px) {
+  #news-split > #news-tree { height: auto; }
+  #news-split > #news-company.latest { display: none; }      /* the same stories are listed under the tree */
+  #news-tree { height: auto; }
+  .tree-stage { position: relative; height: 560px; }
+  .tree-key { top: 520px; bottom: auto; }
+  .tree-zoom { top: 512px; bottom: auto; }
+  .tree-list { position: static; width: auto; max-height: 420px; margin: 0 12px 12px; }
+}
+
+/* Today: one stock, close up, in a tall narrow card */
+#news-tree.compact { min-height: 0; }
+.compact .tree-stage { position: absolute; height: auto; transition: opacity 0.2s; }
+.busy .tree-stage { opacity: 0.35; }
+.compact .tree-head { flex-wrap: nowrap; padding: 18px 16px 14px 20px; background: none; }
+.compact .tree-head > div:first-child { flex: 1; min-width: 0; }
+#news-tree.compact .tree-head h2 { font-size: 11.5px; font-weight: 650; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); }
+.compact .tree-head .sub { margin-top: 3px; font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compact .tree-head label, .compact .tree-head .seg, .compact #tree-back, .compact .tree-key, .compact .tree-zoom { display: none; }
+.compact .tree-story { font-size: 12px; }
+.compact .tree-stage canvas { opacity: 0.78; }
+
+/* The latest news, beside the tree */
+.late-list { position: relative; flex: 1 1 0 !important; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin: 8px -10px 0; padding-bottom: 10px; }
+.late { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink); font-size: 13.5px; line-height: 1.4; text-align: left; cursor: pointer; }
+.late small { display: block; margin-bottom: 1px; font-size: 12px; color: var(--muted); }
+.late small b { color: var(--ink-2); font-weight: 650; }
+.late:hover { background: var(--chip); }
+.late.here { box-shadow: inset 2px 0 var(--accent); border-radius: 0 9px 9px 0; }
+.late.sel { background: var(--sel); }
+.late.good .arrow { color: var(--good); }
+.late.bad .arrow { color: var(--critical); }
+.tree-co.on { color: #fff; text-shadow: 0 0 14px var(--accent), 0 0 4px #060a14; }
+.tree-co.back { opacity: 0.4; }
+
+/* Enlarged: the whole window */
+.compact #tree-big { display: none; }
+#news-split > #news-tree.full { position: fixed; inset: 10px; z-index: 60; height: auto; margin: 0; background: rgba(5, 8, 14, 0.97); }
+#news-tree.full .tree-stage { position: absolute; height: auto; }
+.tree-big { overflow: hidden; }
+#news-tree.full .tree-key { top: auto; bottom: 14px; }
+#news-tree.full .tree-zoom { top: auto; bottom: 14px; }
+@media (max-width: 760px) { #news-tree.full .tree-list { display: none; } }
+/* The search box in one low row, so both panes fit in the window under it */
+@media (min-width: 1081px) {
+  [data-view="news"] #band { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }       /* the tab already says News */
+  #news-form { gap: 8px 12px; margin-bottom: 12px; padding: 12px 18px; }
+  #news-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* On Today a story needs more width than the little card has: it reaches over the month table until it's closed */
+#today-tree { position: relative; }
+@media (min-width: 861px) {
+  #today-tree > #news-tree.reading { position: absolute; top: 0; right: 0; z-index: 5; width: max(100%, min(760px, 62vw)); background: rgb(8, 13, 24); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); }
+}

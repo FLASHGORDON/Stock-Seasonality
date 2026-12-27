@@ -25,6 +25,8 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
+/* Thin scrollbars everywhere, the page included */
+* { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 body {
   margin: 0;
   background: var(--b0);
@@ -234,6 +236,7 @@ table.mini .pos { color: var(--pos-text); } table.mini .neg { color: var(--neg-t
 .broker-item.good .arrow { color: var(--good); } .broker-item.bad .arrow { color: var(--critical); }
 .tag-broker { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--s7); }
 
+.story-text { margin: 8px 0; font-size: 15px; line-height: 1.6; max-width: 72ch; }
 .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th {

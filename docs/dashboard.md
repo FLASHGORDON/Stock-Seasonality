@@ -28,13 +28,17 @@ prompt, go to System Settings → Network → Firewall → Options and allow `py
 
 It opens on **Today**, which looks and works like the desktop widget at full size:
 
-- **The list (left):** 12 markets, or your own stocks, each with its price, latest move, and how often the month ahead
+- **The list (left):** 12 markets, or your own stocks (up to 20: **+ Add a stock** adds one, the pencil removes and reorders them), each with its price, latest move, and how often the month ahead
   rose from today's date in up to 20 past years.
 - **The chart (middle):** the real price up to today, then in blue the range past years covered from this date, scaled to
   today's price. The line is the middle year, the dark band holds the middle half of years, and the pale band leaves out
-  only the best and worst tenth. Switch between 1, 3 and 6 months, or click a year's bar to draw that year.
+  only the best and worst tenth. Choose how far back it goes, from 1 month to 4 years; the blue part
+  looks as far ahead, up to 6 months. Or click a year's bar to draw that year.
 - **The facts (right):** how often it was higher, next to how often *any* stretch of that length was. If the two are
   close, the date isn't telling you much. Also the best and worst year, and the usual dip on the way.
+
+On a window at least 1,181 px wide and about 860 px tall, the chart, the month table and the news tree fit on one screen, with
+the list beside them. Under 1,420 px wide the list is one line per market; point at a row for its month-ahead odds.
 
 Below it: average returns by month for the chosen market and each US sector (indexes are price only, without dividends),
 the biggest movers, favorable picks and headlines. Click any stock, or search for one (press `/`), to load it in the

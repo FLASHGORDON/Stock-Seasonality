@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import math
+import mimetypes
 import socket
+import sys
 import threading
 import time
 from datetime import date, datetime
 from functools import wraps
 from hashlib import sha1
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -33,6 +36,9 @@ from seasonality.analysis.strategy import STRATEGIES, plan
 from seasonality.config.paths import CACHE_DIR
 
 CACHE_TTL = 15 * 60  # seconds; switching strategy or tabs reuses data, "Refresh" forces a new download
+
+# Browsers refuse a JavaScript module sent as text/plain, which is what some Windows registries say .js is.
+mimetypes.add_type("text/javascript", ".js")
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.json.sort_keys = False  # keep table rows in the order the analysis produced them
@@ -88,6 +94,16 @@ def _cached(key: tuple, refresh: bool, compute, ttl: float = CACHE_TTL):
 # ---------------------------------------------------------------- instant answers for the dashboard (?fast=1)
 _SAVED = CACHE_DIR / "pages"      # last answer to each request, so a fresh start has something to show at once
 _SAVED_MAX = 300
+
+
+def _code_version() -> str:
+    """Changes whenever the app's code does. An answer saved by other code may lack what this one's pages need, and an older
+    copy of the dashboard left running would keep saving those."""
+    files = sorted(Path(__file__).resolve().parents[1].rglob("*.py")) or [Path(sys.executable)]      # packaged: no .py files
+    return sha1(repr([(f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files]).encode()).hexdigest()
+
+
+_VERSION = _code_version()
 _refreshing: set[str] = set()
 
 
@@ -115,7 +131,7 @@ def _fast(ttl: float, also=lambda: None):
         @wraps(view)
         def run(*args, **kw):
             asked = sorted((k, v) for k, v in request.args.items() if k not in ("fast", "refresh"))
-            name = sha1(repr((request.path, asked, also())).encode()).hexdigest()
+            name = sha1(repr((_VERSION, request.path, asked, also())).encode()).hexdigest()
             if request.args.get("refresh") == "1":
                 return _save_answer(name, view(*args, **kw))
             if request.args.get("fast") != "1":
@@ -153,7 +169,7 @@ def _warm_up() -> None:
     comes first: it downloads every market's 20 years in one go."""
     c = app.test_client()
     while True:
-        symbols = [s for s, _, _ in TD.BOARD] + P.my_tickers()[:12]
+        symbols = [s for s, _, _ in TD.BOARD] + P.my_tickers()
         for path, query in [("/api/today", {}), ("/api/outlooks", {}), ("/api/sectors", {}),
                             *(("/api/season", {"symbol": s}) for s in symbols),
                             ("/api/hot", {}), ("/api/picks", {"years": 5, "market": "us"}), ("/api/scan", {"group": "mag7", "years": 5})]:
@@ -394,6 +410,15 @@ def picks_mine_add():
     return jsonify({"tickers": tickers, "max": P.MAX_MY_PICKS})
 
 
+@app.put("/api/picks/mine")
+def picks_mine_order():
+    """Put your saved list in the order of {"tickers": [...]}."""
+    order = (request.get_json() or {}).get("tickers") if request.is_json else None
+    if not isinstance(order, list):
+        abort(400, "Send JSON with a list of tickers")
+    return jsonify({"tickers": P.order_my_tickers([str(t).upper() for t in order]), "max": P.MAX_MY_PICKS})
+
+
 @app.delete("/api/picks/mine/<ticker>")
 def picks_mine_remove(ticker: str):
     ticker = _ticker_arg(ticker)
@@ -570,10 +595,10 @@ SEASON_TTL = 15 * 60  # the past doesn't move, but the recent prices do
 
 
 @app.get("/api/today")
-@_fast(60)
+@_fast(60, lambda: P.my_tickers())
 def today_board():
     """The market board (indexes, currencies, commodities) and your own list, with each one's latest move."""
-    clock, mine = H.market_clock(), P.my_tickers()[:12]
+    clock, mine = H.market_clock(), P.my_tickers()
     symbols = tuple([s for s, _, _ in TD.BOARD] + mine)
     quotes, ts = _cached(("board", symbols), False, lambda: H.live_quotes(list(symbols)), ttl=HOT_TTL)
     names = {t: n for t, (n, _) in U.all_known().items()}
@@ -596,10 +621,10 @@ def season():
 
 
 @app.get("/api/outlooks")
-@_fast(SEASON_TTL)
+@_fast(SEASON_TTL, lambda: sorted(P.my_tickers()))
 def outlooks():
     """The market list's sparklines and seasonal odds, for the board and your own stocks."""
-    symbols = tuple(dict.fromkeys([s for s, _, _ in TD.BOARD] + P.my_tickers()[:12]))
+    symbols = tuple(dict.fromkeys([s for s, _, _ in TD.BOARD] + P.my_tickers()))
     key = ("outlooks", symbols, date.today())
     r, _ = _cached(key, False, lambda: TD.outlooks(list(symbols)), ttl=SEASON_TTL)
     if not r:
@@ -659,6 +684,32 @@ def newsdesk_status():
     """{"ok", "note", ...}: ok is false when there's no local model, and the pages then show the original headlines."""
     from seasonality.newsdesk import runner as ND
     return jsonify(ND.get().status())
+
+
+TREE_DEFAULT = ["NVDA", "AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]     # until you have stocks of your own
+
+
+@app.get("/api/newsdesk/tree")
+def newsdesk_tree():
+    """The News tab's 3D tree: the last ?days=14 of stories per company, newest first. Your own stocks, plus ?symbols=;
+    with ?only=1 just those (the Today page's chosen one). ?aside=1 adds the stories the model set aside, ?ratings=1 the latest broker ratings."""
+    from seasonality.newsdesk import runner as ND
+    try:
+        days = min(max(int(request.args.get("days", ND.TREE_DAYS)), 1), ND.TREE_DAYS)
+    except ValueError:
+        abort(400, "days must be a number")
+    markets = {s: name for s, name, _ in TD.BOARD}
+    asked = request.args.get("symbols", "").split(",")
+    only = request.args.get("only") == "1"
+    symbols = _symbols_arg(asked if only else [*(P.my_tickers() or TREE_DEFAULT), *asked])
+    if not symbols:
+        abort(400, "Pass ?symbols=AAPL with only=1")
+    out = ND.get().tree(symbols, days, request.args.get("aside") == "1",
+                        (ND.RATINGS * 2 if only else ND.RATINGS) if request.args.get("ratings") == "1" else 0)
+    for c in out["companies"]:
+        c["name"] = markets.get(c["ticker"], c["name"])
+        c["market"] = ND.is_market(c["ticker"])
+    return jsonify(clean({"updated": datetime.now().strftime("%H:%M"), **out}))
 
 
 @app.get("/api/newsdesk/stock/<symbol>")

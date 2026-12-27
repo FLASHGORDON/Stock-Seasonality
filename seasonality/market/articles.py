@@ -91,6 +91,9 @@ def _read(r: requests.Response) -> bytes:
     return body
 
 
+PARA = "\n\n"                  # between paragraphs in "text"
+
+
 def _clean(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
@@ -110,7 +113,8 @@ def _from_json_ld(doc) -> tuple[str, str]:
                 stack.extend(d.get("@graph", []) if isinstance(d.get("@graph"), list) else [])
                 body = d.get("articleBody")
                 if isinstance(body, str) and len(body.split()) >= TOO_SHORT:
-                    return _clean(LH.fromstring(f"<div>{body}</div>").text_content()), _clean(str(d.get("headline") or ""))
+                    lines = LH.fromstring(f"<div>{body}</div>").text_content().splitlines()
+                    return PARA.join(filter(None, map(_clean, lines))), _clean(str(d.get("headline") or ""))
     return "", ""
 
 
@@ -129,7 +133,7 @@ def _from_html(doc) -> str:
     for article in doc.xpath("//article"):
         paras = _paragraphs(article.xpath(".//p"))
         if sum(len(p.split()) for p in paras) >= TOO_SHORT:
-            return " ".join(paras)
+            return PARA.join(paras)
     # No usable <article>: take the element whose direct <p> children hold the most text.
     best, best_words = [], 0
     for parent in {p.getparent() for p in doc.xpath("//p") if p.getparent() is not None}:
@@ -137,15 +141,15 @@ def _from_html(doc) -> str:
         words = sum(len(p.split()) for p in paras)
         if words > best_words:
             best, best_words = paras, words
-    return " ".join(best)
+    return PARA.join(best)
 
 
 def trim(text: str, lo: int = MIN_WORDS, hi: int = MAX_WORDS) -> tuple[str, bool]:
     """At most `hi` words, ending at a sentence end at or after `lo` words when there is one."""
-    words = text.split()
+    words = list(re.finditer(r"\S+", text))
     if len(words) <= hi:
         return text, False
-    cut = " ".join(words[:hi])
+    cut = text[:words[hi - 1].end()]
     ends = [m.end() for m in re.finditer(r"[.!?][\"')\]]?(?=\s|$)", cut)]
     good = [e for e in ends if len(cut[:e].split()) >= lo]
     return (cut[:good[-1]] if good else cut + "…"), True

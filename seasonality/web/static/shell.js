@@ -4,8 +4,8 @@
 // pages (Ideas, Predictor, Agents, Settings) they link back to /#/<tab>.
 const SHELL_GROUPS = [
   { id: "today", label: "Today", pages: [["today", "Today"]] },
+  { id: "markets", label: "Markets", pages: [["news", "News"], ["hot", "Hot stocks"], ["investors", "Investors"]] },
   { id: "season", label: "Seasonality", pages: [["analyze", "Analyze a stock"], ["scan", "Scan groups"]] },
-  { id: "markets", label: "Markets", pages: [["hot", "Hot stocks"], ["news", "News"], ["investors", "Investors"]] },
   { id: "trade", label: "Trade", pages: [["picks", "Stock picks"], ["hedge", "Overnight"]] },
   { id: "ideas", label: "Ideas", pages: [["ideas", "Cases", "/ideas"], ["predict", "Intraday predictor", "/ideas/predict"], ["agents", "Agents", "/agents"]] },
 ];

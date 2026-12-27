@@ -121,7 +121,10 @@ def test_uk_press_joins_yahoo_for_london_stocks_only(monkeypatch):
 
     class Ticker:
         def __init__(self, s):
-            self.news = []
+            pass
+
+        def get_news(self, count):
+            return []
     monkeypatch.setattr(N.yf, "Ticker", Ticker)
     monkeypatch.setattr(N, "_cache", {})
     assert [(i["title"], i["symbols"]) for i in N.ticker_news("TSCO.L")] == [("Tesco raises profit forecast", ["TSCO.L"])]

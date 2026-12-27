@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -25,6 +26,7 @@ from seasonality.market.news import _cached, valid_symbol
 log = logging.getLogger(__name__)
 
 TTL = 30 * 60
+RETRY = 60
 FEED_DAYS = 14          # broker actions shown in the news feed
 VIEW_DAYS = 90          # broker actions listed on a stock's broker view
 MAX_ACTIONS = 30
@@ -114,14 +116,23 @@ def parse_actions(df: pd.DataFrame | None, symbol: str, days: int, now: datetime
     return out
 
 
+_last: dict[str, tuple[float, pd.DataFrame | None]] = {}      # symbol -> (good until, its actions)
+
+
 def _raw_actions(symbol: str) -> pd.DataFrame | None:
-    def compute():
-        try:
-            return yf.Ticker(symbol).upgrades_downgrades
-        except Exception as e:
-            log.warning("Broker actions for %s failed: %s", symbol, e)
-            return None
-    return _cached(("brokers-raw", symbol), TTL, compute)
+    """Yahoo's table of broker actions. A failed lookup often comes back empty rather than as an error, so an empty answer
+    never replaces a real one, and is tried again after RETRY."""
+    until, known = _last.get(symbol, (0.0, None))
+    if time.time() < until:
+        return known
+    try:
+        got = yf.Ticker(symbol).upgrades_downgrades
+    except Exception as e:
+        log.warning("Broker actions for %s failed: %s", symbol, e)
+        got = None
+    ok = got is not None and not got.empty
+    _last[symbol] = (time.time() + (TTL if ok else RETRY), got if ok else known)
+    return _last[symbol][1]
 
 
 def feed_items(symbol: str, days: int = FEED_DAYS) -> list[dict]:
