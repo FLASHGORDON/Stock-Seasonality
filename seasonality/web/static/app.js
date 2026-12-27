@@ -18,7 +18,11 @@ function save(k, v) { try { localStorage.setItem(k, v); } catch { /* storage una
 // ---------------------------------------------------------------- formatting
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-const pct = (v, signed = true, d = 1) => (isNum(v) ? `${signed && v > 0 ? "+" : ""}${v.toFixed(d)}%` : "–");
+const pct = (v, signed = true, d = 1) => {
+  if (!isNum(v)) return "–";
+  const r = Number(v.toFixed(d)) || 0;      // rounded first, so a tiny loss reads 0.0% and not -0.0%
+  return `${signed && r > 0 ? "+" : ""}${r.toFixed(d)}%`;
+};
 const SIGN = { USD: "$", GBP: "£", EUR: "€" }, isPence = (c) => c === "GBp" || c === "GBX";
 // A price in its own currency, $ unless told otherwise. London quotes shares in pence: 3836 "GBp" is 3,836p. "" = an index.
 const money = (v, c) => {
@@ -51,6 +55,20 @@ async function api(path, opts) {
   return body;
 }
 
+/** Draw the saved answer at once; while the server says it's stale, ask again until the fresh one is in. */
+async function fast(path, draw, wanted = () => true) {
+  const url = `${path}${path.includes("?") ? "&" : "?"}fast=1`;
+  for (const wait of [0, 1200, 2500, 5000, 10000]) {
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    if (!wanted()) return;
+    const res = await fetch(url), body = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    if (!wanted()) return;
+    if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+    draw(body);
+    if (res.headers.get("X-Stale") !== "1") return;
+  }
+}
+
 function loading(el, msg) { el.innerHTML = `<div class="card loading"><div class="spinner"></div>${esc(msg)}</div>`; }
 function errorBox(el, msg) { el.innerHTML = `<div class="card error">${esc(msg)}</div>`; }
 
@@ -67,7 +85,9 @@ function themeCharts() {
   Chart.defaults.plugins.tooltip.backgroundColor = css("--surface");
   Chart.defaults.plugins.tooltip.titleColor = css("--ink");
   Chart.defaults.plugins.tooltip.bodyColor = css("--ink-2");
-  Chart.defaults.plugins.tooltip.borderColor = css("--axis");
+  Chart.defaults.plugins.tooltip.borderColor = css("--line-2");
+  Chart.defaults.plugins.tooltip.padding = 10;
+  Chart.defaults.plugins.tooltip.cornerRadius = 9;
   Chart.defaults.plugins.tooltip.borderWidth = 1;
 }
 function destroyCharts() { charts.forEach((c) => c.destroy()); charts = []; }
@@ -79,24 +99,14 @@ const dateTicks = (max = 8, opts = { month: "short", year: "2-digit" }) => ({
 });
 const pctAxis = { ticks: { callback: (v) => `${v}%` } };
 
-/** Diverging background for heatmap cells: red (negative) → neutral → blue (positive). */
-function divColor(v, lim) {
-  if (!isNum(v)) return { bg: "transparent", fg: css("--muted") };
-  const t = Math.max(-1, Math.min(1, v / lim));
-  const mix = (a, b, w) => {
-    const pa = a.match(/\w\w/g).map((h) => parseInt(h, 16)), pb = b.match(/\w\w/g).map((h) => parseInt(h, 16));
-    return `rgb(${pa.map((x, i) => Math.round(x + (pb[i] - x) * w)).join(",")})`;
-  };
-  const bg = mix(css("--div-mid"), t >= 0 ? css("--div-pos") : css("--div-neg"), Math.abs(t));
-  return { bg, fg: Math.abs(t) > 0.6 ? "#fff" : css("--ink") };
-}
+/** How a heatmap cell is tinted: green above zero, red below, stronger the further out. The number carries the sign. */
+const tint = (v, lim) => (isNum(v) ? `--c:var(${v >= 0 ? "--pos" : "--neg"});--a:${(Math.min(1, Math.abs(v) / lim) * 72).toFixed(0)}%` : "");
 function heatmap(rowLabels, colLabels, values, { fmt = (v) => pct(v), center = 0, title = "" } = {}) {
   const flat = values.flat().filter(isNum).map((v) => Math.abs(v - center)).sort((a, b) => a - b);
   const lim = flat.length ? flat[Math.floor(flat.length * 0.95)] || 1 : 1;
   const head = `<tr><th></th>${colLabels.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>`;
   const body = values.map((row, i) => `<tr><th class="rowhead">${esc(rowLabels[i])}</th>${row.map((v, j) => {
-    const { bg, fg } = divColor(isNum(v) ? v - center : v, lim);
-    return `<td style="background:${bg};color:${fg}" title="${esc(rowLabels[i])} ${esc(colLabels[j])}: ${esc(fmt(v))}">${isNum(v) ? esc(fmt(v)) : ""}</td>`;
+    return `<td style="${tint(isNum(v) ? v - center : v, lim)}" title="${esc(rowLabels[i])} ${esc(colLabels[j])}: ${esc(fmt(v))}">${isNum(v) ? esc(fmt(v)) : ""}</td>`;
   }).join("")}</tr>`).join("");
   return `${title ? `<h3>${esc(title)}</h3>` : ""}<div class="table-wrap"><table class="heatmap">${head}${body}</table></div>`;
 }
@@ -138,17 +148,27 @@ function renderConfirm({ match, alternatives }, showAlts = !match) {
   $$(".alt", el).forEach((b) => (b.onclick = () => runAnalyze(b.dataset.ticker)));
 }
 
+let analyzeRun = 0;
 async function runAnalyze(ticker, refresh = false) {
+  const run = ++analyzeRun;
   $("#confirm").innerHTML = "";
   const res = $("#results");
   if (!refresh) res.innerHTML = "";
   loading($("#status"), `Downloading fresh prices for ${ticker}, the Mag 7 and related stocks, plus CPI and rates… this takes 5–15 seconds.`);
   try {
-    state.data = await api(`/api/analyze?ticker=${encodeURIComponent(ticker)}&years=${state.years}${refresh ? "&refresh=1" : ""}`);
-    if (!state.chat.length || state.chat.ticker !== state.data.company.ticker) { state.chat = []; state.chat.ticker = state.data.company.ticker; }
-    $("#status").innerHTML = "";
-    history.replaceState(null, "", `#${ticker}`);
-    renderResults();
+    const path = `/api/analyze?ticker=${encodeURIComponent(ticker)}&years=${state.years}`;
+    let first = true;
+    const draw = (d) => {
+      const same = !first && d.fetched_at === state.data.fetched_at, typing = !first && res.contains(document.activeElement) && document.activeElement.matches("input, textarea");
+      state.data = d;
+      if (!state.chat.length || state.chat.ticker !== d.company.ticker) { state.chat = []; state.chat.ticker = d.company.ticker; }
+      $("#status").innerHTML = "";
+      if (first && !$("#analyze-mode").hidden) history.replaceState(null, "", `#${ticker}`);
+      first = false;
+      if (!same && !typing && !$("#analyze-mode").hidden) renderResults();   // never redraw under someone's typing
+    };
+    if (refresh) draw(await api(`${path}&refresh=1`));
+    else await fast(path, draw, () => run === analyzeRun);
   } catch (e) { errorBox($("#status"), e.message); }
 }
 
@@ -240,7 +260,7 @@ function tabOverview(el, d) {
     </div>
     <div class="card"><h3>${state.strategy === "bullish" ? "When to buy" : "When to trim or hedge"}: past 20-day return when entering on each upcoming date</h3>
       <div class="chart-box short"><canvas id="entry"></canvas></div>
-      <p class="legend-note">Darker bars mark the dates highlighted in the plan above. Hover for exact values.</p>
+      <p class="legend-note">Solid bars mark the dates highlighted in the plan above. Hover for exact values.</p>
     </div>`;
   fanChart($("#fan"), d);
   entryChart($("#entry"), d);
@@ -289,7 +309,7 @@ function fanChart(canvas, d) {
 
 function entryChart(canvas, d) {
   const p = d.plans[state.strategy], marked = new Set(p.windows.map((w) => w.date));
-  const pos = css("--s1"), neg = css("--neg");
+  const pos = css("--pos"), neg = css("--neg");
   chart(canvas, {
     type: "bar",
     data: {
@@ -319,7 +339,7 @@ function tabSeasonality(el, d) {
       <div class="card"><h3>Within the month</h3><p class="small">Average daily return by trading day of the month.</p>
         ${table(["Trading days", "Avg daily return", "Days up"], d.weeks.map((w) => [w.window, pc(w.avg_daily_return, true, 3), pct(w.win_rate, false, 0)]))}</div>
     </div>`;
-  const pos = css("--s1"), neg = css("--neg");
+  const pos = css("--pos"), neg = css("--neg");
   chart($("#months"), {
     type: "bar",
     data: {
@@ -439,7 +459,7 @@ function peerTable(peers, highlight, monthLabel) {
 
 function peerBars(canvas, peers, highlight) {
   const sorted = [...peers].filter((p) => isNum(p.outlook_20d)).sort((a, b) => b.outlook_20d - a.outlook_20d);
-  const pos = css("--s1"), neg = css("--neg");
+  const pos = css("--pos"), neg = css("--neg");
   canvas.parentElement.style.height = `${Math.max(220, sorted.length * 26 + 60)}px`;
   chart(canvas, {
     type: "bar",
@@ -557,32 +577,38 @@ async function sendQuestion(text) {
 }
 
 // ---------------------------------------------------------------- scan
-async function runScan() {
-  const group = $("#group").value, refresh = $("#scan-refresh").checked;
-  const out = $("#scan-results");
+let scanRun = 0;
+async function runScan(refresh = $("#scan-refresh").checked) {
+  const group = $("#group").value;
   destroyCharts();
-  out.innerHTML = "";
+  $("#scan-results").innerHTML = "";
   loading($("#scan-status"), "Downloading fresh prices for the group, plus CPI and rates…");
   try {
-    const s = await api(`/api/scan?group=${group}&years=${state.years}${refresh ? "&refresh=1" : ""}`);
-    $("#scan-status").innerHTML = "";
-    const cur = thisMonth(), mi = s.months.indexOf(cur), ni = (mi + 1) % 12;
-    const top = (j) => s.tickers.map((t, i) => [t, s.avg[i][j], s.win[i][j]]).filter((x) => isNum(x[1])).sort((a, b) => b[1] - a[1]).slice(0, 5)
-      .map(([t, v, w]) => `${t} (${pct(v)}, up ${pct(w, false, 0)} of years)`).join(", ");
-    out.innerHTML = `
-      <div class="card"><div class="sub">Data fetched ${esc(s.fetched_at)}</div>
-        <ul class="bullets" style="margin-top:8px"><li><b>Historically strongest in ${s.months[mi]}:</b> ${esc(top(mi))}</li>
-        <li><b>Historically strongest in ${s.months[ni]}:</b> ${esc(top(ni))}</li></ul></div>
-      <div class="card">${heatmap(s.tickers, s.months, s.avg, { title: "Average monthly return by ticker" })}</div>
-      <div class="card">${heatmap(s.tickers, s.months, s.win, { title: "Share of years each month was up (blue = usually up, red = usually down)", center: 50, fmt: (v) => pct(v, false, 0) })}</div>
-      <div class="card"><h3>Current snapshot and 20-day outlook</h3>${peerTable([...s.peers].sort((a, b) => (b.outlook_20d ?? -99) - (a.outlook_20d ?? -99)), null, cur)}</div>
-      <div class="card"><h3>20-trading-day expected return</h3><div class="chart-box"><canvas id="scanbars"></canvas></div></div>
-      <div class="grid2">
-        <div class="card"><h3>Macro backdrop</h3>${table(["Indicator", "Latest"], Object.entries(s.macro_now))}</div>
-        <div class="card"><h3>Upcoming dates</h3>${table(["Date", "Event"], s.upcoming.map((u) => [fmtDate(u.date, { weekday: "short", month: "short", day: "numeric" }), u.event]), { numFrom: 9 })}</div>
-      </div>`;
-    peerBars($("#scanbars"), s.peers, null);
+    const path = `/api/scan?group=${group}&years=${state.years}`, run = ++scanRun;
+    if (refresh) drawScan(await api(`${path}&refresh=1`));
+    else await fast(path, drawScan, () => run === scanRun && !$("#scan-mode").hidden);
   } catch (e) { errorBox($("#scan-status"), e.message); }
+}
+function drawScan(s) {
+  const out = $("#scan-results");
+  destroyCharts();
+  $("#scan-status").innerHTML = "";
+  const cur = thisMonth(), mi = s.months.indexOf(cur), ni = (mi + 1) % 12;
+  const top = (j) => s.tickers.map((t, i) => [t, s.avg[i][j], s.win[i][j]]).filter((x) => isNum(x[1])).sort((a, b) => b[1] - a[1]).slice(0, 5)
+    .map(([t, v, w]) => `${t} (${pct(v)}, up ${pct(w, false, 0)} of years)`).join(", ");
+  out.innerHTML = `
+    <div class="card"><div class="sub">Data fetched ${esc(s.fetched_at)}</div>
+      <ul class="bullets" style="margin-top:8px"><li><b>Historically strongest in ${s.months[mi]}:</b> ${esc(top(mi))}</li>
+      <li><b>Historically strongest in ${s.months[ni]}:</b> ${esc(top(ni))}</li></ul></div>
+    <div class="card">${heatmap(s.tickers, s.months, s.avg, { title: "Average monthly return by ticker" })}</div>
+    <div class="card">${heatmap(s.tickers, s.months, s.win, { title: "Share of years each month was up (green = usually up, red = usually down)", center: 50, fmt: (v) => pct(v, false, 0) })}</div>
+    <div class="card"><h3>Current snapshot and 20-day outlook</h3>${peerTable([...s.peers].sort((a, b) => (b.outlook_20d ?? -99) - (a.outlook_20d ?? -99)), null, cur)}</div>
+    <div class="card"><h3>20-trading-day expected return</h3><div class="chart-box"><canvas id="scanbars"></canvas></div></div>
+    <div class="grid2">
+      <div class="card"><h3>Macro backdrop</h3>${table(["Indicator", "Latest"], Object.entries(s.macro_now))}</div>
+      <div class="card"><h3>Upcoming dates</h3>${table(["Date", "Event"], s.upcoming.map((u) => [fmtDate(u.date, { weekday: "short", month: "short", day: "numeric" }), u.event]), { numFrom: 9 })}</div>
+    </div>`;
+  peerBars($("#scanbars"), s.peers, null);
 }
 
 // ---------------------------------------------------------------- stock picks + Trading 212 paper account
@@ -852,16 +878,22 @@ async function runPicks() {
   const market = pickMarket();
   loading($("#picks-status"), "Scoring ~60 stocks on seasonality, trend, macro and momentum… a few seconds.");
   try {
-    state.picks = await api(picksUrl(refresh));  // includes your saved list
+    // The last saved ranking first. Its prices and holdings can be old, so nothing can be bought until the live one is in.
+    const draw = (d, saved) => { state.picks = { ...d, saved }; $("#picks-status").innerHTML = ""; renderPicks(); };
+    if (!refresh) {
+      const d = await api(`${picksUrl()}&fast=1`).catch(() => null);
+      if (market !== pickMarket()) return;
+      if (d) draw(d, true);
+    }
+    const live = await api(picksUrl(refresh));  // includes your saved list
     if (market !== pickMarket()) return;      // switched meanwhile: the newer request draws the table
-    $("#picks-status").innerHTML = "";
-    renderPicks();
+    draw(live, false);
     if (state.account?.configured) renderAccount();
   } catch (e) { errorBox($("#picks-status"), e.message); }
 }
 
 function renderPicks() {
-  const d = state.picks, live = d.t212.configured && !d.t212.error, list = styledPicks(), st = PICK_STYLES[pickStyle()];
+  const d = state.picks, live = d.t212.configured && !d.t212.error && !d.saved, list = styledPicks(), st = PICK_STYLES[pickStyle()];
   const fav = list.filter((p) => p.tone === "good"), toBuy = fav.filter((p) => !p.held).slice(0, 5);
   const marks = (p) => p.checks.map((c) => {
     const [cls, sym] = c.score > 0 ? ["plus", "✓"] : c.score < 0 ? ["minus", "✗"] : ["zero", "·"];
@@ -880,7 +912,7 @@ function renderPicks() {
     : !d.t212.configured ? `<p class="small">Trading 212 not connected: picks are not filtered by availability and orders are disabled.</p>` : "";
   $("#picks-results").innerHTML = `${note}
     <div class="card"><div class="result-head"><div><h2>${esc(st.name)}: ${fav.length} of ${list.length} favorable now</h2>
-        <div class="sub">Data fetched ${esc(d.fetched_at)} · favorable = ${esc(st.favorable)}</div></div>
+        <div class="sub">Data fetched ${esc(d.fetched_at)}${d.saved ? " · updating…" : ""} · favorable = ${esc(st.favorable)}</div></div>
         ${live && toBuy.length ? `<button class="primary" id="buy-all">Paper buy top ${toBuy.length} (~${budgetSign()}${budget().toLocaleString()} each)</button>` : ""}</div>
       ${fav.length ? `<div class="windows" style="margin-top:10px">${fav.slice(0, 10).map((p) => `<span class="window"><b>${esc(p.ticker)}</b> <span class="${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span> · ${pct(p.prob_up_20d, false, 0)} up</span>`).join("")}</div>`
         : `<p class="small" style="margin-top:8px">${pickStyle() === "dip" ? "No stock in an uptrend has a proper dip right now; the closest are at the top below." : "Nothing scores as favorable right now; the best-ranked names below are the closest."}</p>`}
@@ -1108,6 +1140,46 @@ async function loadHedgeTrades() {
   };
 }
 
+// ---------------------------------------------------------------- pages
+const PAGES = {
+  today: ["Today"],
+  analyze: ["Analyze a stock", "How each month has looked, a 10, 20 and 30 day outlook, and how often that outlook was right."],
+  scan: ["Scan groups", "Compare the seasons of a whole group side by side."],
+  picks: ["Stock picks", "About 60 large companies ranked on outlook, trend, season and momentum."],
+  hot: ["Hot stocks", "Where today's volume is going."],
+  hedge: ["Overnight", "One-night trades in leveraged ETFs, on paper."],
+  investors: ["Investors", "What well-known funds held at the end of last quarter."],
+  news: ["News", "Ask what happened, and see where each answer came from."],
+};
+function showMode(mode) {
+  document.documentElement.dataset.view = mode;      // today.css lays out the first page
+  $("site-shell").select(mode);
+  themeCharts();
+  Object.keys(PAGES).forEach((m) => ($(`#${m}-mode`).hidden = m !== mode));
+  $("main").hidden = $("#band").hidden = mode === "today";
+  [$("#band-title").textContent, $("#band-text").textContent] = [PAGES[mode][0], PAGES[mode][1] || ""];
+  document.title = mode === "today" ? "Stock Seasonality" : `${PAGES[mode][0]} · Stock Seasonality`;
+  history.replaceState(null, "", mode === "analyze" && state.data ? `#${state.data.company.ticker}` : `#/${mode}`);
+  window.onModeShown?.(mode);  // research.js: Investors and News
+  destroyCharts();
+  if (mode === "today") window.showToday?.();
+  if (mode === "analyze" && state.data) renderTab();
+  if (mode === "picks" && !state.account) loadAccount();
+  if (mode === "hedge") { loadHedgeTrades(); if (state.hedge) renderHedge(); }
+  if (mode === "hot") loadHot();
+  if (mode === "scan") runScan(false);
+  if (mode === "picks" && !state.picks) runPicks();
+}
+/** The address opens a page (#/picks) or a stock (#NVDA, the links the widget uses); nothing opens Today. */
+function openHash() {
+  let h = location.hash.slice(1);
+  try { h = decodeURIComponent(h); } catch { /* a stray % */ }
+  if (!h || h.startsWith("/")) return showMode(PAGES[h.slice(1)] ? h.slice(1) : "today");
+  showMode("analyze");
+  $("#q").value = h;
+  runAnalyze(h.toUpperCase());
+}
+
 // ---------------------------------------------------------------- wiring
 function init() {
   themeCharts();
@@ -1134,26 +1206,20 @@ function init() {
   $("#hedge-budget").onchange = () => save("hedgeBudget", $("#hedge-budget").value);
   $("#hedge-n").onchange = () => save("hedgeN", $("#hedge-n").value);
   $("#hedge-form").onsubmit = (e) => { e.preventDefault(); runHedge(); };
-  $$(".mode").forEach((b) => (b.onclick = () => {
-    $$(".mode").forEach((x) => x.classList.toggle("active", x === b));
-    ["analyze", "scan", "picks", "hot", "hedge", "investors", "news"].forEach((m) => ($(`#${m}-mode`).hidden = b.dataset.mode !== m));
-    window.onModeShown?.(b.dataset.mode);  // research.js: Investors and News
-    destroyCharts();
-    if (b.dataset.mode === "analyze" && state.data) renderTab();
-    if (b.dataset.mode === "picks" && !state.account) loadAccount();
-    if (b.dataset.mode === "hedge") { loadHedgeTrades(); if (state.hedge) renderHedge(); }
-    if (b.dataset.mode === "hot") loadHot();
-  }));
+  $$(".mode[data-mode]").forEach((b) => (b.onclick = () => showMode(b.dataset.mode)));
+  $$("button.group").forEach((b) => (b.onclick = () => showMode(SHELL_GROUPS.find((g) => g.id === b.dataset.group).pages[0][0])));
   setHotFilter(load("hotDir", "all"));
   $$("#hot-filter [data-dir]").forEach((b) => (b.onclick = () => setHotFilter(b.dataset.dir)));
   $("#hot-only").onchange = $("#hot-t212").onchange = () => state.hot && renderHot();
   $("#hot-refresh").onclick = () => loadHot(true);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  const onTheme = () => {
     themeCharts();
-    if (state.data && !$("#analyze-mode").hidden) { renderResults(); }
-  });
-  const fromHash = decodeURIComponent(location.hash.slice(1));
-  if (fromHash) { $("#q").value = fromHash; runAnalyze(fromHash.toUpperCase()); }
+    if (state.data && !$("#analyze-mode").hidden) renderResults();
+    else charts.forEach((c) => c.update());
+  };
+  window.addEventListener("themechange", onTheme);
+  openHash();
+  window.addEventListener("hashchange", openHash);
   startTicker();
 }
 
@@ -1176,10 +1242,10 @@ function setHotFilter(dir) {
 async function loadHot(refresh = false) {
   clearTimeout(hotState.timer);
   if (!state.hot) loading($("#hot-status"), "Reading Yahoo's most-active, gainer and loser lists… a few seconds.");
+  const draw = (d) => { state.hot = d; $("#hot-status").innerHTML = ""; renderHot(); };
   try {
-    state.hot = await api(`/api/hot${refresh ? "?refresh=1" : ""}`);
-    $("#hot-status").innerHTML = "";
-    renderHot();
+    if (state.hot || refresh) draw(await api(`/api/hot${refresh ? "?refresh=1" : ""}`));
+    else await fast("/api/hot", draw, () => !$("#hot-mode").hidden);
   } catch (e) { errorBox($("#hot-status"), e.message); }
   // Keep refreshing while this tab is open: every minute during US hours, every 10 minutes otherwise.
   if (!$("#hot-mode").hidden) hotState.timer = setTimeout(loadHot, state.hot?.clock.us_open || state.hot?.clock.ext_session ? 60_000 : 600_000);
@@ -1194,7 +1260,7 @@ function renderHot() {
   const hot = d.stocks.filter((s) => s.hot), up = hot.filter((s) => s.direction === "up").length;
   const top = [...hot].sort((a, b) => b.rvol - a.rvol)[0];
   const tbl = rows.map((s, i) => [i + 1,
-    { html: `<b>${esc(s.symbol)}</b>${s.hot ? ' <span title="1.5×+ volume and a 2%+ move">🔥</span>' : ""}`, num: false }, { v: s.name, num: false },
+    { html: `<b>${esc(s.symbol)}</b>${s.hot ? ' <span class="hot-dot" title="Hot: 1.5×+ volume and a 2%+ move"></span>' : ""}`, num: false }, { v: s.name, num: false },
     money(s.price), pc(s.change_pct),
     s.ext ? { html: `${money(s.ext.price)} <span class="${sgn(s.ext.change_pct)}">${pct(s.ext.change_pct)}</span><div class="small">${s.ext.session === "pre" ? "pre" : "post"} · ${esc(s.ext.time_et)}</div>` } : "–",
     { v: `${s.rvol.toFixed(1)}×`, cls: s.rvol >= 2 ? "strong" : "" }, shares(s.volume), big(s.dollar_volume),
@@ -1217,7 +1283,7 @@ function renderHot() {
         "Overnight ETF" shows the leveraged ETF the Overnight tab trades on that stock; "hot" there means it passes the Overnight checks tonight.
         Big moves on earnings are common; check the catalyst before chasing one.</p></div>`;
   $$("#hot-results tbody tr").forEach((tr, i) => (tr.onclick = () => {
-    $('[data-mode="analyze"]').click();
+    showMode("analyze");
     $("#q").value = rows[i].symbol;
     runAnalyze(rows[i].symbol);
   }));
@@ -1229,29 +1295,31 @@ const tickerState = { timer: null, last: {} };
 async function refreshTicker() {
   clearTimeout(tickerState.timer);
   let d = null;
-  try { d = await api("/api/hedge/ticker?n=10"); renderTicker(d); } catch { /* keep the last strip; retry below */ }
+  try { d = await api("/api/hedge/ticker?n=10"); renderTicker(d); } catch { renderTicker(tickerState.data); /* keep the last strip; retry below */ }
   // Every 30s while the US market is open, every 5 min otherwise. Paused while the tab is hidden.
   tickerState.timer = setTimeout(refreshTicker, d?.clock?.us_open ? 30_000 : 300_000);
 }
 
 function renderTicker(d) {
-  const el = $("#ticker");
-  if (!d.items.length) { el.hidden = true; return; }
+  // The market board (today.js) comes first, then the Overnight names. Either may still be loading.
+  const el = $("#ticker"), board = (state.board || []).filter((q) => isNum(q.price));
+  if (d) tickerState.data = d;
+  if (!d?.items.length && !board.length) return;
   const item = (t) => {
     const prev = tickerState.last[t.etf], flash = isNum(prev) && isNum(t.etf_price) && t.etf_price !== prev ? (t.etf_price > prev ? "flash-up" : "flash-down") : "";
-    const tag = t.pick ? `<span class="tag pick" title="Tonight's pick">★</span>` : t.hot ? `<span class="tag hot" title="Passes every Overnight check">🔥</span>` : "";
+    const tag = t.pick ? `<span class="tag pick" title="Tonight's pick">★</span>` : t.hot ? `<span class="tag hot-dot" title="Passes every Overnight check"></span>` : "";
     return `<button class="tick ${flash}" data-und="${esc(t.underlying)}" title="${esc(`${t.leverage}x ${t.name} · heat ${isNum(t.heat) ? t.heat.toFixed(0) : "–"} · click to analyze ${t.underlying}`)}">
       ${tag}<b>${esc(t.underlying)}</b> ${isNum(t.price) ? money(t.price) : ""} <span class="${sgn(t.change)}">${pct(t.change)}</span>
       <span class="lev">${esc(t.etf)} <span class="${sgn(t.etf_change)}">${pct(t.etf_change)}</span></span></button>`;
   };
-  const items = d.items.map(item).join("");
-  const status = `<span class="tick-status"><span class="badge ${d.risk_on ? "good" : "bad"}">${d.risk_on ? "Risk on" : "Risk off"}</span>
+  const items = board.map((q) => `<button class="tick" data-und="${esc(q.symbol)}" title="Analyze ${esc(q.name)}"><b>${esc(q.name)}</b> ${quotePrice(q)}
+    <span class="${sgn(q.change_pct)}">${pct(q.change_pct, true, 2)}</span></button>`).join("") + (d?.items || []).map(item).join("");
+  const status = !d ? "" : `<span class="tick-status"><span class="badge ${d.risk_on ? "good" : "bad"}" title="The Overnight strategy's market filter">${d.risk_on ? "Risk on" : "Risk off"}</span>
     ${d.clock.us_open ? "live" : "closed"} · ${esc(d.updated)}</span>`;
   el.innerHTML = `${status}<div class="ticker-viewport"><div class="ticker-track">${items}${items}</div></div>`;
-  el.hidden = false;
-  d.items.forEach((t) => (tickerState.last[t.etf] = t.etf_price));
+  (d?.items || []).forEach((t) => (tickerState.last[t.etf] = t.etf_price));
   $$(".tick", el).forEach((b) => (b.onclick = () => {
-    $('[data-mode="analyze"]').click();
+    showMode("analyze");
     $("#q").value = b.dataset.und;
     runAnalyze(b.dataset.und);
   }));

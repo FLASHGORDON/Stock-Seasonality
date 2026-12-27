@@ -97,7 +97,7 @@ async function scoreInvestor(btn) {
 }
 
 function showPick(ticker) {
-  $('.mode[data-mode="picks"]').click();
+  showMode("picks");
   $("#pick-q").value = ticker;
   checkPick(ticker);
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -389,7 +389,7 @@ $("#news-mode").addEventListener("click", (e) => {
   if (b.dataset.newsym) { $("#news-q").value = b.dataset.newsym; loadNews(b.dataset.newsym); }
   else if (b.dataset.ticker) loadNews(b.dataset.ticker);
   else if (b.dataset.pick) showPick(b.dataset.pick);
-  else if (b.dataset.analyze) { $('.mode[data-mode="analyze"]').click(); $("#q").value = b.dataset.analyze; runAnalyze(b.dataset.analyze); }
+  else if (b.dataset.analyze) { showMode("analyze"); $("#q").value = b.dataset.analyze; runAnalyze(b.dataset.analyze); }
 });
 
 // ---------------------------------------------------------------- Ideas link: open cases from the background analyst
@@ -398,7 +398,7 @@ async function refreshIdeasLink() {
   if (!a) return;
   try {
     const d = await (await fetch("/api/ideas")).json();
-    a.textContent = d.open ? `💡 Ideas ${d.open}` : "💡 Ideas";
+    a.innerHTML = d.open ? `Ideas <span class="count">${Number(d.open)}</span>` : "Ideas";
     a.classList.toggle("new", d.new > 0);
     a.title = d.new ? `${d.new} new case${d.new === 1 ? "" : "s"} from the background analyst`
       : "Opportunities the background analyst found";
@@ -406,3 +406,6 @@ async function refreshIdeasLink() {
 }
 refreshIdeasLink();
 setInterval(refreshIdeasLink, 2 * 60 * 1000);
+
+// app.js opened the page in the address before this file had loaded.
+window.onModeShown(document.documentElement.dataset.view);

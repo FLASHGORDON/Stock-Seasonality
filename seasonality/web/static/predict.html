@@ -5,13 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Intraday predictor · Ideas · Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/shell.js"></script>
   <script src="/static/vendor/chart.umd.js"></script>
   <style>
     .picker { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .picker input { width: 160px; text-transform: uppercase; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; flex-basis: 100%; }
     .chip.t { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px 0 10px; }
-    .chip.t.sel { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1); }
+    .chip.t.sel { background: var(--sel); }
     .chip.t .s { color: var(--muted); font-size: 11px; }
     .head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: baseline; }
     .head h1 { font-size: 22px; margin: 0; }
@@ -47,11 +48,8 @@
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Stock Seasonality</div>
-    <nav class="mode-tabs"><a class="mode" href="/">← Dashboard</a><a class="mode" href="/ideas">💡 Ideas</a><span class="mode active">📈 Intraday predictor</span><a class="mode" href="/agents" title="Strategies trading virtual money">🤖 Agents</a></nav>
-    <a class="settings-link" href="/settings">⚙ Settings</a>
-  </header>
+  <site-shell page="predict"></site-shell>
+  <div class="band"><div class="wrap"><h1>Intraday predictor</h1><p>A forecast of the day for each stock you track, and how it turned out.</p></div></div>
   <main>
     <section class="card">
       <form class="picker" id="add">
@@ -385,7 +383,7 @@
       const t = location.hash.slice(1).toUpperCase();
       if (t && t !== current) { current = t; day = null; renderChips(); load(); }
     });
-    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => view && view.forecast && drawChart(view));
+    window.addEventListener("themechange", () => view && view.forecast && drawChart(view));
     loadTracked().then(load);
   </script>
 </body>
