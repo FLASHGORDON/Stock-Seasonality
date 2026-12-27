@@ -152,14 +152,14 @@ class Store:
     def _in(tickers: list[str], role: str) -> str:
         return f"s.id IN (SELECT story_id FROM story_tickers WHERE role = '{role}' AND ticker IN ({','.join('?' * len(tickers))}))"
 
-    def kept(self, tickers: list[str] | None, days: float, limit: int = 60) -> list[dict]:
+    def kept(self, tickers: list[str] | None, days: float, limit: int = 60, role: str = "about") -> list[dict]:
         """Items worth knowing, newest first, each with the other reports of the same event under "also".
-        tickers=None means every stock."""
+        tickers=None means every stock. role="feed" means listed under them, whoever they're about."""
         since = time.time() - days * 86400
         if tickers is not None and not tickers:
             return []
         with self.connect() as con:
-            where = "s.state = 'kept' AND s.ts > ?" + (f" AND {self._in(tickers, 'about')}" if tickers else "")
+            where = "s.state = 'kept' AND s.ts > ?" + (f" AND {self._in(tickers, role)}" if tickers else "")
             rows = self._rows(con, where, [since, *(tickers or [])], limit * 3)
         first = {r["id"]: {**r, "also": []} for r in rows}
         out = []
@@ -174,6 +174,12 @@ class Store:
     def skipped(self, ticker: str, days: float, limit: int = 40) -> list[dict]:
         with self.connect() as con:
             return self._rows(con, f"s.state = 'skipped' AND s.ts > ? AND {self._in([ticker], 'feed')}",
+                              [time.time() - days * 86400, ticker], limit)
+
+    def aside(self, ticker: str, days: float, limit: int = 40, role: str = "about") -> list[dict]:
+        """Stories that name the stock but weren't worth keeping (skipped() lists the whole feed, whoever it's about)."""
+        with self.connect() as con:
+            return self._rows(con, f"s.state = 'skipped' AND s.ts > ? AND {self._in([ticker], role)}",
                               [time.time() - days * 86400, ticker], limit)
 
     def counts(self, tickers: list[str] | None = None, days: float = 7) -> dict:

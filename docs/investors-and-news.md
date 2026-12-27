@@ -39,6 +39,45 @@ for one stock. It switches back once the model is there. Set these in `.env` if 
 
 Every sentence links to its source. If the stored news doesn't answer the question, it says so.
 
+**Searching a stock** (dashboard) splits the page: what brokers are saying and the company's SEC filings on the left, the
+news tree zoomed to that stock on the right, and the brief and its stories underneath. Choosing another company in the tree
+changes the whole page to it. **Close** goes back to the full-width tree. On a narrow window the two are stacked.
+
+**The news tree** (dashboard, on the Today and News pages) draws the last two weeks in 3D as one tree hanging from the top, made of nerve fibers. It
+forks into the companies on your list, and each company into days and stories, the newest nearest the company. Every story
+is a few strands that run all the way from the top, so a limb is as thick as the news it carries.
+
+- **Today** has a small one beside the average return by month: just the chosen market or stock, close up, with its
+  headlines next to it. It follows whatever you choose on the page. **Brief** opens that stock on the News page.
+- An index, currency, commodity or coin has the stories Yahoo lists under it. A company has only those about it.
+- Click a company to fly to it. All its headlines stand in columns beside it, each with a line to its story.
+- Point at a story to light its strands. Click it and it opens in place: what happened, then the article itself, up to
+  400 words, with a link to the rest. Escape goes back a step.
+- Drag to turn the tree. Pinch, Ctrl/Cmd and scroll, or **+** and **−** zoom; a plain scroll moves the page.
+- Color is age, from cyan (new) to violet (old). Green and red mean a broker raised or cut a rating or target. Bigger ends
+  matter more, the frayed ends past a story are its facts, and light runs along the newest stories.
+- A story about two companies is on both, and a thread joins them. Sharing a limb means nothing more:
+  two stories there share a day, and companies fork wherever there is room.
+- **List** shows the same stories as text. **Stories set aside** adds what the model didn't keep, in gray. A company has at
+  most 40 stories.
+- Below the stories hang each company's latest **broker ratings**: upgrades, downgrades, target changes and new coverage
+  from the last 90 days, 6 per company (12 on Today). They go back further than the stories because Yahoo publishes them
+  weeks late, so check the date. On the News page, untick **Broker ratings** to see only stories.
+- Searching a stock adds it until you reload the page.
+
+Stories are collected while the app runs, and Yahoo's feed only goes back a few days, so a stock you've just added takes
+two weeks to fill. Without the model, the stories are plain headlines. If your
+system asks for reduced motion, the tree stays still. (`/api/newsdesk/tree`)
+
+**Filling in the last 7 days.** `uv run main.py news` downloads the week's news for everything on the Today page (Markets and
+all of Your stocks), then has the model read it, showing what's left. The same stories appear in the dashboard, running or not.
+
+- The model reads up to 14 stories per stock (`--per-stock N`), taken from each day in turn, headlines that name the
+  company first. The first run can take most of an hour; later ones read only what's new.
+- Ctrl+C stops it, and the rest are kept for next time. `--no-read` only downloads, and the dashboard reads them while it runs.
+- Yahoo gives about 200 stories per stock at most. For the busiest (NVIDIA, the S&P 500) that is two or three days, and the
+  program says so. Running it every day or two covers the whole week.
+
 **What gets read.** Every 10 minutes: new stories (up to 2 days old) for your own stocks and the ones on screen in the last
 day. A stock you search goes to the front, with its last 7 days (or its latest
 5 stories, up to 120 days old, when it is rarely in the news). Any ticker Yahoo Finance knows works, foreign stocks and

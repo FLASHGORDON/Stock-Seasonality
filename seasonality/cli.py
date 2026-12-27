@@ -5,6 +5,7 @@ import argparse
 import logging
 import os
 import sys
+import time
 import warnings
 
 from seasonality.market import currency as CCY
@@ -268,6 +269,51 @@ def cmd_paper_check() -> int:
     return 0 if ok else 1
 
 
+def cmd_news(per_stock: int, read: bool = True) -> int:
+    """The last 7 days of news for the Today page's stocks (Markets and Your stocks), into the news desk's store."""
+    from seasonality.newsdesk import llm, runner
+    desk, symbols = runner.Desk(), runner.on_panel()
+    print(f"Fetching the last {runner.SEARCH_DAYS} days of news for {len(symbols)} markets and stocks...")
+    got = desk.fetch_week(symbols, per_stock)
+    if not any(s["found"] for s in got["stocks"]):
+        print("Yahoo Finance gave no stories. Check the connection and try again in a few minutes.")
+        return 1
+    print(f"\n  {'':<10}{'found':>6}{'picked':>8}")
+    for s in got["stocks"]:
+        print(f"  {s['symbol']:<10}{s['found']:>6}{s['picked']:>8}" + (f"   Yahoo only goes back {s['reach']:.1f} days" if s["reach"] else ""))
+    waiting = desk.store.counts(symbols, runner.SEARCH_DAYS)["waiting"]
+    print(f"\n{got['new']} new stories saved, {waiting} to read.")
+    if not waiting or not read:
+        if waiting:
+            print("The dashboard reads them while it runs.")
+        return 0
+    if not llm.status()["ok"]:
+        print(f"{llm.status()['note']}\nThe stories are saved. The dashboard reads them once the model is there, or run this again.")
+        return 1
+    print(f"Reading them with {llm.model()}. Ctrl+C stops; the rest are kept for next time.")
+    start, done = time.time(), 0
+    try:
+        while True:
+            try:
+                if not desk.read_next():
+                    break
+            except llm.LLMError as e:
+                if e.down:
+                    print(f"\n{e}. The rest are kept for next time.")
+                    return 1
+                continue        # that story is tried again, up to 3 times
+            done += 1
+            left = desk.store.counts(symbols, runner.SEARCH_DAYS)["waiting"]
+            pace = (time.time() - start) / done
+            print(f"\r  {done} read, {left} left, about {max(1, round(left * pace / 60))} min   ", end="", flush=True)
+    except KeyboardInterrupt:
+        print("\nStopped. The rest are kept for next time.")
+        return 0
+    n = desk.store.counts(symbols, runner.SEARCH_DAYS)
+    print(f"\nDone. In the last {runner.SEARCH_DAYS} days: {n['kept']} worth knowing, {n['skipped']} set aside.")
+    return 0
+
+
 def cmd_universe() -> int:
     for label, group in (("Mag 7", U.MAG7), ("Private equity", U.PRIVATE_EQUITY), ("Mega caps", U.MEGA_CAP), ("UK (London)", U.UK),
                          ("Commodities", U.COMMODITIES), ("Benchmarks", U.BENCHMARKS)):
@@ -281,7 +327,7 @@ def interactive(years: int) -> int:
     while True:
         print("\n1) Analyze a stock\n2) Scan Mag 7\n3) Scan private-equity firms\n4) Scan mega caps\n"
               "5) Scan everything\n6) Show ticker universe\n7) Start browser dashboard\n8) Stock picks\n"
-              "9) Scan commodities\nq) Quit")
+              "9) Scan commodities\n10) Fetch the week's news\nq) Quit")
         choice = input("> ").strip().lower()
         if choice == "1":
             cmd_analyze(None, years, False, True, True)
@@ -294,6 +340,8 @@ def interactive(years: int) -> int:
             serve()
         elif choice == "8":
             cmd_picks(years, [], False, 1000, False)
+        elif choice == "10":
+            cmd_news(14)
         elif choice in ("q", "quit", "exit"):
             return 0
 
@@ -352,6 +400,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("-y", "--yes", action="store_true", help="don't ask before spending Claude requests")
     sub.add_parser("paper-check", help="test the Trading 212 Practice API key (no orders placed)")
     sub.add_parser("universe", help="list built-in tickers")
+    n = sub.add_parser("news", help="fetch the last 7 days of news for the Today page's markets and your stocks")
+    n.add_argument("--per-stock", type=int, default=14, choices=range(1, 101), metavar="1-100",
+                   help="stories the model reads per stock, spread over the week (default 14)")
+    n.add_argument("--no-read", action="store_true", help="only download; the dashboard reads them while it runs")
     w = sub.add_parser("serve", help="start the browser dashboard")
     w.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable on your local network (default); "
                                                        "127.0.0.1 = this computer only")
@@ -376,6 +428,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_agents_backtest(args.days, args.decisions, args.cash, args.yes)
     if args.cmd == "paper-check":
         return cmd_paper_check()
+    if args.cmd == "news":
+        return cmd_news(args.per_stock, not args.no_read)
     if args.cmd == "universe":
         return cmd_universe()
     if args.cmd == "serve":

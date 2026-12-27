@@ -17,6 +17,7 @@ from seasonality.market import currency as CCY
 from seasonality.market.prices import fetch_prices
 
 YEARS = 20
+HISTORY = 8       # the chart goes back this many times 6 months: 4 years
 MIN_YEARS = 3     # fewer past windows than this say nothing
 
 # (Yahoo symbol, name, whose opening hours it keeps)
@@ -67,7 +68,7 @@ def horizons(p: pd.Series) -> list[int]:
 
 
 def season(symbol: str, today: date | None = None) -> dict | None:
-    """One market now and next: its recent closes, how each past year went on from today's date, how often any stretch
+    """One market now and next: its last 4 years of closes, how each past year went on from today's date, how often any stretch
     of the same length rose, and its average months. A stock too new for that gets its prices with no years; None
     without prices."""
     today = today or date.today()
@@ -81,7 +82,7 @@ def season(symbol: str, today: date | None = None) -> dict | None:
     paths = past_paths(p, today, hs[-1])
     if len(paths) < MIN_YEARS:
         paths = {}
-    recent = p.iloc[-hs[-1] - 1:]
+    recent = p.iloc[-hs[-1] * HISTORY - 1:]
     stats = A.month_stats(A.monthly_returns(p))
     return {"symbol": symbol, "date": today, "horizons": hs, "every_day": hs[0] == 30,
             "recent": {"dates": recent.index, "values": recent.values},

@@ -6,6 +6,7 @@
   <title>Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/today.css">
+  <link rel="stylesheet" href="/static/news-tree.css">
   <script src="/static/shell.js"></script>
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
@@ -24,7 +25,7 @@
         <div class="main-head" id="main-head"></div>
         <div class="main-body">
           <div class="plot">
-            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="Span"><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button></div><p id="read"></p></div>
+            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="How far back"><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button><button type="button" data-span="3">1Y</button><button type="button" data-span="4">2Y</button><button type="button" data-span="5">4Y</button></div><p id="read"></p></div>
             <div class="plot-box"><canvas id="chart" role="img" aria-label="Price up to today, then the range past years covered from this date"></canvas><p id="chart-msg"></p></div>
             <div id="year-bars"></div>
           </div>
@@ -32,6 +33,7 @@
         </div>
       </section>
       <section class="glass cal-box"><h2>Average return by month, up to 20 years</h2><div id="sectors"><div class="bone tall"></div></div></section>
+      <div id="today-tree"></div>
       <div class="lists">
       <section class="glass col"><div class="col-head"><h2>Moving</h2><div class="seg" id="dirs" role="group" aria-label="Direction"><button type="button" data-dir="up">Up</button><button type="button" data-dir="down">Down</button></div></div><div id="movers"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="hot">All hot stocks</button></section>
       <section class="glass col"><div class="col-head"><h2>Favorable now</h2><span class="quiet">chance up, 20 days</span></div><div id="today-picks"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="picks">All picks</button></section>
@@ -216,6 +218,10 @@
           stock lists are set aside. It can misread a story, so open the source before acting on it.</p>
       </form>
       <div id="news-out"></div>
+      <div id="news-split">
+        <aside class="card" id="news-company" aria-label="Brokers and company filings" hidden></aside>
+        <section class="card" id="news-tree" aria-label="News tree"></section>
+      </div>
       <div id="news-letters"></div>
     </section>
   </main>

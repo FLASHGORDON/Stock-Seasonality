@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import mimetypes
 import socket
 import threading
 import time
@@ -33,6 +34,9 @@ from seasonality.analysis.strategy import STRATEGIES, plan
 from seasonality.config.paths import CACHE_DIR
 
 CACHE_TTL = 15 * 60  # seconds; switching strategy or tabs reuses data, "Refresh" forces a new download
+
+# Browsers refuse a JavaScript module sent as text/plain, which is what some Windows registries say .js is.
+mimetypes.add_type("text/javascript", ".js")
 
 app = Flask(__name__, static_folder="static", static_url_path="/static")
 app.json.sort_keys = False  # keep table rows in the order the analysis produced them
@@ -659,6 +663,32 @@ def newsdesk_status():
     """{"ok", "note", ...}: ok is false when there's no local model, and the pages then show the original headlines."""
     from seasonality.newsdesk import runner as ND
     return jsonify(ND.get().status())
+
+
+TREE_DEFAULT = ["NVDA", "AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]     # until you have stocks of your own
+
+
+@app.get("/api/newsdesk/tree")
+def newsdesk_tree():
+    """The News tab's 3D tree: the last ?days=14 of stories per company, newest first. Your own stocks, plus ?symbols=;
+    with ?only=1 just those (the Today page's chosen one). ?aside=1 adds the stories the model set aside, ?ratings=1 the latest broker ratings."""
+    from seasonality.newsdesk import runner as ND
+    try:
+        days = min(max(int(request.args.get("days", ND.TREE_DAYS)), 1), ND.TREE_DAYS)
+    except ValueError:
+        abort(400, "days must be a number")
+    markets = {s: name for s, name, _ in TD.BOARD}
+    asked = request.args.get("symbols", "").split(",")
+    only = request.args.get("only") == "1"
+    symbols = _symbols_arg(asked if only else [*(P.my_tickers() or TREE_DEFAULT), *asked])
+    if not symbols:
+        abort(400, "Pass ?symbols=AAPL with only=1")
+    out = ND.get().tree(symbols, days, request.args.get("aside") == "1",
+                        (ND.RATINGS * 2 if only else ND.RATINGS) if request.args.get("ratings") == "1" else 0)
+    for c in out["companies"]:
+        c["name"] = markets.get(c["ticker"], c["name"])
+        c["market"] = ND.is_market(c["ticker"])
+    return jsonify(clean({"updated": datetime.now().strftime("%H:%M"), **out}))
 
 
 @app.get("/api/newsdesk/stock/<symbol>")

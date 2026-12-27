@@ -62,7 +62,7 @@ def test_api(monkeypatch):
     c = W.app.test_client()
     s = c.get("/api/season?symbol=^GSPC").get_json()
     assert len(s["paths"]) == len(s["years"]) and all(len(v) == 127 for v in s["paths"])
-    assert s["base_up_pct"] == [100] * 3 and len(s["months"]) == 12 and len(s["recent"]["dates"]) == 127
+    assert s["base_up_pct"] == [100] * 3 and len(s["months"]) == 12 and len(s["recent"]["dates"]) == 8 * 126 + 1      # 4 years back, 6 months ahead
     o = c.get("/api/outlooks").get_json()
     assert o["AAPL"]["up"] == o["AAPL"]["years"] > 0 and len(o["^GSPC"]["spark"]) == 30
     assert c.get("/api/season?symbol=NOPE").status_code == 404 and c.get("/api/season?symbol=<x>").status_code == 400

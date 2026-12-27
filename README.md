@@ -94,5 +94,6 @@ uv run pytest      # offline: synthetic data and recorded SEC fixtures, no netwo
 
 ## License
 
-[MIT](LICENSE). Two bundled parts keep their own MIT notices: the [SEC readers](seasonality/sec/LICENSE) and
-[Chart.js](seasonality/web/static/vendor/chart.umd.js).
+[MIT](LICENSE). Three bundled parts keep their own MIT notices: the [SEC readers](seasonality/sec/LICENSE),
+[Chart.js](seasonality/web/static/vendor/chart.umd.js) and
+[three.js](seasonality/web/static/vendor/three.bundle.js).
