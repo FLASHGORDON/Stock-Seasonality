@@ -25,6 +25,8 @@
 
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
+/* Thin scrollbars everywhere, the page included */
+* { scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; }
 body {
   margin: 0;
   background: var(--b0);

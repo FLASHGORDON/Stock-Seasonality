@@ -157,7 +157,7 @@ def _warm_up() -> None:
     comes first: it downloads every market's 20 years in one go."""
     c = app.test_client()
     while True:
-        symbols = [s for s, _, _ in TD.BOARD] + P.my_tickers()[:12]
+        symbols = [s for s, _, _ in TD.BOARD] + P.my_tickers()
         for path, query in [("/api/today", {}), ("/api/outlooks", {}), ("/api/sectors", {}),
                             *(("/api/season", {"symbol": s}) for s in symbols),
                             ("/api/hot", {}), ("/api/picks", {"years": 5, "market": "us"}), ("/api/scan", {"group": "mag7", "years": 5})]:
@@ -398,6 +398,15 @@ def picks_mine_add():
     return jsonify({"tickers": tickers, "max": P.MAX_MY_PICKS})
 
 
+@app.put("/api/picks/mine")
+def picks_mine_order():
+    """Put your saved list in the order of {"tickers": [...]}."""
+    order = (request.get_json() or {}).get("tickers") if request.is_json else None
+    if not isinstance(order, list):
+        abort(400, "Send JSON with a list of tickers")
+    return jsonify({"tickers": P.order_my_tickers([str(t).upper() for t in order]), "max": P.MAX_MY_PICKS})
+
+
 @app.delete("/api/picks/mine/<ticker>")
 def picks_mine_remove(ticker: str):
     ticker = _ticker_arg(ticker)
@@ -574,10 +583,10 @@ SEASON_TTL = 15 * 60  # the past doesn't move, but the recent prices do
 
 
 @app.get("/api/today")
-@_fast(60)
+@_fast(60, lambda: P.my_tickers())
 def today_board():
     """The market board (indexes, currencies, commodities) and your own list, with each one's latest move."""
-    clock, mine = H.market_clock(), P.my_tickers()[:12]
+    clock, mine = H.market_clock(), P.my_tickers()
     symbols = tuple([s for s, _, _ in TD.BOARD] + mine)
     quotes, ts = _cached(("board", symbols), False, lambda: H.live_quotes(list(symbols)), ttl=HOT_TTL)
     names = {t: n for t, (n, _) in U.all_known().items()}
@@ -600,10 +609,10 @@ def season():
 
 
 @app.get("/api/outlooks")
-@_fast(SEASON_TTL)
+@_fast(SEASON_TTL, lambda: sorted(P.my_tickers()))
 def outlooks():
     """The market list's sparklines and seasonal odds, for the board and your own stocks."""
-    symbols = tuple(dict.fromkeys([s for s, _, _ in TD.BOARD] + P.my_tickers()[:12]))
+    symbols = tuple(dict.fromkeys([s for s, _, _ in TD.BOARD] + P.my_tickers()))
     key = ("outlooks", symbols, date.today())
     r, _ = _cached(key, False, lambda: TD.outlooks(list(symbols)), ttl=SEASON_TTL)
     if not r:

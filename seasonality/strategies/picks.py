@@ -75,6 +75,13 @@ def remove_my_ticker(ticker: str) -> list[str]:
         return _save_my([t for t in my_tickers() if t != ticker])
 
 
+def order_my_tickers(order: list[str]) -> list[str]:
+    """Your list in a new order. Only the order changes: tickers it lacks are ignored, and any left out stay, at the end."""
+    with _my_lock:
+        mine = my_tickers()
+        return _save_my(list(dict.fromkeys([*(t for t in order if t in mine), *mine])))
+
+
 def with_row(result: PicksResult, row: dict) -> PicksResult:
     """`result` with a checked row merged in at its rank, so adding a ticker doesn't re-score all ~60."""
     if row.get("tradable") is False or any(r["ticker"] == row["ticker"] for r in result.picks):

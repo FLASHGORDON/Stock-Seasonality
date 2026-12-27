@@ -194,6 +194,11 @@ def test_saved_list_is_shared_and_merged_into_cached_picks(monkeypatch, tmp_path
     assert c.post("/api/picks/mine", json={"ticker": "ZZZZ"}).status_code == 404  # typo: not saved
     assert c.post("/api/picks/mine", json={"ticker": "ASML"}).status_code == 200    # never searched: saved, scored later
     assert P.my_tickers() == ["ASML"]
+    P.add_my_ticker("NVDA")
+    P.add_my_ticker("AMD")
+    assert c.put("/api/picks/mine", json={"tickers": ["amd", "EVIL", "ASML"]}).get_json()["tickers"] == ["AMD", "ASML", "NVDA"]      # order only
+    assert c.put("/api/picks/mine", json={"tickers": "AMD"}).status_code == 400 and P.my_tickers() == ["AMD", "ASML", "NVDA"]
+    P._save_my(["ASML"])
     monkeypatch.setattr(P, "MAX_MY_PICKS", 1)
     assert c.post("/api/picks/mine", json={"ticker": "SHOP"}).status_code == 422
     web._cache.clear()

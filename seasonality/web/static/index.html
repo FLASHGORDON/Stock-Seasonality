@@ -17,8 +17,15 @@
   <section id="today-mode">
     <div class="glassy">
       <section class="glass side" aria-label="Markets">
-        <div class="seg wide" id="lists" role="group" aria-label="Which list"><button type="button" data-list="board">Markets</button><button type="button" data-list="mine">Your stocks</button></div>
+        <div class="side-top"><div class="seg wide" id="lists" role="group" aria-label="Which list"><button type="button" data-list="board">Markets</button><button type="button" data-list="mine">Your stocks</button></div>
+          <button type="button" class="pencil" id="edit-mine" data-mine="edit" aria-pressed="false" aria-label="Edit your stocks" title="Edit your stocks"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 0 1 3 0l.5.5a2.1 2.1 0 0 1 0 3L8.5 19z M14 6.5l3.5 3.5"/></svg></button></div>
         <div id="markets"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div>
+        <div id="add-mine" hidden>
+          <button type="button" class="add-row" data-mine="add"><i>+</i> Add a stock</button>
+          <form hidden><div class="add-sug" role="listbox" id="add-sug" hidden></div>
+            <input type="text" role="combobox" aria-label="Add a stock: ticker or company" aria-controls="add-sug" aria-expanded="false" aria-autocomplete="list" placeholder="Ticker or company" autocomplete="off" autocapitalize="characters" spellcheck="false">
+            <button type="button" class="pencil" data-mine="shut" aria-label="Cancel">×</button></form>
+        </div>
         <p class="side-foot"><span id="clock"></span></p>
       </section>
       <section class="glass main" id="main" aria-label="Chosen market">
@@ -214,14 +221,13 @@
         </div>
         <button class="primary" type="submit">Search</button>
         <div id="news-quick" class="quick"></div>
-        <p class="hint">A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and
-          stock lists are set aside. It can misread a story, so open the source before acting on it.</p>
       </form>
       <div id="news-out"></div>
       <div id="news-split">
-        <aside class="card" id="news-company" aria-label="Brokers and company filings" hidden></aside>
+        <aside class="card latest" id="news-company" aria-label="Latest news"></aside>
         <section class="card" id="news-tree" aria-label="News tree"></section>
       </div>
+      <p class="hint" id="news-hint"></p>
       <div id="news-letters"></div>
     </section>
   </main>

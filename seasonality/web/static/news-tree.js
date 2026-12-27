@@ -14,7 +14,7 @@ const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const narrow = matchMedia("(max-width: 760px)");
 const small = () => narrow.matches && !st.compact;       // the News page on a phone: the headlines are in the list below
 
-const st = { days: 14, aside: false, ratings: true, extra: [], data: null, focus: null, sel: null, hover: null, list: false, compact: false, wanted: null, run: 0, timer: 0 };
+const st = { days: 14, aside: false, ratings: true, extra: [], data: null, focus: null, sel: null, hover: null, point: null, compact: false, big: false, wanted: null, run: 0, timer: 0 };
 let el, gl, trees = new Map(), leaves = [], root = null, flight = null, queued = false, seen = true, grown = 0;
 
 // ---------------------------------------------------------------- the card
@@ -25,8 +25,9 @@ export function open() {
 
 /** Another page has it now. Compact is the Today page's: only `sym`, always close up, its headlines in one column. */
 export function host(compact, sym) {
-  Object.assign(st, { compact, sel: null, focus: null, list: false, wanted: sym });
+  Object.assign(st, { compact, sel: null, focus: null, wanted: sym });
   if (!el) build();
+  enlarge(false);
   el.classList.toggle("compact", compact);
   el.classList.add("busy");
   load();
@@ -49,6 +50,29 @@ export function all() {
   if (el && st.data) focus(null);
 }
 
+/** From the list beside the tree: light this story and its company, and let the rest step back. The view stays put. */
+export function point(id) {
+  if (st.point === id) return;
+  st.point = id;
+  if (gl) draw();
+}
+/** ... and when it's clicked: turn to its company and open it there. A second click goes back to the whole tree. */
+export function pick(id) {
+  if (st.sel === id) { select(id); focus(null); } else select(id);
+}
+
+/** The whole window, or back to its pane. What's behind is out of reach meanwhile. */
+function enlarge(on) {
+  if (st.big === on) return;
+  st.big = on;
+  el.classList.toggle("full", on);
+  document.documentElement.classList.toggle("tree-big", on);
+  document.querySelectorAll("site-shell, #news-form, #news-out, #news-company, #news-letters, .foot").forEach((x) => (x.inert = on));
+  const b = el.querySelector("#tree-big");
+  b.textContent = on ? "Shrink" : "Enlarge";
+  b.setAttribute("aria-pressed", String(on));
+}
+
 function build() {
   el = $("#news-tree");
   el.innerHTML = `
@@ -57,7 +81,7 @@ function build() {
       <div><h2>News tree</h2><div class="sub" id="tree-sub"></div></div>
       <button type="button" class="secondary sm" data-co="" id="tree-back" hidden>Show all</button>
       <button type="button" class="secondary sm" data-newsym="" id="tree-brief" hidden>Brief</button>
-      <button type="button" class="secondary sm" id="tree-listing" aria-pressed="false">List</button>
+      <button type="button" class="secondary sm" id="tree-big" aria-pressed="false">Enlarge</button>
       <label title="Upgrades, downgrades, target changes and new coverage from the last 90 days"><input type="checkbox" id="tree-ratings" checked> Broker ratings</label>
       <label><input type="checkbox" id="tree-aside"> Stories set aside</label>
       <div class="seg" role="group" aria-label="How far back"><button type="button" data-days="7" aria-pressed="false">1 week</button><button type="button" data-days="14" aria-pressed="true">2 weeks</button></div>
@@ -69,7 +93,6 @@ function build() {
   try { gl = stage(el.querySelector(".tree-stage")); }
   catch (e) {
     console.warn("No WebGL:", e);
-    st.list = true;
     message("This browser can't draw 3D here. The stories are in the list.");
     el.querySelector(".tree-zoom").hidden = el.querySelector(".tree-key").hidden = true;
   }
@@ -82,8 +105,7 @@ function build() {
       el.querySelectorAll("[data-days]").forEach((b) => b.setAttribute("aria-pressed", String(b === d)));
       load();
     } else if (z) zoom(+z.dataset.zoom);
-    else if (e.target.closest("#tree-listing")) { st.list = !st.list; unfold(); list(); frame(); }
-    else if (e.target.closest("[data-shut]")) { st.list = false; unfold(); list(); frame(); }
+    else if (e.target.closest("#tree-big")) enlarge(!st.big);
     else if (e.target.closest("[data-fold]")) select(st.sel);
     else if (co) focus(co.dataset.co && co.dataset.co !== st.focus ? co.dataset.co : null);
     else if (leaf) select(leaf.dataset.story);
@@ -91,10 +113,12 @@ function build() {
   });
   el.querySelector("#tree-ratings").onchange = (e) => { st.ratings = e.target.checked; load(); };
   el.querySelector("#tree-aside").onchange = (e) => { st.aside = e.target.checked; load(); };
-  el.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
+  // From anywhere on the page: a story is often opened from the list beside the tree, which keeps the keyboard's place.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.defaultPrevented || !el.offsetWidth || e.target.closest?.("input:not([type=checkbox]), textarea, select")) return;
     if (st.sel) select(st.sel);
     else if (st.focus && !st.compact) focus(null);
+    else if (st.big) enlarge(false);
   });
 }
 
@@ -116,6 +140,7 @@ async function load() {
     if (st.compact) st.focus = st.wanted;
     el.classList.remove("busy");
     note();
+    if (!st.compact) window.onTreeStories?.(d);
     if (same) { if (st.data && !st.focus && !st.wanted) { list(); frame(); } } else {
       if (st.focus && !d.companies.some((c) => c.ticker === st.focus)) st.focus = null;
       grow();
@@ -158,16 +183,15 @@ function dayName(iso) {
 
 // ---------------------------------------------------------------- the list
 function list() {
-  const box = el.querySelector(".tree-list"), all = st.list || small();
+  const box = el.querySelector(".tree-list"), all = !gl || small();       // where the headlines can't stand beside the tree
   const items = st.data.items.filter((i) => !st.focus || i.tickers.includes(st.focus));
   note();
+  if (!st.compact) window.onTreeTurn?.(st.focus, st.sel);
   el.querySelector("#tree-back").hidden = el.querySelector("#tree-brief").hidden = !st.focus;
   el.querySelector("#tree-brief").dataset.newsym = st.focus || "";
-  el.querySelector("#tree-listing").setAttribute("aria-pressed", String(!!all));
-  el.querySelector("#tree-listing").hidden = small() || !gl;
   box.hidden = !all;
   if (box.hidden) { box.innerHTML = ""; return; }
-  box.innerHTML = `<h3><span>Newest first</span>${small() || !gl ? "" : `<button type="button" class="secondary sm" data-shut>Close</button>`}</h3>
+  box.innerHTML = `<h3><span>Newest first</span></h3>
     ${items.length ? `<ul class="desk-list">${items.map((i) => itemHtml(i, st.focus)).join("")}</ul>` : `<p class="small">Nothing in the last ${st.data.days} days.</p>`}`;
   box.querySelectorAll(".desk-item").forEach((li, n) => { li.dataset.id = items[n].id; li.classList.toggle("sel", items[n].id === st.sel); });
   const on = box.querySelector(".sel");
@@ -187,9 +211,9 @@ function select(id) {
 /** Open the chosen story where its headline stands: what happened, then the article itself (up to 400 words). labels() makes room for it. */
 function unfold() {
   if (!gl) return;
-  const item = !st.list && st.sel && st.data.items.find((i) => i.id === st.sel);
+  const item = st.sel && st.data.items.find((i) => i.id === st.sel);
   if (gl.open?.dataset.id === (item ? item.id : undefined)) return;
-  const had = gl.labels.contains(document.activeElement);
+  const had = gl.labels.contains(document.activeElement), before = !!gl.open;
   gl.open?.remove();
   gl.open = null;
   if (item) {
@@ -203,6 +227,8 @@ function unfold() {
     if (read) toggleArticle(read).then(draw);      // research.js
   }
   if (had) (gl.open || gl.box).focus({ preventScroll: true });      // its headline is gone: keep Escape and Tab working from here
+  el.classList.toggle("reading", !!gl.open);
+  if (before !== !!gl.open && !st.compact) frame();       // the tree makes room for the story, or takes it back
   draw();
 }
 
@@ -281,7 +307,7 @@ function stage(box) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(32, 1, 0.1, 400);
   camera.position.set(0, 2, 40);
   // Before OrbitControls listens: a plain scroll moves the page; pinch, or Ctrl/Cmd and scroll, zooms.
-  box.addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey) e.stopPropagation(); }, { capture: true, passive: true });
+  box.addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey && !st.big) e.stopPropagation(); }, { capture: true, passive: true });
   const controls = new T.OrbitControls(camera, renderer.domElement);
   Object.assign(controls, { minDistance: 3, maxDistance: 120, minPolarAngle: 0.5, maxPolarAngle: 2.3, enableDamping: !calm.matches, dampingFactor: 0.08 });
   renderer.domElement.style.touchAction = "pan-y";
@@ -551,11 +577,16 @@ function nearest(e) {
 }
 
 // ---------------------------------------------------------------- camera
-/** The part of the stage that's free: beside the panel, under the heading, and between the columns of headlines. */
+/** The part of the stage that's free: under the heading, and between the columns of headlines. */
 function free(everyone = !st.focus) {
   const W = gl.box.clientWidth, H = gl.box.clientHeight, small = narrow.matches;
   if (st.compact) { const col = Math.round(W * 0.56); return { W, H, w: W, col, x0: 16, x1: W - col - 34, y0: el.querySelector(".tree-head").offsetHeight + 14, y1: H - 18 }; }
-  const panel = !small && !el.querySelector(".tree-list").hidden ? 366 : 0, w = W - panel;
+  const w = W;
+  if (gl.open && !small) {                       // reading: a wide story on the right, the tree beside it, and no other headlines
+    const card = Math.round(Math.min(720, w * 0.66));
+    el.style.setProperty("--card", `${card}px`);
+    return { W, H, w, col: 0, card, x0: 26, x1: w - card - 40, y0: el.querySelector(".tree-head").offsetHeight + 14, y1: H - 70 };
+  }
   const col = !everyone && !small ? Math.min(350, Math.max(150, w * 0.31)) : 0;
   return { W, H, w, col, x0: col ? col + 34 : 26, x1: w - (col ? col + 34 : 26), y0: small ? 150 : el.querySelector(".tree-head").offsetHeight + 26, y1: H - 52 };
 }
@@ -605,8 +636,8 @@ function draw() {
 function render(now) {
   queued = false;
   if (!gl.scene.children.length || document.hidden || !seen || !gl.box.clientWidth) return;
-  const u = gl.uniforms, step = now - gl.last, lit = st.hover || leaves.find((l) => l.item.id === st.sel);
-  const dim = st.focus ? 1 : 0, still = !flight && grown >= gl.reach && u.uDim.value === dim && u.uLit.value === (lit ? lit.story : -1);
+  const u = gl.uniforms, step = now - gl.last, pointed = pointedAt(), lit = st.hover || leaves.find((l) => l.item.id === st.sel) || pointed;
+  const dim = st.focus ? 1 : pointed ? 0.8 : 0, still = !flight && grown >= gl.reach && u.uDim.value === dim && u.uLit.value === (lit ? lit.story : -1);
   if (!calm.matches) draw();
   if (still && step < 30 && !calm.matches) return;
   gl.last = now;
@@ -620,8 +651,8 @@ function render(now) {
     if (k === 1) flight = null;
   }
   gl.controls.update();
-  if (st.focus) u.uFocus.value = trees.get(st.focus).n;
-  u.uDim.value = calm.matches ? dim : dim ? Math.min(1, u.uDim.value + dt * 2.5) : Math.max(0, u.uDim.value - dt * 2.5);
+  if (dim) u.uFocus.value = trees.get(st.focus || pointed.co).n;
+  u.uDim.value = calm.matches ? dim : u.uDim.value < dim ? Math.min(dim, u.uDim.value + dt * 2.5) : Math.max(dim, u.uDim.value - dt * 2.5);
   if (!u.uDim.value) u.uFocus.value = -1;
   u.uLit.value = lit ? lit.story : -1;
   u.uTime.value = gl.time;
@@ -632,13 +663,17 @@ function render(now) {
   labels(lit);
 }
 
+const pointedAt = () => (st.focus || !st.point || st.compact ? undefined : leaves.find((l) => l.item.id === st.point));
+
 /** Company names on the tree. With one chosen, all its headlines in a column either side, each with a line to its story. */
 function labels(lit) {
-  const f = free(), taken = [], lines = ["", ""];
+  const f = free(), taken = [], lines = ["", ""], pointed = pointedAt();
   for (const t of [...trees.values()].sort((a, b) => b.items.length - a.items.length)) {
     const s = screen(t.soma.p), w = (t.width ||= t.label.offsetWidth), h = 24;
     const show = !st.compact && s.z < 1 && (!st.focus || st.focus === t.ticker);
     t.label.style.display = show ? "" : "none";
+    t.label.classList.toggle("on", !!pointed && pointed.item.tickers.includes(t.ticker));
+    t.label.classList.toggle("back", !!pointed && !pointed.item.tickers.includes(t.ticker));
     if (!show) continue;
     const off = 7 + 0.3 / (gl.uniforms.uPx.value * gl.camera.position.distanceTo(t.soma.p));
     const x = Math.min(Math.max(4, t.x < 0 ? s.x - off - w : s.x + off), f.w - w - 4), hits = (y) => taken.some((r) => x < r[2] && x + w > r[0] && y < r[3] && y + h > r[1]);
@@ -653,8 +688,8 @@ function labels(lit) {
     side.sort((a, b) => a.l.story - b.l.story);             // newest first, as on the tree
     const top = f.y0 - 6, bottom = f.y1 + 12, x = right ? f.w - 16 - f.col : 16, at = card ? side.findIndex((o) => o.l.item.id === st.sel) : -1;
     if (at >= 0) {
-      card.style.width = `${st.compact ? f.W - 20 : f.col}px`;
-      card.style.maxHeight = `${Math.round((bottom - top) * (st.compact ? 0.88 : 0.8))}px`;
+      card.style.width = `${f.W - 20}px`;           // only on Today: the story covers the little card
+      card.style.maxHeight = `${f.H - 16}px`;
       side[at].h = card.offsetHeight + 8;
       const fit = Math.max(0, Math.floor((bottom - top - side[at].h) / 21));      // no room for every headline: keep the ones around it
       if (side.length - 1 > fit) {
@@ -678,13 +713,19 @@ function labels(lit) {
         l.label.style.width = `${f.col}px`;
       }
       l.label.style.display = o === big ? "none" : "";
-      node.style.transform = `translate(${o === big && st.compact ? 10 : x}px, ${y.toFixed(1)}px)`;
+      node.style.transform = `translate(${o === big ? 10 : x}px, ${o === big ? 8 : y.toFixed(1)}px)`;
       shown.add(l);
       const from = y + (o === big ? 22 : 11);
       lines[on ? 1 : 0] += `M${edge} ${from.toFixed(1)}H${bend}L${s.x.toFixed(1)} ${s.y.toFixed(1)}`;
     }
   });
-  if (card && !f.col) {                          // a phone: under the story's end, or over it near the bottom
+  if (card && f.card) {
+    const l = leaves.find((x) => x.item.id === st.sel && x.co === st.focus), x = f.w - 12 - f.card;
+    card.style.width = `${f.card}px`;
+    card.style.maxHeight = `${f.H - 24}px`;
+    card.style.transform = `translate(${x}px, 12px)`;
+    if (l) { const s = screen(l.tip); lines[1] += `M${x} 34H${x - 14}L${s.x.toFixed(1)} ${s.y.toFixed(1)}`; }
+  } else if (card && !f.col) {                   // a phone: under the story's end, or over it near the bottom
     const l = leaves.find((x) => x.item.id === st.sel && x.co === st.focus), s = l ? screen(l.tip) : { x: 0, y: f.y0 };
     card.style.width = `${f.w - 24}px`;
     card.style.maxHeight = `${Math.round(f.H * 0.7)}px`;

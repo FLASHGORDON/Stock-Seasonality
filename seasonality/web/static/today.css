@@ -17,20 +17,43 @@
 .seg button { padding: 4px 13px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .seg button:hover { color: var(--ink); }
 .seg button[aria-pressed="true"] { background: var(--chip-2); color: var(--ink); }
-.seg.wide { display: flex; margin: 0 4px 10px; }
+.seg.wide { display: flex; flex: 1; }
 .seg.wide button { flex: 1; }
 .btn-g { padding: 9px 16px; border: 0; border-radius: 9px; background: var(--chip-2); color: var(--ink); font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .btn-g:hover { filter: brightness(1.15); }
 
 /* ---- Market list ---- */
 .side { display: flex; flex-direction: column; padding: 14px 10px 10px; }
-#markets { flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
-.m-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto 58px; gap: 1px 8px; align-items: baseline; padding: 7px 10px; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
+#markets { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.side-top { display: flex; align-items: center; gap: 6px; margin: 0 4px 8px; }
+.pencil { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 9px; background: var(--chip); color: var(--ink-2); font-size: 17px; line-height: 1; cursor: pointer; }
+.pencil:hover { color: var(--ink); background: var(--chip-2); }
+.pencil[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.add-row { display: flex; align-items: center; gap: 9px; width: 100%; margin-top: 4px; padding: 7px 10px; border: 0; border-radius: 9px; background: none; color: var(--accent); font-weight: 600; text-align: left; cursor: pointer; }
+.add-row[hidden], #add-mine form[hidden] { display: none; }
+.add-row:hover { background: var(--chip); }
+.add-row i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; background: var(--chip-2); font-style: normal; font-size: 16px; line-height: 1; }
+#add-mine form { position: relative; display: flex; gap: 6px; margin: 4px 4px 0; }
+#add-mine input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--chip); color: var(--ink); font: inherit; }
+.add-sug { position: absolute; bottom: calc(100% + 4px); left: 0; right: 0; z-index: 3; padding: 4px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--surface); }
+.add-sug > * { padding: 7px 8px; border-radius: 7px; font-size: 13px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-sug div { cursor: pointer; }
+.add-sug div:hover, .add-sug .on { background: var(--sel); }
+.add-sug b { color: var(--ink); }
+.m-row { display: grid; width: 100%; grid-template-columns: 12px minmax(0, 1fr) auto 58px; gap: 0 8px; align-items: baseline; padding: 4px 10px; line-height: 1.35; border: 0; border-radius: 9px; background: none; text-align: left; cursor: pointer; }
 .m-row:hover, .s-row:hover { background: var(--chip); }
 .m-row[aria-pressed="true"] { background: var(--sel); }
 .m-row b { font-weight: 620; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-row small { grid-column: 2 / -1; font-size: 11.5px; color: var(--muted); }
-.side-foot { margin-top: 8px !important; padding: 10px 10px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.m-row.edit { display: flex; align-items: center; gap: 4px; cursor: default; }
+.m-row.edit b { flex: 0 1 auto; }
+.glassy .m-row.edit small { display: block; margin: 0 auto 0 4px; }
+.m-row.edit b:not(:has(+ small)) { margin-right: auto; }
+.m-row.edit button { flex: none; width: 26px; height: 26px; border: 0; border-radius: 7px; background: var(--chip); color: var(--ink-2); font-size: 14px; line-height: 1; cursor: pointer; }
+.m-row.edit button:hover { background: var(--chip-2); color: var(--ink); }
+.m-row.edit button:disabled { opacity: 0.3; pointer-events: none; }
+.m-row.edit [data-mine="drop"]:hover { color: var(--neg-text); }
+.side-foot { margin-top: auto !important; padding: 10px 10px 2px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
 .empty { display: grid; gap: 12px; justify-items: start; padding: 8px 10px; }
 
 /* ---- The chosen market ---- */
@@ -158,10 +181,10 @@
   .cal-box, #today-tree { height: var(--second); min-height: 0; }
 
   .side { padding: 10px 10px 6px; }
-  .seg.wide { margin-bottom: 4px; }
+  .side-top { margin-bottom: 4px; }
   .m-row { padding: 2px 10px; font-size: 13px; line-height: 1.4; }
   .m-row small { display: none; }                /* the odds are in the row's tooltip, and beside the chart */
-  .side-foot { margin-top: 2px !important; padding: 5px 10px 0; font-size: 11.5px; }
+  .side-foot { padding: 5px 10px 0; font-size: 11.5px; }
 
   .main { padding: 12px 20px; }
   .main-head { min-height: 0; align-items: center; }
@@ -203,4 +226,20 @@
   .main-body { grid-template-columns: minmax(0, 1fr) 348px; gap: 16px; }
   #verdict { column-gap: 18px; padding-left: 16px; }
   .ends { font-size: 11.5px; }
+}
+/* Wide enough: the list runs down beside both rows, at its full size, and the month table gives up the width. */
+@media (min-width: 1420px) and (max-height: 1260px) {
+  .glassy { grid-template-columns: 290px minmax(0, 1fr) clamp(430px, 30%, 580px); }
+  .glassy > .side { grid-row: 1 / span 2; height: calc(clamp(380px, 100vh - var(--second) - 102px, 780px) + var(--second) + 12px); padding: 14px 10px 10px; }
+  .glassy > .cal-box { grid-column: 2; }
+  .side-top { margin-bottom: 8px; }
+  .m-row { padding: 4px 10px; font-size: inherit; line-height: 1.35; }
+  .m-row small { display: block; }
+  .side-foot { padding: 8px 10px 0; font-size: 12px; }
+}
+@media (min-width: 1420px) and (max-width: 1700px) and (max-height: 1260px) {
+  .cal-box { padding: 12px 14px; }
+  .cal.heatmap th { padding-left: 1px; padding-right: 1px; }
+  .cal.heatmap .rowhead { width: 128px; font-size: 11.5px; }
+  .cal.heatmap td { min-width: 34px; padding: 0; font-size: 10.5px; letter-spacing: -0.02em; }
 }

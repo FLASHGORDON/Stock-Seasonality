@@ -152,25 +152,69 @@ const HINT = {
 async function newsMode() {
   const s = await api("/api/newsdesk/status");
   deskOff = s.ok ? "" : s.note;
-  $("#news-form .hint").textContent = s.ok ? HINT.desk : HINT.plain;
+  $("#news-hint").textContent = s.ok ? HINT.desk : HINT.plain;
   $('label[for="news-q"]').textContent = s.ok ? "Ask the news, or name a stock" : "News for a stock, currency or commodity";
   $("#news-q").placeholder = s.ok ? "NVDA, gold, or a question: why is Nvidia falling?" : "Ticker, company, currency or commodity, e.g. NVDA, GBP to INR, gold";
   return s.ok;
 }
 
-// ---- A stock's page is split: brokers and company filings on the left, the news tree turned to it on the right, and the
-// brief underneath. A question, or a search that found nothing, goes back to the whole width with its answer on top.
+// ---- The page is split. With a stock: brokers and company filings on the left, the news tree turned to it on the right, and
+// the brief underneath. Without one: the latest news on the left, each story showing its company on the tree, and the
+// answer to a question on top.
 function splitNews(on) {
   const split = $("#news-split"), out = $("#news-out");
   if (on === split.classList.contains("on")) return;
   split.classList.toggle("on", on);
-  $("#news-form").classList.toggle("compact", on);
-  $("#news-company").hidden = !on;
+  $("#news-company").classList.toggle("latest", !on);
+  $("#news-company").setAttribute("aria-label", on ? "Brokers and company filings" : "Latest news");
   if (on) {
     split.after(out);
-    $("#news-form").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });     // both panes in the window
-  } else { split.before(out); companyShown = ""; }
+    $("#news-form").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });     // both panes in the window
+  } else { split.before(out); companyShown = ""; latestShown = ""; latestPane(); }
 }
+let stories = null, latestShown = "";
+/** news-tree.js: the stories on the tree, on every load. */
+window.onTreeStories = (d) => { stories = d; latestPane(); };
+function latestPane() {
+  const pane = $("#news-company");
+  if (!stories || !pane.classList.contains("latest")) return;
+  const names = new Map(stories.companies.map((c) => [c.ticker, c.name || c.ticker])), rows = stories.items.filter((i) => i.type !== "broker" && !i.aside);
+  const html = `<div class="result-head"><h2>Latest news</h2></div>
+    <p class="small">Point at a story to find its company on the tree. Click to open it there.</p>
+    <div class="late-list">${rows.map((i) => `<button type="button" class="late ${esc(i.effect)}" data-late="${esc(i.id)}" data-on="${esc(i.tickers.join(" "))}">
+      <small><b>${esc(i.tickers.map((t) => names.get(t)).join(", "))}</b> · ${whenHtml(i.published)}</small><span>${i.effect === "neutral" ? "" : `<span class="arrow">${ARROW[i.effect]}</span> `}${esc(i.finding)}</span></button>`).join("")
+      || `<p class="small">No stories yet. They come in while the app runs; <code>main.py news</code> fetches the last 7 days.</p>`}</div>`;
+  if (html !== latestShown) {                    // leave the reader's place alone when nothing changed
+    const at = $(".late-list", pane)?.scrollTop || 0;
+    pane.innerHTML = latestShown = html;
+    $(".late-list", pane).scrollTop = at;
+  }
+  if (!rows.some((i) => i.id === pointing)) pointAt(rows[0]?.id);        // the newest, until the reader points at another
+  else markLate();
+}
+let pointing = null, turned = { sym: null, sel: null };
+function pointAt(id) {
+  pointing = id || null;
+  markLate();
+  newsTree((t) => t.point(pointing));
+}
+/** The row the tree is showing: the open story, or the one pointed at. With a company chosen there, its other stories too. */
+function markLate() {
+  $$("#news-company .late").forEach((b) => {
+    b.classList.toggle("sel", b.dataset.late === (turned.sym ? turned.sel : pointing));
+    b.classList.toggle("here", !!turned.sym && b.dataset.on.split(" ").includes(turned.sym));
+  });
+}
+/** news-tree.js: what the tree is turned to. */
+window.onTreeTurn = (sym, sel) => {
+  const other = sym !== turned.sym;
+  turned = { sym, sel };
+  markLate();
+  const box = $("#news-company .late-list"), row = box && sym && (box.querySelector(".sel") || (other && box.querySelector(".here")));
+  if (row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = row.offsetTop - 40;
+};
+for (const type of ["mouseover", "focusin"]) $("#news-company").addEventListener(type, (e) => { const b = e.target.closest("[data-late]"); if (b && b.dataset.late !== pointing) pointAt(b.dataset.late); });
+$("#news-company").addEventListener("click", (e) => { const b = e.target.closest("[data-late]"); if (b) { pointAt(b.dataset.late); newsTree((t) => t.pick(b.dataset.late)); } });
 let companyShown = "";
 async function companyPane(sym, name) {
   splitNews(true);

@@ -39,9 +39,13 @@ for one stock. It switches back once the model is there. Set these in `.env` if 
 
 Every sentence links to its source. If the stored news doesn't answer the question, it says so.
 
+**The page** (dashboard) has the latest news on the left and the news tree on the right. Point at a story and the tree lights
+its company; click it and the tree turns there and opens the story. Click it again, or press Escape, to go back.
+**Enlarge** gives the tree the whole window, where a plain scroll zooms; **Shrink** or Escape puts it back.
+
 **Searching a stock** (dashboard) splits the page: what brokers are saying and the company's SEC filings on the left, the
 news tree zoomed to that stock on the right, and the brief and its stories underneath. Choosing another company in the tree
-changes the whole page to it. **Close** goes back to the full-width tree. On a narrow window the two are stacked.
+changes the whole page to it. **Close** goes back to the latest news. On a narrow window the two are stacked.
 
 **The news tree** (dashboard, on the Today and News pages) draws the last two weeks in 3D as one tree hanging from the top, made of nerve fibers. It
 forks into the companies on your list, and each company into days and stories, the newest nearest the company. Every story
@@ -52,13 +56,14 @@ is a few strands that run all the way from the top, so a limb is as thick as the
 - An index, currency, commodity or coin has the stories Yahoo lists under it. A company has only those about it.
 - Click a company to fly to it. All its headlines stand in columns beside it, each with a line to its story.
 - Point at a story to light its strands. Click it and it opens in place: what happened, then the article itself, up to
-  400 words, with a link to the rest. Escape goes back a step.
+  400 words, with a link to the rest. On the News page the story takes two thirds of the
+  pane, with the tree beside it; on Today the card widens over the month table until you close the story. Escape goes back a step.
 - Drag to turn the tree. Pinch, Ctrl/Cmd and scroll, or **+** and **−** zoom; a plain scroll moves the page.
 - Color is age, from cyan (new) to violet (old). Green and red mean a broker raised or cut a rating or target. Bigger ends
   matter more, the frayed ends past a story are its facts, and light runs along the newest stories.
 - A story about two companies is on both, and a thread joins them. Sharing a limb means nothing more:
   two stories there share a day, and companies fork wherever there is room.
-- **List** shows the same stories as text. **Stories set aside** adds what the model didn't keep, in gray. A company has at
+- **Stories set aside** adds what the model didn't keep, in gray. A company has at
   most 40 stories.
 - Below the stories hang each company's latest **broker ratings**: upgrades, downgrades, target changes and new coverage
   from the last 90 days, 6 per company (12 on Today). They go back further than the stories because Yahoo publishes them
