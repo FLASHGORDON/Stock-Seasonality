@@ -133,17 +133,24 @@ def is_question(q: str) -> bool:
 def find_symbols(q: str, known: dict[str, str]) -> list[str]:
     """Stocks a question names: $NVDA, NVDA, or the name of one of the app's own stocks."""
     found = [t.upper() for t in re.findall(r"\$([A-Za-z]{1,5}(?:[.-][A-Za-z])?)\b", q)]
+    found += re.findall(r"\b[A-Z0-9]{2,5}(?:-[A-Z])?\.L\b", q)      # TSCO.L is Tesco; TSCO alone is Tractor Supply
+    q = re.sub(r"\b[A-Z0-9]{2,5}(?:-[A-Z])?\.L\b", " ", q)
     if q != q.upper():      # in an all-capitals question, capitals say nothing
         found += [t for t in re.findall(r"\b[A-Z]{2,5}(?:-[A-Z])?\b", q) if t in known and t not in _NOT_TICKERS]
     low = q.lower()
     for t, (name, _) in U.all_known().items():
+        if U.is_uk(t):      # matched below
+            continue
         key = re.split(r"[ ,.(]", name)[0].lower()
         if len(key) > 3 and key not in _GENERIC and re.search(rf"\b{re.escape(key)}(?:'s)?\b", low):
             found.append(t)
+    uk = U.uk_named(q)
+    found += [t for t in uk if t not in _UK_BROKERS] or ([] if found else uk)   # "what did Barclays say about Nvidia?" is about Nvidia
     found += [s for w, s in U.COMMODITY_ALIASES.items() if w != "gas" and re.search(rf"\b{re.escape(w)}\b", low)]
     return list(dict.fromkeys(found))[:3]
 
 
+_UK_BROKERS = {"BARC.L", "HSBA.L"}
 _GENERIC = {"american", "united", "bank", "general", "home", "applied", "advanced", "texas", "natural", "crude", "morgan", "goldman",
             "international", "global", "capital", "target", "visa", "block", "chart", "coffee", "energy"}
 

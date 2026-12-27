@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Settings · Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/shell.js"></script>
   <style>
-    main { max-width: 640px; }
+    main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 12px; align-items: start; }
     .key { display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; }
     .key .row { display: flex; gap: 8px; }
     .key input { flex: 1; font-family: ui-monospace, Menlo, monospace; }
+    .key input[type="checkbox"] { margin-right: 6px; vertical-align: -2px; }
     .key .label { font-weight: 600; font-size: 13px; }
     .key .help { font-size: 12px; color: var(--muted); }
     .badge { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 999px; margin-left: 6px; }
@@ -22,13 +24,11 @@
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Stock Seasonality</div>
-    <nav class="mode-tabs"><a class="mode" href="/">← Back to dashboard</a></nav>
-  </header>
+  <site-shell page="settings"></site-shell>
+  <div class="band"><div class="wrap"><h1>Settings</h1><p>Optional keys, and the limits every order is checked against.</p></div></div>
   <main>
     <section class="card">
-      <h2>Settings</h2>
+      <h2>Keys</h2>
       <p class="hint" style="margin-bottom:16px">Prices and charts work without any keys. These turn on the
         optional extras. Keys are kept on this Mac only and are never shown again after you save them.</p>
       <form id="form" autocomplete="off"></form>

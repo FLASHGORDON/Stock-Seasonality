@@ -5,31 +5,46 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/today.css">
+  <script src="/static/shell.js"></script>
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Stock Seasonality</div>
-    <nav class="mode-tabs" role="tablist">
-      <button class="mode active" data-mode="analyze" role="tab">Analyze a stock</button>
-      <button class="mode" data-mode="scan" role="tab">Scan groups</button>
-      <button class="mode" data-mode="picks" role="tab">Stock picks</button>
-      <button class="mode" data-mode="hot" role="tab">Hot stocks</button>
-      <button class="mode" data-mode="hedge" role="tab">Overnight</button>
-      <button class="mode" data-mode="investors" role="tab" title="Copy a fund: its 13F holdings from SEC EDGAR">Investors</button>
-      <button class="mode" data-mode="news" role="tab">News</button>
-    </nav>
-    <a class="settings-link ideas-link" id="ideas-link" href="/ideas" target="_blank" rel="noopener"
-       title="Opportunities the background analyst found">💡 Ideas</a>
-    <a class="settings-link agents-link" href="/agents" target="_blank" rel="noopener"
-       title="Strategies trading virtual money">🤖 Agents</a>
-    <a class="settings-link" href="/settings" title="API keys">⚙ Settings</a>
-    <div id="ticker" class="ticker" hidden aria-label="Hot stocks from the Overnight strategy, live prices"></div>
-  </header>
+  <site-shell app></site-shell>
+
+  <!-- Today: the landing page -->
+  <section id="today-mode">
+    <div class="glassy">
+      <section class="glass side" aria-label="Markets">
+        <div class="seg wide" id="lists" role="group" aria-label="Which list"><button type="button" data-list="board">Markets</button><button type="button" data-list="mine">Your stocks</button></div>
+        <div id="markets"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div>
+        <p class="side-foot"><span id="clock"></span></p>
+      </section>
+      <section class="glass main" id="main" aria-label="Chosen market">
+        <div class="main-head" id="main-head"></div>
+        <div class="main-body">
+          <div class="plot">
+            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="Span"><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button></div><p id="read"></p></div>
+            <div class="plot-box"><canvas id="chart" role="img" aria-label="Price up to today, then the range past years covered from this date"></canvas><p id="chart-msg"></p></div>
+            <div id="year-bars"></div>
+          </div>
+          <aside id="verdict"></aside>
+        </div>
+      </section>
+      <section class="glass cal-box"><h2>Average return by month, up to 20 years</h2><div id="sectors"><div class="bone tall"></div></div></section>
+      <div class="lists">
+      <section class="glass col"><div class="col-head"><h2>Moving</h2><div class="seg" id="dirs" role="group" aria-label="Direction"><button type="button" data-dir="up">Up</button><button type="button" data-dir="down">Down</button></div></div><div id="movers"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="hot">All hot stocks</button></section>
+      <section class="glass col"><div class="col-head"><h2>Favorable now</h2><span class="quiet">chance up, 20 days</span></div><div id="today-picks"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="picks">All picks</button></section>
+      <section class="glass col"><div class="col-head"><h2>Headlines</h2></div><div id="headlines"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="news">Ask the news</button></section>
+      </div>
+    </div>
+  </section>
+
+  <div class="band" id="band" hidden><div class="wrap"><h1 id="band-title"></h1><p id="band-text"></p></div></div>
 
   <main>
     <!-- Analyze mode -->
-    <section id="analyze-mode">
+    <section id="analyze-mode" hidden>
       <form id="analyze-form" class="card form-card" autocomplete="off">
         <div class="field grow">
           <label for="q">Ticker or company name</label>
@@ -70,6 +85,7 @@
             <option value="mag7">Magnificent 7</option>
             <option value="pe">Private-equity firms</option>
             <option value="mega">US mega caps</option>
+            <option value="uk">UK: large London-listed companies</option>
             <option value="commodities">Commodities (oil, gold, silver…)</option>
             <option value="all">Everything</option>
           </select>
@@ -84,6 +100,13 @@
     <!-- Stock picks mode -->
     <section id="picks-mode" hidden>
       <form id="picks-form" class="card form-card" autocomplete="off">
+        <div class="field">
+          <span class="label">Market</span>
+          <div class="segmented" role="radiogroup" aria-label="Market">
+            <button type="button" data-market="us" role="radio" title="About 60 large US companies">US</button>
+            <button type="button" data-market="uk" role="radio" title="About 60 large companies listed in London">UK</button>
+          </div>
+        </div>
         <div class="field">
           <span class="label">Style</span>
           <div class="segmented" role="radiogroup" aria-label="Pick style">
@@ -103,7 +126,7 @@
       <form id="pick-search-form" class="card form-card" autocomplete="off">
         <div class="field grow">
           <label for="pick-q">Search a stock, currency or commodity: is it favorable to buy?</label>
-          <input id="pick-q" placeholder="Ticker, company, currency or commodity, e.g. SHOP, palantir, GBP to INR, gold" required>
+          <input id="pick-q" placeholder="Ticker, company, currency or commodity, e.g. SHOP, tesco, GBP to INR, gold" required>
         </div>
         <button class="secondary" type="submit" style="height:38px">Check</button>
         <div id="my-picks" class="quick"></div>
@@ -198,9 +221,10 @@
   </main>
 
   <footer class="foot">
-    Educational analysis only, not investment advice. Data: Yahoo Finance, FRED. Trading via the Trading 212 Practice (paper) API.
+    Educational analysis only, not investment advice. Data: Yahoo Finance (may be delayed), FRED. Trading via the Trading 212 Practice (paper) API.
   </footer>
   <script src="/static/app.js"></script>
   <script src="/static/research.js"></script>
+  <script src="/static/today.js"></script>
 </body>
 </html>

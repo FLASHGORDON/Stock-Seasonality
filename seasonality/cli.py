@@ -7,6 +7,7 @@ import os
 import sys
 import warnings
 
+from seasonality.market import currency as CCY
 from seasonality.market import universe as U
 from seasonality.analysis.pipeline import analyze_stock, scan_group
 from seasonality.reports.pdf import DISCLAIMER, build_scan_report, build_stock_report, summary_lines
@@ -34,11 +35,12 @@ def _print_stock(r, strategy: str) -> None:
     for line in summary_lines(r):
         print(f"  • {line}")
     _print_plan(r, strategy)
+    ccy = CCY.of(r.company.ticker)
     if r.outlooks:
         print("\n  Horizon   Expected   Target       10–90% range              P(up)  Signal")
         for o in r.outlooks:
-            print(f"  {o.horizon:>3} days  {o.expected_pct:+6.1f}%   ${o.target_price:>10,.2f}  "
-                  f"${o.low_price:>10,.2f} – ${o.high_price:>10,.2f}  {o.prob_up:4.0f}%  {o.signal}")
+            print(f"  {o.horizon:>3} days  {o.expected_pct:+6.1f}%   {CCY.fmt(o.target_price, ccy):>11}  "
+                  f"{CCY.fmt(o.low_price, ccy):>11} – {CCY.fmt(o.high_price, ccy):>11}  {o.prob_up:4.0f}%  {o.signal}")
     print("\n  Month  Avg     Median  Up-years  View")
     for m, x in r.stats.iterrows():
         print(f"  {m:<5} {x['mean']:+6.1f}%  {x['median']:+6.1f}%  {x['win_rate']:5.0f}%    {x['view']}")
@@ -89,11 +91,11 @@ def cmd_scan(group: str, years: int, pdf: bool) -> int:
 TONES = {"good": "Favorable", "bad": "Unfavorable", "mixed": "Mixed"}
 
 
-def cmd_picks_backtest(years: int) -> int:
+def cmd_picks_backtest(years: int, market: str = "us") -> int:
     from seasonality.strategies.picks import backtest
 
     print("Replaying both pick styles every 10 trading days over the last two years...")
-    b = backtest(years)
+    b = backtest(years, market=market)
     print(f"\n  {b['start']:%b %d %Y} – {b['end']:%b %d %Y}: {b['dates']} dates × {b['stocks']} stocks, "
           f"each held {b['hold_days']} trading days\n")
     print(f"  {'Picks':<36} {'Signals':>7}  {'Avg':>7}  {'Median':>7}  {'Rose':>5}  {'Worst':>7}")
@@ -109,14 +111,15 @@ def cmd_picks_backtest(years: int) -> int:
     return 0
 
 
-def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes: bool, style: str = "strength") -> int:
+def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes: bool, style: str = "strength",
+              market: str = "us") -> int:
     from seasonality.broker import trading212 as T
     from seasonality.strategies.picks import buy_favorable, ranked, stock_picks
 
     label = "buying the dip" if style == "dip" else "the Bullish plan"
     print(f"Scoring stocks for {label}" + (" (filtered to Trading 212 instruments)..." if T.configured() else
                                           " (Trading 212 not configured, so no availability filter)..."))
-    r = stock_picks(years, extra)
+    r = stock_picks(years, extra, market)
     picks = ranked(r, style)
     if r.t212["error"]:
         print(f"Trading 212: {r.t212['error']}")
@@ -140,7 +143,7 @@ def cmd_picks(years: int, extra: list[str], buy: bool, budget: float, assume_yes
             return 0
         print("\nPaper orders (Trading 212 Practice account):")
         for p in targets:
-            print(f"  BUY {T.shares_for(budget, p['price'])} {p['ticker']} (~${budget:,.0f})")
+            print(f"  BUY {T.shares_for(budget, CCY.major(p['price'], p['currency']))} {p['ticker']} (~{'£' if p['currency'] in CCY.PENCE else '$'}{budget:,.0f})")
         if not assume_yes and input("Place these paper market orders? [y/N] ").strip().lower() not in ("y", "yes"):
             print("Cancelled.")
             return 0
@@ -266,7 +269,7 @@ def cmd_paper_check() -> int:
 
 
 def cmd_universe() -> int:
-    for label, group in (("Mag 7", U.MAG7), ("Private equity", U.PRIVATE_EQUITY), ("Mega caps", U.MEGA_CAP),
+    for label, group in (("Mag 7", U.MAG7), ("Private equity", U.PRIVATE_EQUITY), ("Mega caps", U.MEGA_CAP), ("UK (London)", U.UK),
                          ("Commodities", U.COMMODITIES), ("Benchmarks", U.BENCHMARKS)):
         print(f"\n{label}:")
         for t, (name, sector) in group.items():
@@ -329,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
     k = sub.add_parser("picks", help="rank stocks favorable to buy now; optionally paper-buy them on Trading 212")
     k.add_argument("--extra", nargs="*", default=[], help="extra tickers to include")
     k.add_argument("--buy", action="store_true", help="place paper market buys for the top 5 favorable picks")
-    k.add_argument("--budget", type=float, default=1000, help="$ per paper buy (default 1000)")
+    k.add_argument("--budget", type=float, default=1000, help="$ (or £ for UK stocks) per paper buy (default 1000)")
+    k.add_argument("--market", choices=["us", "uk"], default="us", help="which stocks to rank (default us)")
     k.add_argument("-y", "--yes", action="store_true", help="don't ask before placing paper orders")
     k.add_argument("--dip", action="store_true", help="buy the dip: pullbacks in long-term uptrends, not rising stocks")
     k.add_argument("--backtest", action="store_true", help="compare both styles over the last two years")
@@ -363,9 +367,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_scan(args.group, args.years, not args.no_pdf)
     if args.cmd == "picks":
         if args.backtest:
-            return cmd_picks_backtest(args.years)
+            return cmd_picks_backtest(args.years, args.market)
         return cmd_picks(args.years, [x.upper() for x in args.extra], args.buy, args.budget, args.yes,
-                         "dip" if args.dip else "strength")
+                         "dip" if args.dip else "strength", args.market)
     if args.cmd in ("overnight", "hedge"):
         return cmd_hedge(args.budget, args.picks, args.buy, args.sell_due, args.yes, args.execute)
     if args.cmd == "agents-backtest":

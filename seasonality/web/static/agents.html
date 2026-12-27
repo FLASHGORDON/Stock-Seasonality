@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Agents · Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/shell.js"></script>
   <style>
     .status { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; color: var(--ink-2); }
     .status .grow { flex: 1 1 320px; }
@@ -19,11 +20,11 @@
     .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
     @media (max-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } }
     @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
-    .agent { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px;
+    .agent { background: var(--glass); border: 1px solid var(--edge); -webkit-backdrop-filter: blur(36px) saturate(150%); backdrop-filter: blur(36px) saturate(150%); border-radius: var(--radius); padding: 16px 18px;
              display: flex; flex-direction: column; gap: 4px; text-align: left; }
     button.agent { cursor: pointer; font: inherit; color: inherit; }
-    button.agent:hover { border-color: var(--axis); }
-    .agent.sel { border-color: var(--s1); box-shadow: 0 0 0 1px var(--s1); }
+    button.agent:hover { border-color: var(--line-2); }
+    .agent.sel { background: linear-gradient(var(--sel), var(--sel)), var(--glass); }
     .agent .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
     .agent .val { font-size: 22px; font-weight: 600; }
     .agent .sub { font-size: 13px; color: var(--ink-2); }
@@ -52,11 +53,8 @@
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">Stock Seasonality</div>
-    <nav class="mode-tabs"><a class="mode" href="/">← Dashboard</a><a class="mode" href="/ideas">💡 Ideas</a><a class="mode" href="/ideas/predict">📈 Intraday predictor</a><span class="mode active">🤖 Agents</span></nav>
-    <a class="settings-link" href="/settings">⚙ Settings</a>
-  </header>
+  <site-shell page="agents"></site-shell>
+  <div class="band"><div class="wrap"><h1>Agents</h1><p>Virtual portfolios that trade US stocks once a day at real prices.</p></div></div>
   <main>
     <section class="card status" id="status" role="status">Loading…</section>
     <section class="card" id="starter" hidden>
@@ -266,7 +264,7 @@
       armed = null;
       post(`${b.dataset.id}/${b.dataset.act}`);
     });
-    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => data && renderChart());
+    window.addEventListener("themechange", () => data && renderChart());
 
     async function load() {
       let wait = 30_000;

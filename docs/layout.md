@@ -34,6 +34,8 @@ seasonality/
               articles.py       a news story's opening 300-400 words, for the expandable headlines
               macro.py          FRED series, regimes, FOMC/CPI/opex calendar
               universe.py       ticker groups, lookup/search, currency and commodity aliases
+              currency.py       what currency a price is in (London: pence) and how to write it
+              uknews.py         UK press RSS feeds (BBC, City AM, This is Money) matched to London stocks
               news.py           Yahoo Finance headlines (broker actions mixed in with brokers=1)
               brokers.py        what brokers say: rating/target changes, consensus, estimate revisions, surprises
               newsletters.py    investors' newsletters (Burry's Cassandra Unchained) from their RSS feeds
@@ -52,8 +54,9 @@ seasonality/
   broker/     trading212.py     Trading 212 Practice (demo) API client
               risk.py           order limits checked before every buy
   web/        app.py            Flask API + server (main.py serve)
-              simple.py         Simple view (plain words), ask.py = Ask Claude
-              static/           dashboard (index.html, app.js, research.js = Investors + News), widget.html,
+              simple.py         Simple view (plain words), ask.py = Ask Claude, today.py = the Today page's numbers
+              static/           dashboard (index.html, app.js, today.js + today.css = Today, research.js = Investors + News,
+                                shell.js = header + theme on every page), widget.html,
                                 ideas.html, predict.html, agents.html, settings.html; Chart.js vendored, works offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
 windows/                        build_app.ps1 + StockSeasonality.spec = the Windows app; install.ps1 runs it from source

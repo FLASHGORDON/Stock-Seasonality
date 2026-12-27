@@ -15,12 +15,16 @@ from datetime import datetime, timezone
 
 import yfinance as yf
 
+from seasonality.market import currency as CCY
+from seasonality.market import uknews as UK
+from seasonality.market import universe as U
+
 log = logging.getLogger(__name__)
 
 NEWS_TTL = 10 * 60
 INFO_TTL = 30 * 60
 SPARK_TTL = 10 * 60
-MAX_SYMBOLS = 40
+MAX_SYMBOLS = 60
 BROKER_LIMIT = 40   # broker actions shown in a feed, on top of the headlines
 SYMBOL_RE = re.compile(r"^\^?[A-Z0-9][A-Z0-9.\-]{0,11}(=[XF])?$")  # stocks, ^VIX, GC=F, GBPINR=X, BTC-USD
 
@@ -68,13 +72,19 @@ def parse_item(raw: dict, symbol: str) -> dict | None:
 
 
 def ticker_news(symbol: str) -> list[dict]:
+    """Yahoo's stories for the symbol. For a London stock, also those in the UK press that name it (uknews.py)."""
     def compute():
         try:
             raw = yf.Ticker(symbol).news or []
         except Exception as e:
             log.warning("News for %s failed: %s", symbol, e)
-            return []
-        return [i for i in (parse_item(r, symbol) for r in raw) if i]
+            raw = []
+        items = [i for i in (parse_item(r, symbol) for r in raw) if i]
+        if U.is_uk(symbol):
+            name = None if symbol in U.UK else company_info(symbol)["name"]
+            seen = {i["title"].lower() for i in items}      # Yahoo carries some UK papers too
+            items += [i for i in UK.for_symbol(symbol, name) if i["title"].lower() not in seen]
+        return items
     return _cached(("news", symbol), NEWS_TTL, compute)
 
 
@@ -201,13 +211,13 @@ def chart(symbol: str, rng: str = "1m") -> dict:
                                                prepost=False)["Close"].dropna()
         except Exception as e:
             log.warning("Chart %s %s failed: %s", symbol, rng, e)
-            return {"range": rng, "interval": interval, "intraday": not interval.endswith("d"), "points": []}
+            return {"symbol": symbol, "range": rng, "interval": interval, "intraday": not interval.endswith("d"), "points": [], "currency": CCY.of(symbol)}
         if days and len(closes):
             keep = sorted(set(closes.index.date))[-days:]
             closes = closes[[d in keep for d in closes.index.date]]
         intraday = not interval.endswith("d")
         pts = [[(t.isoformat() if intraday else t.date().isoformat()), round(float(v), 4)] for t, v in closes.items()]
-        return {"range": rng, "interval": interval, "intraday": intraday, "points": pts}
+        return {"symbol": symbol, "range": rng, "interval": interval, "intraday": intraday, "points": pts, "currency": CCY.of(symbol)}
     return _cached(("chart", symbol, rng), ttl, compute)
 
 

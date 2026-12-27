@@ -21,9 +21,10 @@ import pandas as pd
 from seasonality.analysis import seasonal as A
 from seasonality.analysis import forecast as F
 from seasonality.broker import trading212 as T
+from seasonality.market import currency as CCY
 from seasonality.market import universe as U
 from seasonality.market.prices import CACHE_DIR
-from seasonality.analysis.pipeline import load_context, macro_snapshot
+from seasonality.analysis.pipeline import bench_returns, load_context, macro_snapshot
 from seasonality.analysis.strategy import _windows, dip_checks, score_checks, tone_of
 
 log = logging.getLogger(__name__)
@@ -37,6 +38,7 @@ class PicksResult:
 
 
 BASE = [*U.MAG7, *U.PRIVATE_EQUITY, *U.MEGA_CAP, *U.PICK_EXTRAS]
+MARKETS = {"us": BASE, "uk": list(U.UK)}
 MY_PICKS = CACHE_DIR / "my_picks.json"   # your own tickers, shared by the dashboard and the desktop widget
 MAX_MY_PICKS = 20
 _my_lock = threading.Lock()
@@ -86,16 +88,21 @@ def without_ticker(result: PicksResult, ticker: str) -> PicksResult:
     return replace(result, picks=[r for r in result.picks if not (r["ticker"] == ticker and r["custom"])])
 
 
-def candidates(extra: list[str] | None = None, held: list[str] | None = None) -> list[str]:
-    return list(dict.fromkeys(t.upper() for t in [*BASE, *(held or []), *(extra or [])]))
+def candidates(extra: list[str] | None = None, held: list[str] | None = None, market: str = "us") -> list[str]:
+    """The market's list, what you hold there and your own tickers. London holdings (often the Overnight strategy's
+    leveraged ETPs) stay out of the US ranking; the UK ranking is London only."""
+    uk = market == "uk"
+    held = [t for t in held or [] if U.is_uk(t) == uk]
+    extra = [t for t in extra or [] if U.is_uk(t) or not uk]
+    return list(dict.fromkeys(t.upper() for t in [*MARKETS[market], *held, *extra]))
 
 
-def score_ticker(p: pd.Series, regimes_daily: pd.DataFrame, spy_m: pd.Series | None,
+def score_ticker(p: pd.Series, regimes_daily: pd.DataFrame, bench_m: pd.Series | None,
                  fund: dict | None = None) -> dict | None:
     p = p.dropna()
     if len(p) < 260:
         return None
-    stats = A.month_stats(A.monthly_returns(p), spy_m)
+    stats = A.month_stats(A.monthly_returns(p), bench_m)
     state = A.current_state(p)
     o20 = next(iter(F.outlook(p, regimes_daily, horizons=(20,))), None)
     checks, score = score_checks(o20, state, stats, "bullish")
@@ -161,8 +168,8 @@ def _t212_state() -> tuple[dict, dict | None, dict]:
 
 def _row(t: str, name: str, row: dict, symbols: dict | None, held: dict) -> dict:
     ins = (symbols or {}).get(t, {})
-    return {"ticker": t, "name": name or ins.get("name") or t, "custom": t not in BASE and t not in held,
-            "t212_ticker": ins.get("ticker"), "currency": ins.get("currencyCode"),
+    return {"ticker": t, "name": name or ins.get("name") or t, "custom": t not in BASE and t not in U.UK and t not in held,
+            "t212_ticker": ins.get("ticker"), "currency": CCY.of(t),
             "held": held.get(t), **row}
 
 
@@ -186,21 +193,20 @@ def ranked(result: PicksResult, style: str = "strength") -> list[dict]:
     return [{**r, **r["dip"]} for r in sorted(result.picks, key=dip_sort_key, reverse=True)]
 
 
-def stock_picks(years: int = 5, extra: list[str] | None = None) -> PicksResult:
+def stock_picks(years: int = 5, extra: list[str] | None = None, market: str = "us") -> PicksResult:
     t212, symbols, held = _t212_state()
-    tickers = candidates(extra, list(held))
+    tickers = candidates(extra, [t for t in held if not U.is_uk(t) or symbols.get(t, {}).get("type") == "STOCK"], market)
     if symbols is not None:
         t212["skipped"] = [t for t in tickers if t not in symbols]
         tickers = [t for t in tickers if t in symbols]
     ctx = load_context(tickers, years)
-    spy_m = A.monthly_returns(ctx.prices["SPY"].dropna()) if "SPY" in ctx.prices else None
     names = U.all_known()
 
     rows = []
     for t in tickers:
         if t not in ctx.prices:
             continue
-        row = score_ticker(ctx.prices[t], ctx.regimes_daily, spy_m)
+        row = score_ticker(ctx.prices[t], ctx.regimes_daily, bench_returns(ctx, t))
         if row is None:
             continue
         rows.append(_row(t, names.get(t, (None,))[0], row, symbols, held))
@@ -216,13 +222,12 @@ def score_list(tickers: list[str], years: int = 5, names: dict[str, str] | None 
     tickers = list(dict.fromkeys(t.strip().upper() for t in tickers if t and t.strip()))
     t212, symbols, held = _t212_state()
     ctx = load_context(tickers, years)
-    spy_m = A.monthly_returns(ctx.prices["SPY"].dropna()) if "SPY" in ctx.prices else None
     known = U.all_known()
     rows = []
     for t in tickers:
         if t not in ctx.prices:
             continue
-        row = score_ticker(ctx.prices[t], ctx.regimes_daily, spy_m)
+        row = score_ticker(ctx.prices[t], ctx.regimes_daily, bench_returns(ctx, t))
         if row is None:
             continue
         r = _row(t, (names or {}).get(t) or known.get(t, (None,))[0], row, symbols, held)
@@ -245,8 +250,7 @@ def check_ticker(ticker: str, years: int = 5, name: str | None = None) -> dict:
     ctx = load_context([ticker], years)
     if ticker not in ctx.prices:
         raise ValueError(f"No price history for {ticker}")
-    spy_m = A.monthly_returns(ctx.prices["SPY"].dropna()) if "SPY" in ctx.prices else None
-    row = score_ticker(ctx.prices[ticker], ctx.regimes_daily, spy_m)
+    row = score_ticker(ctx.prices[ticker], ctx.regimes_daily, bench_returns(ctx, ticker))
     if row is None:
         raise ValueError(f"{ticker} has less than a year of prices, not enough to score")
     out = _row(ticker, name or U.all_known().get(ticker, (None,))[0], row, symbols, held)
@@ -258,12 +262,12 @@ def check_ticker(ticker: str, years: int = 5, name: str | None = None) -> dict:
 
 
 def buy_favorable(result: PicksResult, budget: float, limit: int = 5, style: str = "strength") -> list[dict]:
-    """Place paper market buys of ~`budget` (stock currency) in each of the top favorable picks
+    """Place paper market buys of ~`budget` (dollars, or pounds for a stock quoted in pence) in each of the top favorable picks
     that aren't already held. Returns one row per attempted order."""
     c = T.client()
     out = []
     for r in [r for r in ranked(result, style) if r["tone"] == "good" and not r["held"] and r["t212_ticker"]][:limit]:
-        qty = T.shares_for(budget, r["price"])
+        qty = T.shares_for(budget, CCY.major(r["price"], r["currency"]))
         if qty <= 0:
             continue
         try:
@@ -298,7 +302,7 @@ def signal_dates(calendar: pd.DatetimeIndex) -> pd.DatetimeIndex:
     return calendar[max(BT_MIN_HISTORY, end - BT_DAYS): end + 1][::-1][::BT_STEP][::-1]
 
 
-def backtest_ticker(p: pd.Series, regimes_daily: pd.DataFrame, spy_m: pd.Series | None,
+def backtest_ticker(p: pd.Series, regimes_daily: pd.DataFrame, bench_m: pd.Series | None,
                     dates: pd.DatetimeIndex) -> list[dict]:
     """On each date: both rules' verdicts using only data up to that day, and the next BT_HOLD-day return."""
     p = p.dropna()
@@ -310,7 +314,7 @@ def backtest_ticker(p: pd.Series, regimes_daily: pd.DataFrame, spy_m: pd.Series 
             continue  # not trading that day, under a year of history before it, or no result yet
         month_start = day.to_period("M").start_time
         if month_start not in stats_cache:  # month stats from completed months before this one
-            stats_cache[month_start] = A.month_stats(mret[mret.index < month_start], spy_m)
+            stats_cache[month_start] = A.month_stats(mret[mret.index < month_start], bench_m)
         stats = stats_cache[month_start]
         st = states.iloc[i]
         state = {"price": st.price, "ma200": st.ma200, "rsi14": st.rsi14, "off_3m_high": st.off_3m_high,
@@ -323,18 +327,17 @@ def backtest_ticker(p: pd.Series, regimes_daily: pd.DataFrame, spy_m: pd.Series 
     return rows
 
 
-def backtest(years: int = 5, extra: list[str] | None = None) -> dict:
+def backtest(years: int = 5, extra: list[str] | None = None, market: str = "us") -> dict:
     """How the Favorable picks of each style did over the next 20 trading days, against every candidate."""
-    tickers = candidates(extra)
+    tickers, bench = candidates(extra, market=market), U.UK_BENCHMARK if market == "uk" else "SPY"
     ctx = load_context(tickers, years)
-    if "SPY" not in ctx.prices:
-        raise ValueError("Couldn't download SPY, which sets the backtest calendar")
-    spy = ctx.prices["SPY"].dropna()
-    spy_m, dates = A.monthly_returns(spy), signal_dates(spy.index)
+    if bench not in ctx.prices:
+        raise ValueError(f"Couldn't download {bench}, which sets the backtest calendar")
+    dates = signal_dates(ctx.prices[bench].dropna().index)
     rows = []
     for t in tickers:
         if t in ctx.prices:
-            rows += [{"ticker": t, **r} for r in backtest_ticker(ctx.prices[t], ctx.regimes_daily, spy_m, dates)]
+            rows += [{"ticker": t, **r} for r in backtest_ticker(ctx.prices[t], ctx.regimes_daily, bench_returns(ctx, t), dates)]
     df = pd.DataFrame(rows)
     if df.empty:
         raise ValueError("Not enough price history to backtest")

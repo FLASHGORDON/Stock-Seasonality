@@ -8,6 +8,8 @@ Trading 212 and scores each one with the same four checks as the Bullish plan: 2
 seasonality and RSI. A score of 2 or more is **Favorable**, the same rule the plan card uses. Each row shows the 20-day
 expected move, chance of a gain, target, risk level and the best entry date in the next 45 days.
 
+The **US / UK** switch ranks [large London companies](uk-stocks.md) instead.
+
 **Two styles** (the switch at the top of the tab; the terminal uses `picks --dip`):
 
 - **▲ Buy strength** (default): the checks above. It favors stocks that are already rising.

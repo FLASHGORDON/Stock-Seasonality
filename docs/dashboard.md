@@ -26,7 +26,27 @@ The server prints the address to open on your phone or another computer (same Wi
 macOS may ask whether Python should accept incoming connections; click **Allow**. If you missed the
 prompt, go to System Settings → Network → Firewall → Options and allow `python3.13`.
 
-The dashboard follows the same flow as the terminal: type a ticker or company name, confirm the match
+It opens on **Today**, which looks and works like the desktop widget at full size:
+
+- **The list (left):** 12 markets, or your own stocks, each with its price, latest move, and how often the month ahead
+  rose from today's date in up to 20 past years.
+- **The chart (middle):** the real price up to today, then in blue the range past years covered from this date, scaled to
+  today's price. The line is the middle year, the dark band holds the middle half of years, and the pale band leaves out
+  only the best and worst tenth. Switch between 1, 3 and 6 months, or click a year's bar to draw that year.
+- **The facts (right):** how often it was higher, next to how often *any* stretch of that length was. If the two are
+  close, the date isn't telling you much. Also the best and worst year, and the usual dip on the way.
+
+Below it: average returns by month for the chosen market and each US sector (indexes are price only, without dividends),
+the biggest movers, favorable picks and headlines. Click any stock, or search for one (press `/`), to load it in the
+chart; **Full analysis** opens it in Analyze. Links such as `/#/hot` open a page directly.
+
+Every page is dark unless you pick light with the sun/moon button, and the choice is remembered on this computer.
+
+Today, Analyze, Scan groups, Stock picks and Hot stocks draw the last saved answer at once and swap in a fresh one when it
+arrives. Stock picks shows no buy buttons until the fresh one is in. Scan groups and Stock picks load when you open them. The
+saved answers are in `cache/pages/`, which is safe to delete.
+
+**Analyze a stock** follows the same flow as the terminal: type a ticker or company name, confirm the match
 (or pick from the alternatives), choose a **Bullish** (buy/hold) or **Bearish** (trim/hedge/short) strategy,
 and analyze. The strategy decides the plan card:
 
@@ -38,7 +58,7 @@ Tabs cover the outlook, seasonality heatmap, year-over-year view, macro and even
 **Scan groups** shows heatmaps for Mag 7, private equity, mega caps, commodities (oil, gas, gold, silver,
 platinum, palladium, copper, grains, coffee via Yahoo front-month futures) or all of them. Results are kept for 15
 minutes, so switching strategy or tabs is instant. **↻ Refresh** downloads fresh data, and **PDF** still produces
-the PDF report. Links like `http://<ip>:8050/#NVDA` open straight to a stock. **💡 Ideas** in the top bar opens the
-[background analyst's](ideas.md) cases in a new tab.
+the PDF report. Links like `http://<ip>:8050/#NVDA` open straight to a stock. **Ideas** in the header opens the
+[background analyst's](ideas.md) cases.
 
 There is no login, so anyone on your network can open it. Only run it on networks you trust.

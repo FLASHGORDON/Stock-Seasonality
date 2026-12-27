@@ -7,7 +7,7 @@ While the app runs, a background analyst keeps screening the market. When a stoc
 
 - in the widget's **Ideas** tab
 - behind the **💡 Ideas** button next to **Open ↗** (blue when there's a case you haven't opened yet)
-- behind **💡 Ideas** in the dashboard's top bar
+- behind **Ideas** in the dashboard's header
 
 The last two open the Ideas page at `http://127.0.0.1:8060/ideas` in its own tab.
 
