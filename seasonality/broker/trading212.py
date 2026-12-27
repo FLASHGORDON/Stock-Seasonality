@@ -39,8 +39,15 @@ def configured() -> bool:
     return bool(os.environ.get("T212_API_KEY"))
 
 
+_LONDON_SHORT = {"BTl_EQ": "BT/A"}     # positions come without a shortName, and this one can't be read off its ticker
+
+
 def _yahoo_symbol(t212_ticker: str, short_name: str | None) -> str | None:
-    """'AAPL_US_EQ' -> 'AAPL', 'BRK_B_US_EQ' or shortName 'BRK.B' -> 'BRK-B'. Only US equities/ETFs."""
+    """'AAPL_US_EQ' -> 'AAPL', 'BRK_B_US_EQ' or shortName 'BRK.B' -> 'BRK-B'. London: 'TSCOl_EQ' -> 'TSCO.L',
+    shortName 'BT/A' -> 'BT-A.L'. Other exchanges aren't mapped."""
+    if t212_ticker.endswith("l_EQ"):
+        sym = (short_name or _LONDON_SHORT.get(t212_ticker) or t212_ticker[: -len("l_EQ")]).upper().rstrip(".")
+        return sym.replace(".", "-").replace("/", "-").replace("_", "-") + ".L"
     if not t212_ticker.endswith("_US_EQ"):
         return None
     sym = (short_name or t212_ticker[: -len("_US_EQ")]).upper()
@@ -128,7 +135,7 @@ class Trading212:
         return data
 
     def symbol_map(self) -> dict[str, dict]:
-        """Yahoo symbol -> Trading 212 instrument, for US stocks and ETFs."""
+        """Yahoo symbol -> Trading 212 instrument, for US and London stocks and ETFs."""
         return build_symbol_map(self.instruments())
 
     # ------------------------------------------------------------------ orders (paper money only)

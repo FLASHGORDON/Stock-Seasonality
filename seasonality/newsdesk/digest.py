@@ -10,6 +10,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from seasonality.market import brokers as B
+from seasonality.market import currency as CCY
 
 BIG_MOVE = 15.0        # percent
 CLUSTER = 3
@@ -35,7 +36,7 @@ def summarize(symbol: str, actions: list[dict]) -> dict | None:
     clustered = len(lean) >= CLUSTER and len(lean) >= 2 * (len(moves) - len(lean))
     if not (ups or downs or clustered or big):
         return None
-    parts = []
+    parts, ccy = [], CCY.of(symbol)
     for group, word in ((downs, "downgraded"), (ups, "upgraded")):
         if len(group) == 1:
             a = group[0]
@@ -44,15 +45,15 @@ def summarize(symbol: str, actions: list[dict]) -> dict | None:
             parts.append(f"{len(group)} firms {word} it ({_names([a['firm'] for a in group])})")
     if len(moves) == 1:
         a = moves[0]
-        parts.append(f"{a['firm']} {'raised' if a in up else 'cut'} its target to {B._money(a['target'])} from "
-                     f"{B._money(a['prior_target'])} ({a['target_change_pct']:+.0f}%)")
+        parts.append(f"{a['firm']} {'raised' if a in up else 'cut'} its target to {B._money(a['target'], ccy)} from "
+                     f"{B._money(a['prior_target'], ccy)} ({a['target_change_pct']:+.0f}%)")
     elif moves:
         said = " and ".join(f"{len(g)} {w}" for g, w in ((up, "raised"), (down, "cut")) if g)
         targets = sorted(a["target"] for a in moves)
-        span = B._money(targets[0]) if targets[0] == targets[-1] else f"{B._money(targets[0])} to {B._money(targets[-1])}"
+        span = B._money(targets[0], ccy) if targets[0] == targets[-1] else f"{B._money(targets[0], ccy)} to {B._money(targets[-1], ccy)}"
         parts.append(f"price targets: {said}, now {span}")
         top = max(moves, key=lambda a: abs(a["target_change_pct"]))
-        parts.append(f"biggest move {top['firm']}, {top['target_change_pct']:+.0f}% to {B._money(top['target'])}")
+        parts.append(f"biggest move {top['firm']}, {top['target_change_pct']:+.0f}% to {B._money(top['target'], ccy)}")
     good, bad = len(ups) * 2 + len(up), len(downs) * 2 + len(down)
     return {"ticker": symbol, "text": "; ".join(parts) + ".", "tone": "good" if good > bad else "bad" if bad > good else "neutral",
             "published": actions[0]["published"], "count": len(actions), "kinds": dict(Counter(a["kind"] for a in actions)),

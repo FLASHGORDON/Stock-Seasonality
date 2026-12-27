@@ -70,6 +70,7 @@
             <option value="mag7">Magnificent 7</option>
             <option value="pe">Private-equity firms</option>
             <option value="mega">US mega caps</option>
+            <option value="uk">UK: large London-listed companies</option>
             <option value="commodities">Commodities (oil, gold, silver…)</option>
             <option value="all">Everything</option>
           </select>
@@ -84,6 +85,13 @@
     <!-- Stock picks mode -->
     <section id="picks-mode" hidden>
       <form id="picks-form" class="card form-card" autocomplete="off">
+        <div class="field">
+          <span class="label">Market</span>
+          <div class="segmented" role="radiogroup" aria-label="Market">
+            <button type="button" data-market="us" role="radio" title="About 60 large US companies">US</button>
+            <button type="button" data-market="uk" role="radio" title="About 60 large companies listed in London">UK</button>
+          </div>
+        </div>
         <div class="field">
           <span class="label">Style</span>
           <div class="segmented" role="radiogroup" aria-label="Pick style">
@@ -103,7 +111,7 @@
       <form id="pick-search-form" class="card form-card" autocomplete="off">
         <div class="field grow">
           <label for="pick-q">Search a stock, currency or commodity: is it favorable to buy?</label>
-          <input id="pick-q" placeholder="Ticker, company, currency or commodity, e.g. SHOP, palantir, GBP to INR, gold" required>
+          <input id="pick-q" placeholder="Ticker, company, currency or commodity, e.g. SHOP, tesco, GBP to INR, gold" required>
         </div>
         <button class="secondary" type="submit" style="height:38px">Check</button>
         <div id="my-picks" class="quick"></div>

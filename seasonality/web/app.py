@@ -15,6 +15,7 @@ from werkzeug.exceptions import HTTPException
 from seasonality.analysis import seasonal as A
 from seasonality.analyst.store import plain
 from seasonality.market import activity as AC
+from seasonality.market import currency as CCY
 from seasonality.web import ask as Q
 from seasonality.strategies import hedge as H
 from seasonality.market import news as N
@@ -100,6 +101,8 @@ def stock_payload(r: StockResult, fetched_at: float) -> dict:
     monthly = p.resample("ME").last()
     return clean({
         "company": vars(r.company),
+        "currency": CCY.of(r.company.ticker),
+        "benchmark": U.benchmark(r.company.ticker)[1],
         "fetched_at": datetime.fromtimestamp(fetched_at).strftime("%Y-%m-%d %H:%M"),
         "state": r.state,
         "beta": r.beta,
@@ -139,7 +142,7 @@ def index():
 def universe():
     return jsonify({name: [{"ticker": t, "name": n, "sector": s} for t, (n, s) in g.items()]
                     for name, g in (("Mag 7", U.MAG7), ("Private equity", U.PRIVATE_EQUITY),
-                                    ("Mega caps", U.MEGA_CAP), ("Commodities", U.COMMODITIES),
+                                    ("Mega caps", U.MEGA_CAP), ("UK (London)", U.UK), ("Commodities", U.COMMODITIES),
                                     ("Benchmarks", U.BENCHMARKS))})
 
 
@@ -207,19 +210,29 @@ def scan():
     }))
 
 
-def _picks_key(years: int, extra: list[str] | tuple = ()) -> tuple:
-    """Cache key for a picks ranking: the years plus every extra ticker (your saved list + ?extra=), sorted."""
-    return ("picks", years, tuple(sorted({*P.my_tickers(), *extra})))
+def _picks_key(years: int, extra: list[str] | tuple = (), market: str = "us") -> tuple:
+    """Cache key for a picks ranking: the years plus every extra ticker (your saved list + ?extra=), sorted.
+    The UK ranking only takes London ones."""
+    mine = {t for t in (*P.my_tickers(), *extra) if market == "us" or U.is_uk(t)}
+    return ("picks", years, tuple(sorted(mine)), market)
+
+
+def _market_arg() -> str:
+    market = request.args.get("market", "us").lower()
+    if market not in P.MARKETS:
+        abort(400, f"market must be one of {', '.join(P.MARKETS)}")
+    return market
 
 
 @app.get("/api/picks")
 def picks():
     years = int(request.args.get("years", 5))
     extra = [x for x in request.args.get("extra", "").upper().replace(",", " ").split() if x][:20]
-    key = _picks_key(years, extra)
-    r, ts = _cached(key, request.args.get("refresh") == "1", lambda: stock_picks(years, list(key[2])))
+    market = _market_arg()
+    key = _picks_key(years, extra, market)
+    r, ts = _cached(key, request.args.get("refresh") == "1", lambda: stock_picks(years, list(key[2]), market))
     mine = set(P.my_tickers())
-    return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), "mine": P.my_tickers(),
+    return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), "market": market, "mine": P.my_tickers(),
                           "picks": [{**p, "mine": p["ticker"] in mine} for p in r.picks],
                           "macro_now": r.macro_now, "t212": r.t212}))
 
@@ -229,8 +242,9 @@ def picks_backtest():
     """Both pick styles replayed over the last two years. Slow (~15 s) and it only changes daily, so kept 12 hours."""
     years = int(request.args.get("years", 5))
     try:
-        bt, ts = _cached(("picks-backtest", years), request.args.get("refresh") == "1",
-                         lambda: P.backtest(years), ttl=12 * 3600)
+        market = _market_arg()
+        bt, ts = _cached(("picks-backtest", years, market), request.args.get("refresh") == "1",
+                         lambda: P.backtest(years, market=market), ttl=12 * 3600)
     except ValueError as e:
         abort(422, str(e))
     return jsonify(clean({"fetched_at": datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M"), **bt}))
@@ -256,16 +270,16 @@ def _ticker_arg(raw) -> str:
     return ticker
 
 
-def _update_cached_picks(old_keys: dict[int, tuple], change) -> None:
+def _update_cached_picks(old_keys: dict[tuple, tuple], change) -> None:
     """Carry each cached ranking over to the new list's key, changed by `change(result, years)`, keeping its timestamp."""
-    for years, old in old_keys.items():
-        hit = _cache.get(old)
-        if hit:
-            _cache[_picks_key(years)] = (hit[0], change(hit[1], years))
+    for (years, market), old in old_keys.items():
+        new, hit = _picks_key(years, market=market), _cache.get(old)
+        if hit and new != old:      # a US stock changes nothing in the UK ranking
+            _cache[new] = (hit[0], change(hit[1], years))
 
 
-def _cached_picks_keys() -> dict[int, tuple]:
-    return {k[1]: k for k in list(_cache) if k[0] == "picks" and k == _picks_key(k[1])}
+def _cached_picks_keys() -> dict[tuple, tuple]:
+    return {(k[1], k[3]): k for k in list(_cache) if k[0] == "picks" and k == _picks_key(k[1], market=k[3])}
 
 
 @app.get("/api/picks/mine")
@@ -527,8 +541,8 @@ def newsdesk_find():
     if not NA.is_question(q):
         match = U.lookup(q) if " " not in q or U.alias(q) else None
         alts = [] if match else U.search(q)
-        # The best match is it when it's the only one, or a US listing with that name ("Rivian": RIVN, not RIVN.MX)
-        if alts and (len(alts) == 1 or ("." not in alts[0].ticker and q.lower() in alts[0].name.lower())):
+        # The best match is it when it's the only one, or a US or London listing with that name ("Rivian": RIVN, not RIVN.MX)
+        if alts and (len(alts) == 1 or (("." not in alts[0].ticker or U.is_uk(alts[0].ticker)) and q.lower() in alts[0].name.lower())):
             match, alts = alts[0], []
         return jsonify({"question": None, "symbols": [vars(match)] if match else [], "alternatives": [vars(c) for c in alts]})
     found = NA.find_symbols(q, reader.listed())

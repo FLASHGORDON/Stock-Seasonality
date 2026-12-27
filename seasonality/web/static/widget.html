@@ -369,12 +369,15 @@
     </div>
     <div class="pane" id="pane-picks" hidden>
       <section><form class="search" id="pick-search" autocomplete="off">
-          <input id="pick-q" placeholder="Stock, currency or commodity: SHOP, GBP to INR, gold" aria-label="Check a stock, currency or commodity">
+          <input id="pick-q" placeholder="Stock, currency or commodity: SHOP, tesco, gold" aria-label="Check a stock, currency or commodity">
           <button class="btn" type="submit">Check</button></form>
         <div class="search-msg" id="pick-msg" aria-live="polite"></div></section>
       <section id="checked-sec" hidden><h2>Search result · not saved yet</h2><div id="checked"></div></section>
       <section id="mine-sec" hidden><h2>Your stocks · saved, buy now?</h2><div id="mine"></div></section>
-      <section><div class="filters" id="pick-style" role="radiogroup" aria-label="Pick style">
+      <section><div class="filters" id="pick-market" role="radiogroup" aria-label="Market">
+          <button type="button" data-market="us" title="About 60 large US companies">US</button>
+          <button type="button" data-market="uk" title="About 60 large companies listed in London">UK</button></div>
+        <div class="filters" id="pick-style" role="radiogroup" aria-label="Pick style">
           <button type="button" data-style="strength" title="Stocks already rising: uptrend, bullish outlook and seasonality">▲ Buy strength</button>
           <button type="button" data-style="dip" title="Stocks in a long-term uptrend that have pulled back 5–20%">↘ Buy the dip</button></div>
         <h2 id="picks-h">Seasonality picks · favorable to buy</h2><div id="picks" class="empty">Scoring ~60 stocks…</div></section>
@@ -454,9 +457,20 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const pct = (v, d = 1) => (isNum(v) ? `${v > 0 ? "+" : ""}${v.toFixed(d)}%` : "–");
 const sgn = (v) => (isNum(v) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : "");
-const money = (v) => (isNum(v) ? `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : "");
+const SIGN = { USD: "$", GBP: "£", EUR: "€" }, isPence = (c) => c === "GBp" || c === "GBX";
+// A price in its own currency, $ unless told otherwise. London quotes shares in pence: 3836 "GBp" is 3,836p. "" = an index.
+const money = (v, c) => {
+  if (!isNum(v)) return "";
+  const s = (d, min = d) => Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: min, maximumFractionDigits: d }), neg = v < 0 ? "-" : "";
+  if (isPence(c)) return `${neg}${s(v >= 1000 ? 0 : v >= 100 ? 1 : 2, 0)}p`;
+  return c == null || SIGN[c] ? `${neg}${SIGN[c] || "$"}${s(2)}` : `${neg}${s(2)} ${c}`.trim();
+};
 const usd0 = (v) => (isNum(v) ? `${v < 0 ? "−" : "+"}$${Math.abs(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}` : "–");
-const big = (v) => (!isNum(v) ? "–" : v >= 1e12 ? `$${(v / 1e12).toFixed(1)}T` : v >= 1e9 ? `$${(v / 1e9).toFixed(1)}B` : `$${(v / 1e6).toFixed(0)}M`);
+const big = (v, c) => {      // company-sized amounts: a pence stock's market cap is in pounds
+  if (!isNum(v)) return "–";
+  const cur = isPence(c) ? "GBP" : c, s = v >= 1e12 ? `${(v / 1e12).toFixed(1)}T` : v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : `${(v / 1e6).toFixed(0)}M`;
+  return cur == null || SIGN[cur] ? `${SIGN[cur] || "$"}${s}` : `${s} ${cur}`.trim();
+};
 const shares = (v) => (!isNum(v) ? "–" : v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${(v / 1e3).toFixed(0)}K`);
 const num = (v, d = 1) => (isNum(v) ? v.toFixed(d) : "–");
 const day = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "–");
@@ -1343,12 +1357,13 @@ const VW = 300, VH = 100, PAD = 6;   // SVG drawing units; the plot stretches to
 const fmtET = (o) => new Intl.DateTimeFormat(undefined, { timeZone: "America/New_York", ...o });
 const ET_TIME = fmtET({ weekday: "short", hour: "numeric", minute: "2-digit" });
 const ET_DAY = fmtET({ month: "short", day: "numeric" });
+const UK_TIME = new Intl.DateTimeFormat(undefined, { timeZone: "Europe/London", weekday: "short", hour: "numeric", minute: "2-digit" });
 const DAY = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
 const DAY_Y = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric" });
 // Daily ranges show the year only when they cross New Year, so "Dec 21" never reads like a price or a count.
 const spansYears = (data) => data.points[0][0].slice(0, 4) !== data.points.at(-1)[0].slice(0, 4);
-function chartTime(t, intraday, withYear = false) {
-  return intraday ? `${ET_TIME.format(new Date(t))} ET` : (withYear ? DAY_Y : DAY).format(new Date(`${t}T12:00:00`));
+function chartTime(t, intraday, withYear = false, london = false) {
+  return intraday && london ? `${UK_TIME.format(new Date(t))} UK` : intraday ? `${ET_TIME.format(new Date(t))} ET` : (withYear ? DAY_Y : DAY).format(new Date(`${t}T12:00:00`));
 }
 
 async function loadChart(sym, rng) {
@@ -1384,7 +1399,7 @@ function chartGeom(data) {
 
 function chartReadout(data, i) {
   const c = data.points.map((p) => p[1]), ch = (c[i] / c[0] - 1) * 100;
-  return `<b>${money(c[i])}</b> <span class="${sgn(ch)}">${pct(ch, 2)}</span> · ${esc(chartTime(data.points[i][0], data.intraday, spansYears(data)))}`;
+  return `<b>${money(c[i], data.currency)}</b> <span class="${sgn(ch)}">${pct(ch, 2)}</span> · ${esc(chartTime(data.points[i][0], data.intraday, spansYears(data), data.symbol?.endsWith(".L")))}`;
 }
 
 function chartSvg(data) {
@@ -1410,7 +1425,7 @@ function chartSvg(data) {
         stroke-linejoin="round" stroke-linecap="round"/>
       <line id="chart-cursor" x1="0" x2="0" y1="0" y2="${VH}" stroke="rgba(255,255,255,0.35)" vector-effect="non-scaling-stroke" visibility="hidden"/>
     </svg><div class="chart-dot" id="chart-dot" hidden style="background:${color}"></div></div>
-    <div class="chart-axis"><span>${esc(fmt(first))}</span><span>L ${money(lo)} · H ${money(hi)}</span><span>${esc(fmt(last))}</span></div>`;
+    <div class="chart-axis"><span>${esc(fmt(first))}</span><span>L ${money(lo, data.currency)} · H ${money(hi, data.currency)}</span><span>${esc(fmt(last))}</span></div>`;
 }
 
 // Hover: the readout above the chart follows the pointer (price, change since the start of the range, time).
@@ -1453,7 +1468,7 @@ function facts(which, row, info) {
     const status = row.pick ? "Tonight's pick" : row.hot ? "Passes all checks" : row.would_pick ? "Pick if risk on" : "Not eligible";
     f.push(["ETF", `${esc(row.etf)} · ${esc(row.leverage)}×`], ["ETF today", pct(row.etf_change), sgn(row.etf_change)],
            ["ETF price", money(row.etf_price)], ["Heat", num(row.heat, 0)], ["Status", esc(status), row.pick || row.hot ? "pos" : ""],
-           ["Mkt cap", big(info.market_cap)]);
+           ["Mkt cap", big(info.market_cap, info.currency)]);
   } else if (which === "investors") {
     const ch = row.change;
     f.push(["% of 13F", `${num(row.pct, 2)}%`], ["Value", big(row.value)], ["Shares", shares(row.shares)],
@@ -1465,12 +1480,12 @@ function facts(which, row, info) {
   } else if (which === "picks") {
     f.push(["20-day", pct(row.expected_20d), sgn(row.expected_20d)],
            ["Chance up", isNum(row.prob_up_20d) ? `${Math.round(row.prob_up_20d)}%` : "–"],
-           ["20d target", money(row.target_20d) || "–"], ["20d risk", money(row.risk_20d) || "–"],
+           ["20d target", money(row.target_20d, row.currency) || "–"], ["20d risk", money(row.risk_20d, row.currency) || "–"],
            ["YTD", pct(row.ytd), sgn(row.ytd)], ["1 month", pct(row["1m"]), sgn(row["1m"])],
            ["RSI 14", num(row.rsi14, 0)], ["Trend", esc(row.trend || "–")],
            ["Off 3m high", pct(row.off_3m_high), sgn(row.off_3m_high)],
            ["Best entry", row.best_entry ? `${day(row.best_entry)} <span class="sub">${pct(row.best_entry_return)}</span>` : "–"],
-           ["Mkt cap", big(info.market_cap)]);
+           ["Mkt cap", big(info.market_cap, info.currency)]);
   }
   if (isNum(info.day_low) && isNum(info.day_high)) f.push(["Day range", `${num(info.day_low, 2)}–${num(info.day_high, 2)}`]);
   if (isNum(info.pe)) f.push(["P/E", num(info.pe)]);
@@ -1481,7 +1496,7 @@ function facts(which, row, info) {
   if (info.rating) f.push(["Analysts", `${esc(info.rating)}${isNum(info.analysts) ? ` <span class="sub">(${info.analysts})</span>` : ""}`]);
   if (isNum(info.target)) {
     const up = isNum(info.price) ? (info.target / info.price - 1) * 100 : null;
-    f.push(["Avg target", `${money(info.target)}${isNum(up) ? ` <span class="${sgn(up)}">${pct(up, 0)}</span>` : ""}`]);
+    f.push(["Avg target", `${money(info.target, info.currency)}${isNum(up) ? ` <span class="${sgn(up)}">${pct(up, 0)}</span>` : ""}`]);
   }
   return f;
 }
@@ -1544,9 +1559,11 @@ document.addEventListener("click", (e) => {
 }, true);
 
 // The company's own numbers from SEC filings, and any red-flag 8-Ks (restatement, delisting, bankruptcy...).
+// UK companies: a link to their London announcements, the nearest thing to SEC filings.
+const rnsHtml = (f) => (f.rns ? `<div class="d-h3">Company announcements</div><div class="msg">${esc(f.note)} <a data-open="${esc(f.rns)}" role="link" tabindex="0">RNS on Investegate ↗</a></div>` : "");
 function fundamentalsHtml(f) {
   if (!f) return "";
-  if (f.status !== "ok") return f.status === "not_company" ? "" : `<div class="d-h3">SEC filings</div><div class="msg">${esc(f.note || "not available")}
+  if (f.status !== "ok") return f.status === "not_company" ? rnsHtml(f) : `<div class="d-h3">SEC filings</div><div class="msg">${esc(f.note || "not available")}
     ${f.status === "no_contact" ? ` <a class="gear" data-open="${esc(`${location.origin}/settings`)}">⚙ Settings</a>` : ""}</div>`;
   const om = isNum(f.operating_margin) ? `${num(f.operating_margin)}%${isNum(f.operating_margin_year_ago) ? ` <span class="sub">${pct(f.operating_margin - f.operating_margin_year_ago)} pts</span>` : ""}` : "–";
   let h = `<div class="d-h3">SEC filings · quarter to ${day(f.period_end)}</div><dl class="facts">
@@ -1556,6 +1573,7 @@ function fundamentalsHtml(f) {
   return h;
 }
 function filingsHtml(f) {
+  if (f?.rns) return rnsHtml(f);
   if (!f || f.status !== "ok" || !f.filings.length) return "";
   return `<div class="d-h3">SEC 8-K filings · last 120 days</div>` + f.filings.slice(0, 8).map((x) => `<div class="news"><a data-open="${esc(x.url)}" role="link" tabindex="0">
       ${x.red_flags.length ? "⚠ " : ""}${esc(x.form)} ${esc((x.red_flags.length ? x.red_flags : x.notable.length ? x.notable : x.items).join(", "))}</a>
@@ -1578,7 +1596,8 @@ function arm(btn, label, run) {
 const postJSON = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 // Same per-pick budget as the dashboard (shared localStorage when both are open on the same address), else $1000.
 const pickBudget = () => parseFloat(store.get("budget", "1000")) || 1000;
-const sharesFor = (price) => (price > 0 ? Math.floor((pickBudget() / price) * 100) / 100 : 0);
+// The budget is in dollars, or pounds for a stock quoted in pence.
+const sharesFor = (price, c) => (price > 0 ? Math.floor((pickBudget() / (isPence(c) ? price / 100 : price)) * 100) / 100 : 0);
 
 function detailHtml(which, sym, row, d) {
   const info = d?.info || {};
@@ -1586,7 +1605,7 @@ function detailHtml(which, sym, row, d) {
   const chg = which === "activity" ? row.change_pct : which === "hedge" ? row.change : null;
   const name = info.name || row.name || "";
   let h = `<div class="d-head"><span class="sym">${esc(sym)}</span><span class="nm" title="${esc(info.summary || name)}">${esc(name)}</span>
-      <span class="num">${money(price)}</span>${isNum(chg) ? `<span class="num ${sgn(chg)}">${pct(chg)}</span>` : ""}</div>`;
+      <span class="num">${money(price, row.currency || info.currency)}</span>${isNum(chg) ? `<span class="num ${sgn(chg)}">${pct(chg)}</span>` : ""}</div>`;
   const sector = [info.sector, info.industry].filter(Boolean).join(" · ");
   if (sector) h += `<div class="d-sub">${esc(sector)}</div>`;
 
@@ -1619,7 +1638,7 @@ function detailHtml(which, sym, row, d) {
     const at = Math.min(Math.max((p - info.low_52w) / (info.high_52w - info.low_52w), 0), 1) * 100;
     h += `<div class="range" title="Where today's price sits in the 52-week range">52-week range
         <div class="bar"><i style="left:${at.toFixed(1)}%"></i></div>
-        <div class="ends"><span>${money(info.low_52w)}</span><span>${money(info.high_52w)}</span></div></div>`;
+        <div class="ends"><span>${money(info.low_52w, info.currency)}</span><span>${money(info.high_52w, info.currency)}</span></div></div>`;
   }
   if (which === "picks" && row.checks?.length) {
     h += `<div class="d-h3">Why it scores ${esc(row.score)}</div><div class="checks">${row.checks.map((c) =>
@@ -1640,8 +1659,8 @@ function detailHtml(which, sym, row, d) {
     ${which === "picks" || which === "investors" ? (picks.mine.includes(sym) ? `<button class="btn" data-unmine="${esc(sym)}" title="Remove from your list">Remove</button>`
       : `<button class="btn" data-mine="${esc(sym)}" title="Keep it in Your stocks; the dashboard ranks it with the picks too">＋ My list</button>`) : ""}
     ${which === "investors" ? `<button class="btn" data-check="${esc(sym)}" title="Full verdict in the Picks tab">Check in Picks</button>` : ""}
-    ${which === "picks" && row.t212_ticker && row.tradable !== false && sharesFor(row.price) > 0
-      ? `<button class="btn" data-buy="${esc(sym)}" data-qty="${sharesFor(row.price)}" title="Market order in your Trading 212 PRACTICE account, ~$${pickBudget()}; checked against your order limits">Paper buy ${sharesFor(row.price)}</button>` : ""}</div>
+    ${which === "picks" && row.t212_ticker && row.tradable !== false && sharesFor(row.price, row.currency) > 0
+      ? `<button class="btn" data-buy="${esc(sym)}" data-qty="${sharesFor(row.price, row.currency)}" title="Market order in your Trading 212 PRACTICE account, ~${isPence(row.currency) ? "£" : "$"}${pickBudget()}; checked against your order limits">Paper buy ${sharesFor(row.price, row.currency)}</button>` : ""}</div>
     <div class="msg" id="detail-msg" aria-live="polite"></div>`;
   return h;
 }
@@ -1845,7 +1864,7 @@ function pickRow(t, own) {
   }
   return `<div class="row ${own ? "own" : ""}" data-sym="${esc(t)}" tabindex="0" role="option" title="${esc(p.name)} · ${TONE[p.tone]} to buy now · ${isNum(p.prob_up_20d) ? Math.round(p.prob_up_20d) : "–"}% chance up in 20 days">
       <span title="${TONE[p.tone]}"><i class="mark ${p.tone}"></i></span><span class="t">${esc(t)}<small>${esc(p.name)}</small></span>
-      <span class="num">${money(p.price)}</span><span class="num ${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span>${btn}</div>`;
+      <span class="num">${money(p.price, p.currency)}</span><span class="num ${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span>${btn}</div>`;
 }
 
 function renderPicksPane() {
@@ -1873,11 +1892,29 @@ async function loadMine() {
   renderPicksPane();
 }
 
+// US or UK stocks in the ranking and the backtest. The News tab follows, since it covers the stocks on the other tabs.
+let pickMarket = store.get("pickMarket", "us") === "uk" ? "uk" : "us";
+function setPickMarket(m) {
+  const changed = m !== pickMarket;
+  pickMarket = m;
+  store.set("pickMarket", m);
+  $$("#pick-market [data-market]").forEach((b) => { b.classList.toggle("active", b.dataset.market === m); b.setAttribute("aria-checked", b.dataset.market === m); });
+  if (!changed) return;
+  Object.assign(picks, { all: [], loaded: false });
+  $("#picks").className = "empty";
+  $("#picks").textContent = "Scoring ~60 stocks…";
+  $("#pick-bt-out").innerHTML = "";
+  renderPicksPane();
+  picksLoop();
+}
+
 async function picksLoop() {
   let wait = 15 * 60_000;
+  const market = pickMarket;
   try {
-    const d = await api("/api/picks");  // includes your saved tickers
-    picks.rows = new Map(d.picks.map((p) => [p.ticker, p]));
+    const d = await api(`/api/picks?market=${market}`);  // includes your saved tickers
+    if (market !== pickMarket) return;      // switched meanwhile: that click started its own request
+    picks.rows = new Map([...picks.rows, ...d.picks.map((p) => [p.ticker, p])]);  // keep the other market's: saved stocks can be from both
     picks.mine = d.mine || picks.mine;
     picks.all = d.picks;
     picks.loaded = true;
@@ -1939,7 +1976,7 @@ async function picksBacktest(btn) {
   btn.disabled = true;
   out.innerHTML = `<p class="empty">Testing both styles over two years… up to a minute the first time.</p>`;
   try {
-    const b = await api("/api/picks/backtest");
+    const b = await api(`/api/picks/backtest?market=${pickMarket}`);
     const row = (name, x) => `<tr><td>${name}</td><td>${x.signals || 0}</td><td class="${sgn(x.avg_return)}">${pct(x.avg_return, 2)}</td>
       <td>${isNum(x.win_rate) ? `${Math.round(x.win_rate)}%` : "–"}</td><td class="${sgn(x.worst)}">${pct(x.worst, 0)}</td></tr>`;
     out.innerHTML = `<table class="bt-tbl"><tr><th>Favorable</th><th>Signals</th><th>Avg ${b.hold_days}d</th><th>Rose</th><th>Worst</th></tr>
@@ -1949,6 +1986,7 @@ async function picksBacktest(btn) {
   } catch (e) { out.innerHTML = `<p class="empty">Couldn't run it (${esc(e.message)})</p>`; }
   btn.disabled = false;
 }
+$("#pick-market").addEventListener("click", (e) => { const b = e.target.closest("[data-market]"); if (b) setPickMarket(b.dataset.market); });
 $("#pick-bt").onclick = (e) => picksBacktest(e.currentTarget);
 
 $("#pick-search").addEventListener("submit", (e) => {
@@ -2051,7 +2089,9 @@ $("#pane-investors").addEventListener("click", (e) => {
 
 // ------------------------------------------------ the news desk (seasonality/newsdesk): stories read by the local model
 const NEWS_EVERY = 10 * 60_000, NEWS_READING = 30_000, NEWS_PLAIN = 60_000, DESK_WAIT = 90_000;
-const GROUPS = [["all", "All"], ["activity", "Activity"], ["hedge", "Overnight"], ["picks", "Picks"]];
+const GROUPS = [["all", "All"], ["activity", "Activity"], ["hedge", "Overnight"], ["picks", "Picks"], ["uk", "UK"]];
+// Read for the UK filter, on top of the London stocks on the other tabs. Only while it's wanted: every stock is more to read.
+const UK_LEADERS = ["SHEL.L", "AZN.L", "HSBA.L", "ULVR.L", "RIO.L", "BP.L", "BARC.L", "TSCO.L", "RR.L", "VOD.L"];
 // rows: the feed for the stocks on the other tabs. search: the stock or question on screen, or null. run: which search is current.
 const news = { rows: [], items: [], plain: false, note: "", desk: null, filter: "all", key: "", at: 0, timer: null, search: null, run: 0 };
 
@@ -2059,6 +2099,8 @@ function groupSymbols() {
   const g = {};
   // An investor's 30 holdings would swamp the feed; their news is one click away in the detail panel.
   for (const [which, rows] of Object.entries(ROWS)) if (which !== "investors") g[which] = new Set([...rows].map(([k, r]) => stockOf(which, k, r)));
+  const london = Object.values(g).flatMap((s) => [...s]).filter((s) => s.endsWith(".L"));
+  g.uk = new Set([...london, ...(news.filter === "uk" || pickMarket === "uk" ? UK_LEADERS : [])]);
   return g;
 }
 function newsSymbolsChanged() {
@@ -2086,7 +2128,7 @@ async function loadNews() {
   const syms = [...new Set(Object.values(groupSymbols()).flatMap((s) => [...s]))];
   const key = [...syms].sort().join(",");
   // Plain mode looks again every minute (the server's headlines are cached), so the news desk is back soon after the model is.
-  const every = news.plain ? NEWS_PLAIN : news.desk?.counts.waiting ? NEWS_READING : NEWS_EVERY;
+  const every = news.plain ? NEWS_PLAIN : news.desk?.collecting ? 8_000 : news.desk?.counts.waiting ? NEWS_READING : NEWS_EVERY;
   const age = Date.now() - news.at;
   if (!syms.length || (key === news.key && age < every)) {
     news.timer = setTimeout(loadNews, syms.length ? every - age : 30_000);
@@ -2105,7 +2147,7 @@ async function loadNews() {
     Object.assign(news, { rows, desk: d, key, at: Date.now() });
     renderNews();
     updated("news", d.updated);
-    next = news.plain ? NEWS_PLAIN : d.counts.waiting ? NEWS_READING : NEWS_EVERY;
+    next = news.plain ? NEWS_PLAIN : d.collecting ? 8_000 : d.counts.waiting ? NEWS_READING : NEWS_EVERY;
   } catch (e) {
     if (!news.rows.length && !news.items.length && !news.search) { $("#news").className = "empty"; $("#news").textContent = `Unavailable (${e.message})`; }
   }
@@ -2300,10 +2342,10 @@ function renderNews() {
   $("#news-filters").innerHTML = chips.map(([k, label, tip]) =>
     `<button data-filter="${k}" class="${f === k ? "active" : ""}" title="${esc(tip || "")}">${label} <span class="sub">${news.rows.filter((it) => match(it, k)).length}</span></button>`).join("");
   const shown = news.rows.filter((it) => match(it, f)), d = news.desk;
-  const top = !d ? "" : d.counts.waiting ? waitingHtml(d.counts.waiting) : "";
+  const top = !d ? "" : d.counts.waiting ? waitingHtml(d.counts.waiting) : d.collecting ? `<div class="msg">Fetching new stories…</div>` : "";
   $("#news").className = shown.length ? "" : "empty";
   $("#news").innerHTML = top + (shown.length ? shown.map(rowHtml).join("") : !news.at ? "Loading the news…"
-    : f === "@letters" ? "No posts read in the last 30 days." : d?.counts.waiting ? "" : "Nothing worth knowing for these stocks right now.");
+    : f === "@letters" ? "No posts read in the last 30 days." : d?.counts.waiting || d?.collecting ? "" : "Nothing worth knowing for these stocks right now.");
 }
 $("#pane-news").addEventListener("click", (e) => {
   const t = e.target.closest("[data-stock], .tk[data-filter]");
@@ -2313,7 +2355,9 @@ $("#pane-news").addEventListener("click", (e) => {
   news.run++;            // stops a search still waiting
   news.search = null;
   $("#news-msg").textContent = "";
+  const uk = b.dataset.filter === "uk" && news.filter !== "uk" && pickMarket !== "uk";
   news.filter = b.dataset.filter;
+  if (uk) { news.at = 0; loadNews(); }      // its stocks weren't in the feed until now
   renderNews();
   $("#pane-news").scrollTop = 0;
 });
@@ -2399,6 +2443,7 @@ $$("#act-filters [data-act]").forEach((b) => (b.onclick = () => setActFilter(b.d
 setActFilter(actFilter);
 $("#settings-link").dataset.open = `${location.origin}/settings`;
 if (store.get("widgetInvestor", "")) setTimeout(() => loadInvestor(store.get("widgetInvestor", "")), 3000);
+setPickMarket(pickMarket);
 setPickStyle(pickStyle);
 loadMine();                    // your saved stocks show right away, before the slow ranking
 setTimeout(picksLoop, 2000);  // the slowest call; let the others load first

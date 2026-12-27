@@ -128,6 +128,9 @@ def _filed_before(companyfacts: dict, day: str) -> dict:
         for name, node in gaap.items()}}}
 
 
+RNS_URL = "https://www.investegate.co.uk/company/%s"     # a link for the reader; the app doesn't fetch it
+
+
 def fundamentals(symbol: str, asof: date | None = None) -> dict:
     """The latest quarter from the company's SEC filings, plus 8-K red flags from the last 120 days.
     With `asof`, what the filings said before that day (for backtests).
@@ -135,6 +138,9 @@ def fundamentals(symbol: str, asof: date | None = None) -> dict:
     status: ok | no_contact | not_company | not_found | error. Never raises.
     """
     symbol = symbol.strip().upper()
+    if symbol.endswith(".L"):
+        return {"status": "not_company", "note": "UK companies report through London's RNS announcements rather than the SEC, so "
+                "filings aren't checked here.", "rns": RNS_URL % symbol[:-2].replace("-", ".")}
     if not is_company_symbol(symbol):
         return {"status": "not_company", "note": "Not a US-listed company, so there are no SEC filings to check."}
     f = fetcher()

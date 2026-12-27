@@ -80,14 +80,14 @@ from seasonality.strategies import picks as P  # noqa: E402
 from seasonality.broker import trading212 as T  # noqa: E402
 
 
-def test_symbol_map_us_only():
+def test_symbol_map_us_and_london():
     ins = [{"ticker": "AAPL_US_EQ", "shortName": "AAPL", "type": "STOCK"},
            {"ticker": "BRK_B_US_EQ", "shortName": "BRK.B", "type": "STOCK"},
            {"ticker": "VODl_EQ", "shortName": "VOD", "type": "STOCK"},
            {"ticker": "SPY_US_EQ", "shortName": "SPY", "type": "ETF"},
            {"ticker": "XYZ_US_EQ", "shortName": "XYZ", "type": "WARRANT"}]
     m = T.build_symbol_map(ins)
-    assert set(m) == {"AAPL", "BRK-B", "SPY"} and m["BRK-B"]["ticker"] == "BRK_B_US_EQ"
+    assert set(m) == {"AAPL", "BRK-B", "SPY", "VOD.L"} and m["BRK-B"]["ticker"] == "BRK_B_US_EQ"
     assert T.position_symbol({"instrument": {"ticker": "BRK_B_US_EQ"}}) == "BRK-B"
 
 

@@ -9,6 +9,8 @@ import pandas as pd
 
 from seasonality.analysis.pipeline import StockResult
 from seasonality.analysis.strategy import STRATEGIES, plan
+from seasonality.market import currency as CCY
+from seasonality.market.universe import benchmark
 
 MODEL = "claude-opus-5-5"
 MAX_QUESTION = 2000
@@ -38,13 +40,14 @@ def context_text(r: StockResult) -> str:
     from seasonality.reports.pdf import _backtest_verdict, summary_lines  # report imports matplotlib; keep it lazy
 
     c, s = r.company, r.state
+    ccy = CCY.of(c.ticker)
     parts = [
         f"Symbol: {c.ticker} — {c.name}" + (f" ({c.sector}{', ' + c.industry if c.industry else ''})" if c.sector else ""),
-        f"Analysis date: {date.today():%Y-%m-%d}. Last close ${s['price']:,.2f} on {s['date']:%Y-%m-%d}. "
+        f"Analysis date: {date.today():%Y-%m-%d}. Last close {CCY.fmt(s['price'], ccy)} on {s['date']:%Y-%m-%d}. "
         f"History used: {r.prices.index[0]:%Y-%m-%d} to {r.prices.index[-1]:%Y-%m-%d}.",
         "Current state: " + ", ".join(f"{k}={v:.2f}" if isinstance(v, float) else f"{k}={v}"
                                       for k, v in s.items() if k != "date"),
-        f"Beta vs SPY (monthly): {r.beta:.2f}",
+        f"Beta vs {benchmark(c.ticker)[1]} (monthly): {r.beta:.2f}",
         "Summary:\n" + "\n".join(f"- {line}" for line in summary_lines(r)),
         "Monthly seasonality stats (returns in %):\n" + _table(r.stats),
         f"Best months: {', '.join(r.best_months) or 'none'}. Worst months: {', '.join(r.worst_months) or 'none'}.",
@@ -52,8 +55,8 @@ def context_text(r: StockResult) -> str:
         "Yearly view:\n" + _table(r.yearly),
         "Forward outlooks (expected %, prob up, 10th/90th percentile %, price targets):\n" + "\n".join(
             f"- {o.horizon} trading days: expected {o.expected_pct:+.2f}%, P(up) {o.prob_up:.0f}%, "
-            f"range {o.low_pct:+.1f}% to {o.high_pct:+.1f}%, target ${o.target_price:,.2f} "
-            f"(${o.low_price:,.2f}–${o.high_price:,.2f}), signal {o.signal}" for o in r.outlooks),
+            f"range {o.low_pct:+.1f}% to {o.high_pct:+.1f}%, target {CCY.fmt(o.target_price, ccy)} "
+            f"({CCY.fmt(o.low_price, ccy)}–{CCY.fmt(o.high_price, ccy)}), signal {o.signal}" for o in r.outlooks),
     ]
     for strategy in STRATEGIES:
         p = plan(r, strategy)

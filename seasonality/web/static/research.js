@@ -121,7 +121,7 @@ $("#investors-mode").addEventListener("click", async (e) => {
 function renderNewsQuick() {
   const fav = (state.picks ? styledPicks().filter((p) => p.tone === "good").map((p) => p.ticker) : []).slice(0, 6);
   const syms = [...new Set([...myPicks(), ...fav])].slice(0, 10);
-  const extra = [["GC=F", "Gold"], ["SI=F", "Silver"], ["CL=F", "Oil"], ["GBPINR=X", "GBP/INR"], ["EURUSD=X", "EUR/USD"]];
+  const extra = [["^FTSE", "FTSE 100"], ["GC=F", "Gold"], ["SI=F", "Silver"], ["CL=F", "Oil"], ["GBPINR=X", "GBP/INR"], ["EURUSD=X", "EUR/USD"]];
   $("#news-quick").innerHTML = `<span class="small">Quick:</span>` +
     [...syms.map((t) => [t, t]), ...extra].map(([t, l]) => `<button type="button" class="chip" data-newsym="${esc(t)}">${esc(l)}</button>`).join("");
 }
@@ -137,7 +137,7 @@ const DESK_WAIT = 90 * 1000;   // answer from what's been read by then
 let deskOff = "";
 const HINT = {
   desk: "A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and stock lists are set aside. It can misread a story, so open the source before acting on it.",
-  plain: "Yahoo Finance headlines, plus the company's SEC 8-K filings from the last 120 days when it files with the SEC (red flags such as restatements or delisting notices are marked).",
+  plain: "Yahoo Finance headlines, plus the company's SEC 8-K filings from the last 120 days when it files with the SEC (red flags such as restatements or delisting notices are marked). UK stocks also get BBC, City AM and This is Money stories.",
 };
 async function newsMode() {
   const s = await api("/api/newsdesk/status");
@@ -183,7 +183,7 @@ async function plainNews(sym, name) {
           <button class="secondary" data-analyze="${esc(sym)}">Full analysis</button></div></div>
       ${b && b.status === "ok" ? brokersHtml(b) : ""}
       ${items ? `<h3 style="margin-top:16px">Headlines and broker actions</h3><ul style="list-style:none;padding:0;margin:8px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}
-      ${f && f.status !== "not_company" ? fundamentalsHtml(f) : ""}</div>`;
+      ${f && (f.status !== "not_company" || f.rns) ? fundamentalsHtml(f) : ""}</div>`;
   } catch (e) { errorBox(out, e.message); }
 }
 
@@ -279,7 +279,7 @@ async function loadNews(sym, name) {
     <div id="desk-answer"></div><div id="desk-items"></div><div id="desk-company"></div></div>`;
   Promise.all([api(`/api/filings/${encodeURIComponent(sym)}`).catch(() => null), api(`/api/brokers/${encodeURIComponent(sym)}`).catch(() => null)])
     .then(([f, b]) => {
-      if (run === newsRun) $("#desk-company").innerHTML = (b && b.status === "ok" ? brokersHtml(b) : "") + (f && f.status !== "not_company" ? fundamentalsHtml(f) : "");
+      if (run === newsRun) $("#desk-company").innerHTML = (b && b.status === "ok" ? brokersHtml(b) : "") + (f && (f.status !== "not_company" || f.rns) ? fundamentalsHtml(f) : "");
     });
   let shown = "";
   const draw = (d) => {
@@ -338,11 +338,12 @@ function brokersHtml(b) {
   const bar = (r) => `<div class="cons-bar" title="${r.strongBuy + r.buy} buy · ${r.hold} hold · ${r.sell + r.strongSell} sell">
       <span class="buy" style="flex:${r.strongBuy + r.buy}"></span><span class="hold" style="flex:${r.hold}"></span><span class="sell" style="flex:${r.sell + r.strongSell || 0.0001}"></span></div>`;
   const when = { "0m": "Now", "-1m": "1 month ago", "-2m": "2 months ago", "-3m": "3 months ago" };
-  const est = (b.estimates || []).map((e) => `<tr><td>${esc(e.label)}</td><td>$${e.eps.toFixed(2)}</td>
+  const cur = b.currency === "USD" ? "$" : "";     // a London company may report in pounds, dollars or euros
+  const est = (b.estimates || []).map((e) => `<tr><td>${esc(e.label)}</td><td>${cur}${e.eps.toFixed(2)}</td>
       <td class="${e.change_30d_pct > 0 ? "pos" : e.change_30d_pct < 0 ? "neg" : ""}">${pct(e.change_30d_pct)}</td>
       <td class="${e.change_90d_pct > 0 ? "pos" : e.change_90d_pct < 0 ? "neg" : ""}">${pct(e.change_90d_pct)}</td>
       <td>${e.up_30d ?? "–"} / ${e.down_30d ?? "–"}</td></tr>`).join("");
-  const sur = (b.surprises || []).map((s) => `<tr><td>${esc(s.quarter)}</td><td>$${s.estimate.toFixed(2)}</td><td>$${s.actual.toFixed(2)}</td>
+  const sur = (b.surprises || []).map((s) => `<tr><td>${esc(s.quarter)}</td><td>${cur}${s.estimate.toFixed(2)}</td><td>${cur}${s.actual.toFixed(2)}</td>
       <td class="${s.surprise_pct > 0 ? "pos" : s.surprise_pct < 0 ? "neg" : ""}">${pct(s.surprise_pct)}</td></tr>`).join("");
   return `<section class="brokers">
     <div class="result-head"><h3>What brokers are saying</h3><span class="badge ${cls}">${label}</span></div>

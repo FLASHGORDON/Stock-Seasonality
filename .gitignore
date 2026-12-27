@@ -1,6 +1,6 @@
 .venv/
 cache/
-reports/
+/reports/
 __pycache__/
 .env
 build/
@@ -9,3 +9,4 @@ dist/
 limits.json
 desktop_widget.json
 .desktop.lock
+linkedin/

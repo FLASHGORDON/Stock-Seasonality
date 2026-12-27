@@ -85,6 +85,71 @@ PICK_EXTRAS = {
     "UBER": ("Uber", "Technology"),
 }
 
+# Large companies on the London Stock Exchange, all quoted in pence (see currency.py). Compass (CPG.L) and IHG are left
+# out: London now quotes them in dollars, and Yahoo's Compass history mixes the two currencies.
+UK = {
+    "SHEL.L": ("Shell", "Energy"),
+    "BP.L": ("BP", "Energy"),
+    "AZN.L": ("AstraZeneca", "Healthcare"),
+    "GSK.L": ("GSK", "Healthcare"),
+    "HLN.L": ("Haleon", "Healthcare"),
+    "SN.L": ("Smith & Nephew", "Healthcare"),
+    "HSBA.L": ("HSBC", "Financial Services"),
+    "BARC.L": ("Barclays", "Financial Services"),
+    "LLOY.L": ("Lloyds Banking Group", "Financial Services"),
+    "NWG.L": ("NatWest", "Financial Services"),
+    "STAN.L": ("Standard Chartered", "Financial Services"),
+    "LSEG.L": ("London Stock Exchange Group", "Financial Services"),
+    "AV.L": ("Aviva", "Financial Services"),
+    "LGEN.L": ("Legal & General", "Financial Services"),
+    "PRU.L": ("Prudential", "Financial Services"),
+    "ADM.L": ("Admiral", "Financial Services"),
+    "III.L": ("3i Group", "Financial Services"),
+    "ULVR.L": ("Unilever", "Consumer Defensive"),
+    "DGE.L": ("Diageo", "Consumer Defensive"),
+    "BATS.L": ("British American Tobacco", "Consumer Defensive"),
+    "IMB.L": ("Imperial Brands", "Consumer Defensive"),
+    "RKT.L": ("Reckitt", "Consumer Defensive"),
+    "TSCO.L": ("Tesco", "Consumer Defensive"),
+    "SBRY.L": ("Sainsbury's", "Consumer Defensive"),
+    "ABF.L": ("Associated British Foods", "Consumer Defensive"),
+    "MKS.L": ("Marks & Spencer", "Consumer Cyclical"),
+    "NXT.L": ("Next", "Consumer Cyclical"),
+    "JD.L": ("JD Sports", "Consumer Cyclical"),
+    "KGF.L": ("Kingfisher", "Consumer Cyclical"),
+    "BRBY.L": ("Burberry", "Consumer Cyclical"),
+    "WTB.L": ("Whitbread", "Consumer Cyclical"),
+    "PSN.L": ("Persimmon", "Consumer Cyclical"),
+    "TW.L": ("Taylor Wimpey", "Consumer Cyclical"),
+    "BTRW.L": ("Barratt Redrow", "Consumer Cyclical"),
+    "RR.L": ("Rolls-Royce", "Industrials"),
+    "BA.L": ("BAE Systems", "Industrials"),
+    "REL.L": ("RELX", "Industrials"),
+    "EXPN.L": ("Experian", "Industrials"),
+    "IAG.L": ("International Airlines Group", "Industrials"),
+    "EZJ.L": ("easyJet", "Industrials"),
+    "HLMA.L": ("Halma", "Industrials"),
+    "BNZL.L": ("Bunzl", "Industrials"),
+    "RIO.L": ("Rio Tinto", "Basic Materials"),
+    "GLEN.L": ("Glencore", "Basic Materials"),
+    "AAL.L": ("Anglo American", "Basic Materials"),
+    "ANTO.L": ("Antofagasta", "Basic Materials"),
+    "NG.L": ("National Grid", "Utilities"),
+    "SSE.L": ("SSE", "Utilities"),
+    "CNA.L": ("Centrica", "Utilities"),
+    "UU.L": ("United Utilities", "Utilities"),
+    "SVT.L": ("Severn Trent", "Utilities"),
+    "VOD.L": ("Vodafone", "Communication Services"),
+    "BT-A.L": ("BT Group", "Communication Services"),
+    "WPP.L": ("WPP", "Communication Services"),
+    "ITV.L": ("ITV", "Communication Services"),
+    "INF.L": ("Informa", "Communication Services"),
+    "SGE.L": ("Sage Group", "Technology"),
+    "LAND.L": ("Land Securities", "Real Estate"),
+    "SGRO.L": ("Segro", "Real Estate"),
+}
+UK_BENCHMARK = "ISF.L"      # an ETF rather than ^FTSE, so its returns include dividends like every other price here (and SPY's)
+
 # Front-month futures on Yahoo (continuous contracts, so roll days can show small jumps).
 COMMODITIES = {
     "CL=F": ("Crude oil (WTI)", "Energy commodity"),
@@ -104,7 +169,7 @@ COMMODITIES = {
 
 BENCHMARKS = {"SPY": ("S&P 500 ETF", "Index"), "QQQ": ("Nasdaq-100 ETF", "Index")}
 
-GROUPS = {"mag7": MAG7, "pe": PRIVATE_EQUITY, "mega": MEGA_CAP, "commodities": COMMODITIES}
+GROUPS = {"mag7": MAG7, "pe": PRIVATE_EQUITY, "mega": MEGA_CAP, "uk": UK, "commodities": COMMODITIES}
 
 
 def group_tickers(group: str) -> dict[str, tuple[str, str]]:
@@ -114,11 +179,61 @@ def group_tickers(group: str) -> dict[str, tuple[str, str]]:
 
 
 def all_known() -> dict[str, tuple[str, str]]:
-    return {**MAG7, **PRIVATE_EQUITY, **MEGA_CAP, **PICK_EXTRAS, **COMMODITIES, **BENCHMARKS}
+    return {**MAG7, **PRIVATE_EQUITY, **MEGA_CAP, **PICK_EXTRAS, **UK, **COMMODITIES, **BENCHMARKS,
+            UK_BENCHMARK: ("FTSE 100 ETF", "Index")}
+
+
+def is_uk(ticker: str) -> bool:
+    return ticker.upper().endswith(".L")
+
+
+def benchmark(ticker: str) -> tuple[str, str]:
+    """(ticker, name) of the market a stock is compared with."""
+    return (UK_BENCHMARK, "FTSE 100") if is_uk(ticker) else ("SPY", "S&P 500")
+
+
+# How headlines name companies whose usual name is also an everyday word, or that go by something else. Case matters here.
+_UK_NAMED = {
+    "NXT.L": r"(?:NEXT|Next) plc|Next's|(?:retailer|chain|giant) Next\b|Next (?:boss|shares|sales|chief)",
+    "SGE.L": r"Sage Group|Sage (?:shares|boss|chief)|software (?:firm|group|giant) Sage\b",
+    "ADM.L": r"Admiral (?:Group|shares|boss|chief)|insurer Admiral\b",
+    "BP.L": r"\bBP\b", "SSE.L": r"\bSSE\b", "ITV.L": r"\bITV\b", "WPP.L": r"\bWPP\b", "GSK.L": r"\bGSK\b|\bGlaxo",
+    "SHEL.L": r"\bShell\b(?! (?:company|companies|firm|game|script))",
+    "KGF.L": r"\bKingfisher\b|\bB&Q\b|\bScrewfix\b", "WTB.L": r"\bWhitbread\b|\bPremier Inn\b",
+    "IAG.L": r"\bIAG\b|\bBritish Airways\b|International (?:Consolidated )?Airlines Group", "ABF.L": r"Associated British Foods|\bPrimark\b",
+    "LLOY.L": r"Lloyds Bank|\bLloyds\b(?! (?:of|Register|Pharmacy))", "LSEG.L": r"\bLSEG\b|London Stock Exchange Group",
+    "BT-A.L": r"\bBT Group\b|\bBT\b|\bOpenreach\b", "RKT.L": r"\bReckitt\b", "III.L": r"\b3i Group\b|\b3i\b",
+    "PRU.L": r"\bPrudential\b(?! (?:Financial|Regulation|Regulatory))", "MKS.L": r"Marks (?:&|and) Spencer|\bM&S\b",
+    "BATS.L": r"British American Tobacco|\bBAT\b", "SBRY.L": r"\bSainsbury", "LAND.L": r"\bLandsec\b|Land Securities",
+}
+_SUFFIX = re.compile(r"(?:,? (?:plc|p\.l\.c\.?|public limited company|limited|ltd\.?|holdings?|group|ord|s\.a\.|se|n\.v\.))+$", re.I)
+
+
+def uk_pattern(ticker: str, name: str | None = None) -> re.Pattern | None:
+    """What a headline naming this London company looks like. None when it can't be told (no name, or a very short one)."""
+    t = ticker.upper()
+    if not is_uk(t):
+        return None
+    if t in _UK_NAMED:
+        return re.compile(_UK_NAMED[t])
+    name = UK[t][0] if t in UK else _SUFFIX.sub("", re.sub(r"^The ", "", (name or "").strip()))
+    return re.compile(rf"\b{re.escape(name)}\b") if len(name) >= 4 else None
+
+
+_EVERYDAY = {"NXT.L", "SGE.L", "ADM.L"}     # next, sage, admiral
+
+
+def uk_named(text: str) -> list[str]:
+    """The app's UK companies that a question names, in any case unless the name is an everyday word."""
+    return [t for t, (name, _) in UK.items() if (t in _UK_NAMED and uk_pattern(t).search(text))
+            or (t not in _EVERYDAY and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I))]
 
 
 def related_tickers(ticker: str, sector: str | None) -> list[str]:
     """Mag 7 plus any universe names sharing the ticker's group or sector. Commodities compare to each other."""
+    if is_uk(ticker):       # the UK's biggest, then its own sector
+        same = [t for t, (_, s) in UK.items() if s == sector]
+        return [t for t in dict.fromkeys(["SHEL.L", "AZN.L", "HSBA.L", "ULVR.L", "RIO.L", *same]) if t != ticker]
     peers = list(COMMODITIES) if ticker in COMMODITIES else list(MAG7)
     for group in (PRIVATE_EQUITY, MEGA_CAP):
         if ticker in group:
@@ -149,6 +264,8 @@ COMMODITY_ALIASES = {
     "natural gas": "NG=F", "gas": "NG=F", "gasoline": "RB=F", "corn": "ZC=F", "wheat": "ZW=F",
     "soybeans": "ZS=F", "soybean": "ZS=F", "coffee": "KC=F", "bitcoin": "BTC-USD", "ethereum": "ETH-USD",
 }
+# "tesco" -> TSCO.L. Names of up to four letters stay out: BP and GSK are also their New York tickers.
+_UK_ALIASES = {n.lower(): t for t, (n, _) in UK.items() if len(n) > 4} | {"ftse": "^FTSE", "ftse 100": "^FTSE"}
 CURRENCIES = {"USD", "EUR", "GBP", "INR", "JPY", "CHF", "CAD", "AUD", "NZD", "CNY", "HKD", "SGD", "SEK", "NOK", "DKK",
               "ZAR", "MXN", "BRL", "KRW", "TRY", "AED", "SAR", "PLN", "THB", "IDR", "MYR", "PHP", "ILS", "CZK", "HUF"}
 _PAIR = re.compile(r"^([A-Z]{3})\s*(?:/|-|TO|IN|\s)?\s*([A-Z]{3})(?:=X)?$")
@@ -159,6 +276,8 @@ def alias(query: str) -> str | None:
     q = " ".join(query.strip().lower().split())
     if q in COMMODITY_ALIASES:
         return COMMODITY_ALIASES[q]
+    if q in _UK_ALIASES:
+        return _UK_ALIASES[q]
     m = _PAIR.match(q.upper())
     if m and m[1] in CURRENCIES and m[2] in CURRENCIES and m[1] != m[2]:
         return f"{m[1]}{m[2]}=X"
@@ -198,7 +317,7 @@ def search(query: str, limit: int = 8) -> list[Company]:
     hit = alias(query)
     if hit and all(c.ticker != hit for c in out):
         name, sector = all_known().get(hit, (hit, None))
-        qt = "CURRENCY" if hit.endswith("=X") else "CRYPTOCURRENCY" if hit.endswith("-USD") else "FUTURE"
+        qt = "CURRENCY" if hit.endswith("=X") else "EQUITY" if is_uk(hit) else "INDEX" if hit[0] == "^" else "CRYPTOCURRENCY" if hit.endswith("-USD") else "FUTURE"
         out.insert(0, Company(hit, name if name != hit else f"{hit[:3]}/{hit[3:6]}" if qt == "CURRENCY" else hit,
                               sector, None, qt))
     return out

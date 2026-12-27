@@ -23,7 +23,7 @@ log = logging.getLogger(__name__)
 FIRST_RUN_DELAY = 20       # seconds after start-up, so the server comes up first
 COLLECT_EVERY = 10 * 60
 WATCH_FOR = 24 * 3600      # a stock seen on screen is read for this long after
-MAX_WATCHED = 60
+MAX_WATCHED = 80
 BACKLOG_DAYS = 2           # the background reads stories this fresh; a stock you search gets SEARCH_DAYS
 SEARCH_DAYS = 7
 QUIET_DAYS = 120           # a searched stock with little fresh news gets its latest stories back to here
@@ -43,6 +43,7 @@ class Desk:
         self.wake = threading.Event()
         self.thread: threading.Thread | None = None
         self.collected = 0.0
+        self.asked: set[str] = set()       # stocks that have been on screen: a new one is fetched now, not at the next round
         self.reading: str | None = None
         self.last_error: str | None = None
 
@@ -131,7 +132,11 @@ class Desk:
     def feed(self, symbols: list[str]) -> dict:
         """What's worth knowing about the stocks on screen: items from the last week, and one broker line per stock."""
         self.store.watch(symbols)
-        return {"status": self.status(), "items": self.store.kept(symbols, SEARCH_DAYS), "brokers": D.digests(symbols),
+        if set(symbols) - self.asked:
+            self.asked.update(symbols)
+            self.collected = 0.0
+            self.wake.set()
+        return {"status": self.status(), "collecting": not self.collected, "items": self.store.kept(symbols, SEARCH_DAYS), "brokers": D.digests(symbols),
                 "letters": [i for i in self.store.kept(None, LETTER_DAYS, 200) if i["type"] == "newsletter"],
                 "counts": self.store.counts(symbols, SEARCH_DAYS)}
 

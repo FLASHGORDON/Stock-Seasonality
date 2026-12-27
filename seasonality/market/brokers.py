@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 import yfinance as yf
 
+from seasonality.market import currency as CCY
 from seasonality.market.news import _cached, valid_symbol
 
 log = logging.getLogger(__name__)
@@ -53,19 +54,19 @@ def _num(x) -> float | None:
     return x if math.isfinite(x) and x > 0 else None
 
 
-def _money(x: float | None) -> str:
-    return f"${x:,.0f}" if x is not None and x >= 100 else f"${x:,.2f}" if x is not None else "–"
+def _money(x: float | None, ccy: str = "USD") -> str:
+    return CCY.fmt(x, ccy, 0 if x is not None and x >= 100 else 2)
 
 
 def describe(symbol: str, when: datetime, firm: str, action: str, to: str, frm: str, pt_action: str,
              pt: float | None, prior: float | None) -> dict:
     """One broker action as a feed item: a plain title, its tone and the target change."""
     change = (pt / prior - 1) * 100 if pt and prior else None
-    target = ""
+    target, ccy = "", CCY.of(symbol) if pt else "USD"
     if pt and prior and abs(pt - prior) > 0.005:
-        target = f"{'raises' if pt > prior else 'cuts'} target to {_money(pt)} from {_money(prior)} ({change:+.0f}%)"
+        target = f"{'raises' if pt > prior else 'cuts'} target to {_money(pt, ccy)} from {_money(prior, ccy)} ({change:+.0f}%)"
     elif pt:
-        target = f"target {_money(pt)}"
+        target = f"target {_money(pt, ccy)}"
     if action == "up":
         title = f"{firm} upgrades to {to}" + (f" from {frm}" if frm else "")
     elif action == "down":
@@ -177,7 +178,7 @@ def _surprises(hist: pd.DataFrame | None) -> list[dict]:
 
 
 def takeaways(actions: list[dict], consensus: list[dict], targets: dict, estimates: list[dict],
-              surprises: list[dict], now: datetime | None = None) -> tuple[list[dict], str]:
+              surprises: list[dict], now: datetime | None = None, ccy: str = "USD") -> tuple[list[dict], str]:
     """Plain-English lines ({text, tone}) and a one-word mood: warming, cooling, mixed or quiet."""
     now = now or datetime.now(timezone.utc)
     lines: list[dict] = []
@@ -226,8 +227,8 @@ def takeaways(actions: list[dict], consensus: list[dict], targets: dict, estimat
     price, mean = targets.get("current"), targets.get("mean")
     if price and mean:
         up = (mean / price - 1) * 100
-        rng = f" (range {_money(targets.get('low'))}–{_money(targets.get('high'))})" if targets.get("low") else ""
-        say(f"Mean target {_money(mean)} is {abs(up):.0f}% {'above' if up >= 0 else 'below'} the price{rng}."
+        rng = f" (range {_money(targets.get('low'), ccy)}–{_money(targets.get('high'), ccy)})" if targets.get("low") else ""
+        say(f"Mean target {_money(mean, ccy)} is {abs(up):.0f}% {'above' if up >= 0 else 'below'} the price{rng}."
             + (" The stock trades above most targets." if price > (targets.get("median") or mean) else ""),
             "good" if up >= 10 else "bad" if up < 0 else "neutral")
 
@@ -237,7 +238,7 @@ def takeaways(actions: list[dict], consensus: list[dict], targets: dict, estimat
         ch = e["change_30d_pct"]
         rev = f" ({e['up_30d']} raised, {e['down_30d']} cut)" if e.get("up_30d") is not None else ""
         if abs(ch) >= 0.5 or (e.get("up_30d") or 0) + (e.get("down_30d") or 0):
-            say(f"EPS estimate for {e['label']}: ${e['eps']:.2f}, {'up' if ch >= 0 else 'down'} {abs(ch):.1f}% in 30 days{rev}.",
+            say(f"EPS estimate for {e['label']}: {'$' if ccy == 'USD' else ''}{e['eps']:.2f}, {'up' if ch >= 0 else 'down'} {abs(ch):.1f}% in 30 days{rev}.",
                 "good" if ch >= 1 else "bad" if ch <= -1 else "neutral")
             score += max(-1.5, min(1.5, ch / 2)) if e["period"] == "0y" else 0
 
@@ -281,9 +282,9 @@ def view(symbol: str) -> dict:
             targets["upside_pct"] = (targets["mean"] / targets["current"] - 1) * 100
         estimates = _estimates(got["eps_trend"], got["eps_revisions"])
         surprises = _surprises(got["earnings_history"])
-        lines, mood = takeaways(actions, consensus, targets, estimates, surprises)
+        lines, mood = takeaways(actions, consensus, targets, estimates, surprises, ccy=CCY.of(symbol))
         status = "ok" if lines or actions else "empty"
-        return {"status": status, "symbol": symbol, "mood": mood, "takeaways": lines,
+        return {"status": status, "symbol": symbol, "currency": CCY.of(symbol), "mood": mood, "takeaways": lines,
                 "actions": actions[:MAX_ACTIONS], "consensus": consensus, "targets": targets,
                 "estimates": estimates, "surprises": surprises,
                 "note": None if status == "ok" else "No analyst coverage found on Yahoo Finance.",

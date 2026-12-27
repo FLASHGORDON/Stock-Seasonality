@@ -42,7 +42,7 @@ def month_stats(mret: pd.Series, bench_mret: pd.Series | None = None) -> pd.Data
     }).reindex(range(1, 13))
     if bench_mret is not None:
         excess = (mret - _complete(bench_mret).reindex(mret.index)).dropna()
-        stats["vs_spy"] = excess.groupby(excess.index.month).mean()
+        stats["vs_market"] = excess.groupby(excess.index.month).mean()
     # Blend mean and median so one outlier year can't dominate the ranking.
     stats["score"] = (stats["mean"] + stats["median"]) / 2
     stats["view"] = np.select(

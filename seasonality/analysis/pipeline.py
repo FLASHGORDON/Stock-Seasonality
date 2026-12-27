@@ -11,7 +11,8 @@ from seasonality.analysis import seasonal as A
 from seasonality.analysis import forecast as F
 from seasonality.market import macro as M
 from seasonality.market.prices import fetch_earnings_dates, fetch_prices
-from seasonality.market.universe import BENCHMARKS, MAG7, Company, all_known, group_tickers, related_tickers
+from seasonality.market.universe import (BENCHMARKS, MAG7, UK_BENCHMARK, Company, all_known, benchmark, group_tickers,
+                                         is_uk, related_tickers)
 
 log = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ class StockResult:
 
 def load_context(tickers: list[str], years: int) -> MarketContext:
     """Download prices for `tickers` + benchmarks + VIX, and the macro tables. Always fresh."""
-    wanted = list(dict.fromkeys([*tickers, *BENCHMARKS, "^VIX"]))
+    wanted = list(dict.fromkeys([*tickers, *BENCHMARKS, *([UK_BENCHMARK] if any(map(is_uk, tickers)) else []), "^VIX"]))
     log.info("Downloading %d tickers from Yahoo Finance...", len(wanted))
     prices = fetch_prices(wanted, years)
     vix = prices.pop("^VIX") if "^VIX" in prices else None
@@ -59,6 +60,12 @@ def load_context(tickers: list[str], years: int) -> MarketContext:
     macro = M.fetch_macro(vix)
     regimes = M.regimes(macro)
     return MarketContext(prices, macro, regimes, F.daily_regimes(regimes, prices.index))
+
+
+def bench_returns(ctx: MarketContext, ticker: str) -> pd.Series | None:
+    """Monthly returns of the market this stock is compared with: the S&P 500, or the FTSE 100 for London."""
+    b = benchmark(ticker)[0]
+    return A.monthly_returns(ctx.prices[b].dropna()) if b in ctx.prices else None
 
 
 def macro_snapshot(ctx: MarketContext) -> dict:
@@ -114,8 +121,8 @@ def analyze_stock(company: Company, years: int = 5, run_backtest: bool = True) -
         raise ValueError(f"Not enough price history for {t} (need at least ~1 year).")
     p = ctx.prices[t].dropna()
     mret = A.monthly_returns(p)
-    spy_m = A.monthly_returns(ctx.prices["SPY"].dropna()) if "SPY" in ctx.prices else None
-    stats = A.month_stats(mret, spy_m)
+    bench_m = bench_returns(ctx, t)
+    stats = A.month_stats(mret, bench_m)
     best, worst = A.best_and_worst_months(stats)
 
     log.info("Fetching earnings and event dates...")
@@ -131,8 +138,8 @@ def analyze_stock(company: Company, years: int = 5, run_backtest: bool = True) -
         outlooks=outlooks, entry=F.entry_curve(p), backtest=bt,
         macro_table=A.macro_conditioned(mret, ctx.regimes), macro_now=macro_snapshot(ctx),
         events=events, event_table=A.event_study(p, events), upcoming=M.upcoming_events(events),
-        beta=A.beta(mret, spy_m) if spy_m is not None else np.nan,
-        peers=peer_table(ctx, list(dict.fromkeys([t, *MAG7, *peers, "SPY", "QQQ"]))),
+        beta=A.beta(mret, bench_m) if bench_m is not None else np.nan,
+        peers=peer_table(ctx, list(dict.fromkeys([t, *peers, UK_BENCHMARK, "SPY"] if is_uk(t) else [t, *MAG7, *peers, "SPY", "QQQ"]))),
         context=ctx,
     )
 
@@ -157,4 +164,4 @@ def scan_group(group: str, years: int = 5) -> ScanResult:
             avg[t], win[t] = s["mean"], s["win_rate"]
     events = M.event_calendar(pd.DatetimeIndex([]), M.cpi_release_dates())
     return ScanResult(group, pd.DataFrame(avg).T, pd.DataFrame(win).T,
-                      peer_table(ctx, [*tickers, "SPY", "QQQ"]), macro_snapshot(ctx), M.upcoming_events(events))
+                      peer_table(ctx, [*tickers, *([UK_BENCHMARK, "SPY"] if group == "uk" else ["SPY", "QQQ"])]), macro_snapshot(ctx), M.upcoming_events(events))

@@ -34,6 +34,8 @@ seasonality/
               articles.py       a news story's opening 300-400 words, for the expandable headlines
               macro.py          FRED series, regimes, FOMC/CPI/opex calendar
               universe.py       ticker groups, lookup/search, currency and commodity aliases
+              currency.py       what currency a price is in (London: pence) and how to write it
+              uknews.py         UK press RSS feeds (BBC, City AM, This is Money) matched to London stocks
               news.py           Yahoo Finance headlines (broker actions mixed in with brokers=1)
               brokers.py        what brokers say: rating/target changes, consensus, estimate revisions, surprises
               newsletters.py    investors' newsletters (Burry's Cassandra Unchained) from their RSS feeds
