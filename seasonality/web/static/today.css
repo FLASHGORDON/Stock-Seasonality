@@ -16,6 +16,7 @@
 .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--chip); }
 .seg button { padding: 4px 13px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .seg button:hover { color: var(--ink); }
+.seg button:disabled { opacity: 0.35; cursor: default; }
 .seg button[aria-pressed="true"] { background: var(--chip-2); color: var(--ink); }
 .seg.wide { display: flex; flex: 1; }
 .seg.wide button { flex: 1; }

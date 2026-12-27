@@ -136,3 +136,21 @@ def test_every_stock_of_yours_is_listed_and_a_new_one_shows_at_once(monkeypatch,
     assert ask() == mine
     mine.append("NEW")
     assert ask() == mine          # not the saved answer for the old list
+
+
+def test_answers_saved_by_other_code_are_not_used(monkeypatch, tmp_path):
+    monkeypatch.setattr(W, "_SAVED", tmp_path)
+    monkeypatch.setattr(W.P, "my_tickers", lambda: [])
+    price = {"now": 1.0}
+    monkeypatch.setattr(W.H, "live_quotes", lambda t: {"^GSPC": {"price": price["now"], "change_pct": 0.1, "as_of": None}})
+
+    def ask():
+        W._cache.clear()
+        return W.app.test_client().get("/api/today?fast=1").get_json()["board"][0]["price"]
+    monkeypatch.setattr(W, "_VERSION", "old")
+    assert ask() == 1.0
+    price["now"] = 2.0
+    assert ask() == 1.0
+    monkeypatch.setattr(W, "_VERSION", "new")
+    assert ask() == 2.0
+    W._cache.clear()

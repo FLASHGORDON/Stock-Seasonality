@@ -8,7 +8,12 @@ const MONTH_FULL = ["January", "February", "March", "April", "May", "June", "Jul
 const AHEAD = ["1 month", "3 months", "6 months"];
 // How far back the chart goes, per button: [which AHEAD follows it, times that length]. It never looks further ahead than 6 months.
 const SPANS = [[0, 1], [1, 1], [2, 1], [2, 2], [2, 4], [2, 8]];
-const ahead = () => SPANS[today.span][0];
+const back = (i) => today.season.horizons[SPANS[i][0]] * SPANS[i][1];
+/** Is there more to see at this length than at the one before it? A young stock has nothing for the longer ones. */
+const reaches = (i) => !i || !today.season || !!today.season.error || today.season.recent.values.length - 1 > back(i - 1);
+/** The length on screen: the one chosen, or the longest this stock has. */
+const spanNow = () => { let i = today.span; while (!reaches(i)) i--; return i; };
+const ahead = () => SPANS[spanNow()][0];
 const today = { sym: load("heroSym", "^GSPC"), span: Math.min(5, Number(load("heroSpan", "1")) || 0), list: "board", edit: false, dir: "up", year: null, board: null, seen: {}, outlooks: {}, season: null, sectors: null, hot: null, line: null, timer: null, started: false, run: 0 };
 try { Object.assign(today.seen, JSON.parse(load("heroSeen", "{}"))); } catch { /* old or damaged: names fill in again */ }
 
@@ -180,7 +185,7 @@ function drawChart() {
   today.line?.destroy(); today.line = null;
   const s = today.season;
   if (!s || s.error || $("#today-mode").hidden) return;
-  const o = outlook(), back = s.horizons[ahead()] * SPANS[today.span][1], dates = s.recent.dates.slice(-back - 1), real = s.recent.values.slice(-back - 1), now = real.length - 1, last = real[now];
+  const o = outlook(), far = back(spanNow()), dates = s.recent.dates.slice(-far - 1), real = s.recent.values.slice(-far - 1), now = real.length - 1, last = real[now];
   const labels = o ? [...dates, ...nextDates(dates[now], o.h, s.every_day)] : dates, lead = Array(now).fill(null), next = (p) => [...lead, ...p.map((v) => last * (1 + v / 100))];
   const color = css(last >= real[0] ? "--pos" : "--neg"), blue = css("--accent"), clear = "transparent", year = o && today.year !== null ? s.years.indexOf(today.year) : -1, small = $("#chart").parentElement.clientWidth < 520;
   const fade = ({ chart: c }) => { if (!c.chartArea) return clear; const g = c.ctx.createLinearGradient(0, c.chartArea.top, 0, c.chartArea.bottom); g.addColorStop(0, `${color}59`); g.addColorStop(1, `${color}00`); return g; };
@@ -195,7 +200,7 @@ function drawChart() {
     ].map((d) => ({ pointRadius: 0, pointHoverRadius: 0, borderJoinStyle: "round", ...d })) },
     options: {
       layout: { padding: { right: o ? 78 : 0 } }, interaction: { mode: "index", intersect: false },
-      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { ...dateTicks(small ? 4 : 8, today.span > 2 ? { month: "short", year: "numeric" } : { month: "short", day: "numeric" }), color: css("--muted") } },
+      scales: { x: { grid: { display: false }, border: { display: false }, ticks: { ...dateTicks(small ? 4 : 8, spanNow() > 2 ? { month: "short", year: "numeric" } : { month: "short", day: "numeric" }), color: css("--muted") } },
         y: { grid: { color: css("--line") }, border: { display: false }, ticks: { color: css("--muted"), maxTicksLimit: 6, callback: axisPrice } } },
       plugins: { legend: { display: false }, tooltip: { enabled: false, external: ({ tooltip: t }) => readChart(t.opacity ? t.dataPoints?.[0]?.dataIndex : null) } },
     },
@@ -219,7 +224,12 @@ function readChart(i) {
 }
 function renderMain() {
   const s = today.season, o = outlook(), q = quoteOf(today.sym);
-  $$("#spans button").forEach((b) => b.setAttribute("aria-pressed", Number(b.dataset.span) === today.span));
+  $$("#spans button").forEach((b) => {
+    const i = Number(b.dataset.span);
+    b.setAttribute("aria-pressed", i === spanNow());
+    b.disabled = !reaches(i);
+    b.title = b.disabled ? `Prices for ${nameOf(today.sym)} only go back to ${fmtDate(s.recent.dates[0], { month: "short", year: "numeric" })}` : "";
+  });
   const last = s && !s.error ? s.recent.values[s.recent.values.length - 1] : null, price = isNum(q?.price) ? q.price : last;
   $("#main-head").innerHTML = `<div><h1>${esc(nameOf(today.sym))}</h1><p class="quiet">${q?.live ? "Live" : q?.as_of ? `Closed ${fmtDate(q.as_of, { weekday: "short", month: "short", day: "numeric" })}` : /^[A-Z.]+$/.test(today.sym) ? esc(today.sym) : "&nbsp;"}</p></div>
     <div class="big"><b>${quotePrice(q || { symbol: today.sym }, price)}</b>${isNum(q?.change_pct) ? `<span>${dir(q.change_pct)}${move(q.change_pct)}</span>` : ""}</div>`;

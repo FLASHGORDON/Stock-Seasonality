@@ -4,11 +4,13 @@ from __future__ import annotations
 import math
 import mimetypes
 import socket
+import sys
 import threading
 import time
 from datetime import date, datetime
 from functools import wraps
 from hashlib import sha1
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -92,6 +94,16 @@ def _cached(key: tuple, refresh: bool, compute, ttl: float = CACHE_TTL):
 # ---------------------------------------------------------------- instant answers for the dashboard (?fast=1)
 _SAVED = CACHE_DIR / "pages"      # last answer to each request, so a fresh start has something to show at once
 _SAVED_MAX = 300
+
+
+def _code_version() -> str:
+    """Changes whenever the app's code does. An answer saved by other code may lack what this one's pages need, and an older
+    copy of the dashboard left running would keep saving those."""
+    files = sorted(Path(__file__).resolve().parents[1].rglob("*.py")) or [Path(sys.executable)]      # packaged: no .py files
+    return sha1(repr([(f.name, f.stat().st_mtime_ns, f.stat().st_size) for f in files]).encode()).hexdigest()
+
+
+_VERSION = _code_version()
 _refreshing: set[str] = set()
 
 
@@ -119,7 +131,7 @@ def _fast(ttl: float, also=lambda: None):
         @wraps(view)
         def run(*args, **kw):
             asked = sorted((k, v) for k, v in request.args.items() if k not in ("fast", "refresh"))
-            name = sha1(repr((request.path, asked, also())).encode()).hexdigest()
+            name = sha1(repr((_VERSION, request.path, asked, also())).encode()).hexdigest()
             if request.args.get("refresh") == "1":
                 return _save_answer(name, view(*args, **kw))
             if request.args.get("fast") != "1":
