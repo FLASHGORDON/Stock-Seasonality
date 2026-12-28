@@ -2299,7 +2299,7 @@ function answerHtml(x) {
   let body = "";
   if (a) {
     const by = new Map(a.sources.map((s) => [s.n, s]));
-    body = (x.question && !a.answered ? `<div class="sub">The stored news doesn't answer that${a.points.length ? ". The closest it has:" : "."}</div>` : !a.points.length ? `<div class="sub">Nothing worth reporting in the stored news.</div>` : "")
+    body = (x.question && !a.answered ? `<div class="sub">The stored news and filings don't answer that${a.points.length ? ". The closest it has:" : "."}</div>` : !a.points.length ? `<div class="sub">Nothing worth reporting in the stored news.</div>` : "")
       + (a.points.length ? `<ul>${a.points.map((p) => `<li>${esc(p.text)} <span class="cites">${p.sources.map((n) => by.get(n)).filter(Boolean).map((s) => srcLink(s, s.publisher || "source")).join(" · ")}</span></li>`).join("")}</ul>` : "");
   } else if (x.error) body = `<div class="sub">${esc(x.error)}</div>`;
   else body = `<div class="sub">${x.writing ? `Writing the ${x.question ? "answer" : "brief"}…` : d?.counts.waiting ? `Reading ${d.counts.waiting} new ${d.counts.waiting === 1 ? "story" : "stories"} first…` : "Fetching the latest…"}</div>`;

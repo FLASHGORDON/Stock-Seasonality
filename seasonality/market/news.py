@@ -13,6 +13,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+import pandas as pd
 import yfinance as yf
 
 from seasonality.market import currency as CCY
@@ -191,8 +192,9 @@ def spark(symbol: str) -> list[float]:
     return _cached(("spark", symbol), SPARK_TTL, compute)
 
 
-# Price chart ranges for the widget: (Yahoo period, bar interval, trading days kept, cache seconds).
+# Price chart ranges for the widget and the Today page: (Yahoo period, bar interval, trading days kept, cache seconds).
 CHART_RANGES = {
+    "1d": ("1d", "5m", 1, 30),
     "3d": ("5d", "15m", 3, 120),
     "1w": ("5d", "30m", None, 120),
     "1m": ("1mo", "60m", None, 300),
@@ -201,15 +203,33 @@ CHART_RANGES = {
 }
 
 
+def _session(meta: dict, closes) -> dict:
+    """For the 1-day chart: when that day's session opens and closes (early closes included), the close before it, and the latest price."""
+    last, periods = closes.index[-1], meta.get("tradingPeriods")
+    rows = [(r["start"], r["end"]) for _, r in periods.iterrows()] if hasattr(periods, "iterrows") else []
+    start, end = next(((a, b) for a, b in reversed(rows) if a <= last <= b), (closes.index[0], last))
+    price, at = meta.get("regularMarketPrice"), meta.get("regularMarketTime")
+    at = pd.Timestamp(at, unit="s", tz="UTC").tz_convert(last.tz) if isinstance(at, (int, float)) else None
+    if price is None or at is None or at < last:
+        price, at = float(closes.iloc[-1]), last
+    return {"open": start.isoformat(), "close": end.isoformat(), "previous": meta.get("previousClose"), "price": price, "at": min(at, end).isoformat(),
+            "timezone": meta.get("exchangeTimezoneName")}
+
+
 def chart(symbol: str, rng: str = "1m") -> dict:
     """Closes for the widget's chart: {"range", "interval", "intraday", "points": [[ISO time, close], ...]}.
-    Intraday bars are regular-session only; the 3-day range keeps the last three trading days of a 5-day pull."""
+    Intraday bars are regular-session only; the 3-day range keeps the last three trading days of a 5-day pull.
+    The 1-day range is the latest session, and adds what _session says of it."""
     period, interval, days, ttl = CHART_RANGES[rng]
 
     def compute():
         try:
-            closes = yf.Ticker(symbol).history(period=period, interval=interval, auto_adjust=True,
-                                               prepost=False)["Close"].dropna()
+            ticker = yf.Ticker(symbol)
+            closes, before = ticker.history(period=period, interval=interval, auto_adjust=True, prepost=False)["Close"].dropna(), None
+            if rng == "1d" and closes.empty:        # today's session hasn't begun: the one before
+                closes = ticker.history(period="5d", interval=interval, auto_adjust=True, prepost=False)["Close"].dropna()
+                earlier = closes[closes.index.date < closes.index[-1].date()] if len(closes) else closes
+                before = float(earlier.iloc[-1]) if len(earlier) else None      # Yahoo's previous close is now this session's own
         except Exception as e:
             log.warning("Chart %s %s failed: %s", symbol, rng, e)
             return {"symbol": symbol, "range": rng, "interval": interval, "intraday": not interval.endswith("d"), "points": [], "currency": CCY.of(symbol)}
@@ -218,7 +238,11 @@ def chart(symbol: str, rng: str = "1m") -> dict:
             closes = closes[[d in keep for d in closes.index.date]]
         intraday = not interval.endswith("d")
         pts = [[(t.isoformat() if intraday else t.date().isoformat()), round(float(v), 4)] for t, v in closes.items()]
-        return {"symbol": symbol, "range": rng, "interval": interval, "intraday": intraday, "points": pts, "currency": CCY.of(symbol)}
+        out = {"symbol": symbol, "range": rng, "interval": interval, "intraday": intraday, "points": pts, "currency": CCY.of(symbol)}
+        if rng == "1d" and pts:
+            out.update(_session(ticker.history_metadata or {}, closes))
+            out["previous"] = before or out["previous"]
+        return out
     return _cached(("chart", symbol, rng), ttl, compute)
 
 

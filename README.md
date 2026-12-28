@@ -73,7 +73,7 @@ Keys are optional and go in the dashboard's **⚙ Settings**:
 |---|---|
 | [Dashboard](docs/dashboard.md) | analyze a stock (bullish or bearish plan), scan groups, the browser dashboard on your network |
 | [Stock picks and paper trading](docs/picks-and-trading.md) | Buy strength and Buy the dip rankings, SEC fundamentals, search, Trading 212 Practice orders and order limits |
-| [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F; news read by a local model, with answers and sources; 8-K filings; what brokers are saying |
+| [Investors and news](docs/investors-and-news.md) | copy a fund from its 13F; news read by a local model and a year of SEC filings, with answers and sources; what brokers are saying |
 | [UK stocks](docs/uk-stocks.md) | London-listed companies: prices in pence, a UK ranking and UK news |
 | [Hot stocks and Overnight](docs/hot-stocks-and-overnight.md) | where today's volume is going, and the one-night leveraged ETF strategy |
 | [Ideas: the background analyst](docs/ideas.md) | keeps screening the market and presents a case when it finds an opportunity |

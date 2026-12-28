@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS facts_by_point ON answer_facts (point_id);
 
 def prompt_version() -> str:
     """Changes when the wording or limits of the answer prompt do, so before and after can be compared."""
-    parts = [A.SYSTEM, A.BRIEF, A.ANSWER, A.SCHEMA, A.MAX_ITEMS, A.MAX_FILINGS, A.DAYS, A.STOCK_DAYS]
+    parts = [A.SYSTEM, A.BRIEF, A.FILINGS_BRIEF, A.ANSWER, A.SCHEMA, A.MAX_ITEMS, A.MAX_FILINGS, A.DAYS, A.STOCK_DAYS]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:6]
 
 

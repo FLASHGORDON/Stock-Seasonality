@@ -84,7 +84,7 @@ def season(symbol: str, today: date | None = None) -> dict | None:
         paths = {}
     recent = p.iloc[-hs[-1] * HISTORY - 1:]
     stats = A.month_stats(A.monthly_returns(p))
-    return {"symbol": symbol, "date": today, "horizons": hs, "every_day": hs[0] == 30,
+    return {"symbol": symbol, "currency": CCY.of(symbol), "date": today, "horizons": hs, "every_day": hs[0] == 30,
             "recent": {"dates": recent.index, "values": recent.values},
             "years": list(paths), "paths": [np.round(v, 2) for v in paths.values()],
             "base_up_pct": [float((p.shift(-h) / p - 1).dropna().gt(0).mean() * 100) for h in hs] if paths else [],

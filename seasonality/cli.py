@@ -269,6 +269,41 @@ def cmd_paper_check() -> int:
     return 0 if ok else 1
 
 
+def cmd_filings(symbols: list[str]) -> int:
+    """The last year of SEC filings for these stocks (or everything you follow), into cache/filings.db."""
+    from seasonality.filings import runner
+    from seasonality.sec import edgar as SD
+    if not SD.contact():
+        print(SD.NO_CONTACT)
+        return 1
+    lib = runner.Library()
+    start, done = time.time(), 0
+    try:
+        for s in symbols:
+            if not (got := lib.want(s))["status"] == "ok":
+                print(f"  {got['note']}")
+        wanted = symbols or lib.following()
+        print(f"Asking SEC what {len(wanted)} {'stock has' if len(wanted) == 1 else 'stocks have'} filed in the last year...")
+        lib.update(wanted)
+        n = lib.store.counts()
+        todo = n["waiting"] + n["later"]
+        print(f"{n['stored']} filings stored, {todo} to read. Ctrl+C stops; the rest are kept for next time.")
+        while f := lib.read_next():
+            done += 1
+            if done % 25 == 0 or done == todo:
+                left = max(0, todo - done)
+                print(f"\r  {done} read, {left} left, about {left * (time.time() - start) / done / 60:.0f} min   (last: {f['form']} filed {f['filed']})      ", end="", flush=True)
+    except KeyboardInterrupt:
+        print("\nStopped. Run it again, or leave the dashboard running, to read the rest.")
+        return 130
+    except runner.Offline as e:
+        print(f"\n{e}\nWhat was read is saved. Try again in a few minutes.")
+        return 1
+    n = lib.store.counts()
+    print(f"\nDone: {n['stored']} filings stored in {lib.store.path}" + (f", {n['unread']} without readable text" if n["unread"] else ""))
+    return 0
+
+
 def cmd_news(per_stock: int, read: bool = True) -> int:
     """The last 7 days of news for the Today page's stocks (Markets and Your stocks), into the news desk's store."""
     from seasonality.newsdesk import llm, runner
@@ -404,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
     n.add_argument("--per-stock", type=int, default=14, choices=range(1, 101), metavar="1-100",
                    help="stories the model reads per stock, spread over the week (default 14)")
     n.add_argument("--no-read", action="store_true", help="only download; the dashboard reads them while it runs")
+    fi = sub.add_parser("filings", help="read the last year of SEC filings for your stocks into the database the News page answers from")
+    fi.add_argument("tickers", nargs="*", metavar="TICKER", help="only these (default: your stocks and those searched lately)")
     w = sub.add_parser("serve", help="start the browser dashboard")
     w.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable on your local network (default); "
                                                        "127.0.0.1 = this computer only")
@@ -430,6 +467,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_paper_check()
     if args.cmd == "news":
         return cmd_news(args.per_stock, not args.no_read)
+    if args.cmd == "filings":
+        return cmd_filings([x.upper() for x in args.tickers])
     if args.cmd == "universe":
         return cmd_universe()
     if args.cmd == "serve":

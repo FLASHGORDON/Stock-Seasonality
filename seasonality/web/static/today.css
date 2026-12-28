@@ -59,7 +59,7 @@
 
 /* ---- The chosen market ---- */
 .main { display: flex; flex-direction: column; padding: 20px 24px 18px; }
-.main-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; min-height: 58px; }
+.main-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 18px; }
 .main-head h1 { margin: 0; font-size: 26px; font-weight: 680; line-height: 1.2; letter-spacing: -0.022em; }
 .big { display: flex; align-items: baseline; gap: 12px; white-space: nowrap; }
 .big b { font-size: 34px; font-weight: 600; line-height: 1.05; letter-spacing: -0.03em; }
@@ -72,6 +72,10 @@
 #read b { color: var(--ink); }
 .plot-box { position: relative; flex: 1; min-height: 300px; }
 .plot-box p { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
+/* The price now, on 1D and 1W while the market trades: it breathes, so you can see that it's being kept up to date */
+#pulse { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 22%, transparent); pointer-events: none; animation: pulse 0.9s ease-in-out infinite alternate; }
+#pulse[hidden] { display: none; }
+@keyframes pulse { from { transform: scale(0.75); } to { transform: scale(1.6); } }
 .wait .plot-box::before { content: ""; position: absolute; inset: 0; border-radius: 12px; background: var(--chip); animation: breathe 1.4s ease-in-out infinite alternate; }
 #year-bars:empty { display: none; }
 #year-bars { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -108,6 +112,15 @@
 #verdict small { font-weight: 400; color: var(--muted); }
 #verdict .main-btn { margin: auto 0 10px; background: var(--accent); color: var(--on-accent); }
 
+/* The latest quarter's figures, under the odds */
+#verdict > .quarter { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.quarter h2 span { font-weight: 500; letter-spacing: 0; text-transform: none; }
+.quarter .quiet { margin-top: 6px; }
+#verdict .quarter h2 { font-size: 13px; }
+#verdict .quarter dl { margin: 6px 0 0; font-size: 15.5px; }
+#verdict .quarter small { font-size: 13px; }
+#verdict .quarter dl div:first-child { border-top: 0; }
+
 /* ---- Calendar ---- */
 .cal { margin-top: 8px; }
 .cal th.now { color: var(--ink); }
@@ -136,7 +149,7 @@
 .bone { height: 30px; margin: 8px 10px; border-radius: 8px; background: var(--chip); animation: breathe 1.4s ease-in-out infinite alternate; }
 .bone.tall { height: 120px; margin: 12px 0; }
 @keyframes breathe { to { opacity: 0.4; } }
-@media (prefers-reduced-motion: reduce) { .bone, .wait .plot-box::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #pulse, .bone, .wait .plot-box::before { animation: none; } }
 
 @media (max-width: 1320px) {
   .cal.heatmap { border-spacing: 2px; }
@@ -155,6 +168,7 @@
   #verdict > dl { grid-column: 2; grid-row: 1 / span 5; margin: 0; }
   #verdict > dl + h2, #verdict > .odds { grid-column: 1 / -1; }
   #verdict > dl + h2 { margin-top: 20px; }
+  #verdict > .quarter { grid-column: 1 / -1; }
   .side { align-self: start; }
   .lists { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lists > :last-child { grid-column: 1 / -1; }
@@ -167,7 +181,6 @@
   .lists { grid-template-columns: minmax(0, 1fr); }
   #verdict { display: flex; align-items: stretch; }
   #verdict > dl { margin: 18px 0; }
-  .main-head { flex-wrap: wrap; gap: 6px; }
   .big b { font-size: 28px; }
   .plot-top { flex-wrap: wrap; gap: 8px; }
   #read { text-align: left; min-height: 38px; }
@@ -177,8 +190,9 @@
 
 /* Both rows of cards on one screen: the first takes what the second leaves. On a very tall window there's room for all of it anyway. */
 @media (min-width: 1181px) and (max-height: 1260px) {
-  .glassy { --second: 380px; }
-  .glassy > .side, .glassy > .main { height: clamp(380px, 100vh - var(--second) - 102px, 780px); min-height: 0; }
+  .glassy { --second: 380px; --least: 380px; }
+  .glassy:has(.quarter) { --least: 480px; }       /* a company has its figures there too */
+  .glassy > .side, .glassy > .main { height: clamp(var(--least), 100vh - var(--second) - 102px, 780px); min-height: 0; }
   .cal-box, #today-tree { height: var(--second); min-height: 0; }
 
   .side { padding: 10px 10px 6px; }
@@ -188,8 +202,6 @@
   .side-foot { padding: 5px 10px 0; font-size: 11.5px; }
 
   .main { padding: 12px 20px; }
-  .main-head { min-height: 0; align-items: center; }
-  .main-head > div:first-child { display: flex; align-items: baseline; gap: 12px; }
   .main-head h1 { font-size: 21px; }
   .big b { font-size: 25px; }
   .main-body { grid-template-columns: minmax(0, 1fr) clamp(380px, 38%, 470px); gap: 22px; margin-top: 8px; padding-top: 10px; min-height: 0; }
@@ -212,6 +224,10 @@
   #verdict > .odds div { padding: 3px 0; }
   #verdict > .main-btn { grid-row: 6; align-self: end; margin: 8px 0 6px; padding: 7px 16px; }
   #verdict > .main-btn + .quiet { grid-row: 7; font-size: 11.5px; }
+  #verdict > .quarter { grid-column: 1 / -1; grid-row: 8; margin-top: 4px; padding-top: 8px; }
+  #verdict .quarter dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; margin-top: 6px; font-size: 13.5px; }
+  #verdict .quarter dl div { display: block; padding: 0; border: 0; line-height: 1.3; }
+  #verdict .quarter dd { font-size: 18px; white-space: nowrap; }
   .score { margin-top: 6px !important; font-size: 16px; }
   .score b { font-size: 44px; }
   .say { margin-top: 4px !important; font-size: 13.5px; }
@@ -224,6 +240,8 @@
   .cal.heatmap td, .cal.heatmap .own td { height: 23px; }
 }
 @media (min-width: 1181px) and (max-width: 1320px) and (max-height: 1260px) {
+  .glassy:has(.quarter) { --least: 510px; }
+  .plot-top .seg button { padding: 4px 9px; }
   .main-body { grid-template-columns: minmax(0, 1fr) 348px; gap: 16px; }
   #verdict { column-gap: 18px; padding-left: 16px; }
   .ends { font-size: 11.5px; }
@@ -231,7 +249,7 @@
 /* Wide enough: the list runs down beside both rows, at its full size, and the month table gives up the width. */
 @media (min-width: 1420px) and (max-height: 1260px) {
   .glassy { grid-template-columns: 290px minmax(0, 1fr) clamp(430px, 30%, 580px); }
-  .glassy > .side { grid-row: 1 / span 2; height: calc(clamp(380px, 100vh - var(--second) - 102px, 780px) + var(--second) + 12px); padding: 14px 10px 10px; }
+  .glassy > .side { grid-row: 1 / span 2; height: calc(clamp(var(--least), 100vh - var(--second) - 102px, 780px) + var(--second) + 12px); padding: 14px 10px 10px; }
   .glassy > .cal-box { grid-column: 2; }
   .side-top { margin-bottom: 8px; }
   .m-row { padding: 4px 10px; font-size: inherit; line-height: 1.35; }

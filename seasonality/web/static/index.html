@@ -32,8 +32,8 @@
         <div class="main-head" id="main-head"></div>
         <div class="main-body">
           <div class="plot">
-            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="How far back"><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button><button type="button" data-span="3">1Y</button><button type="button" data-span="4">2Y</button><button type="button" data-span="5">4Y</button></div><p id="read"></p></div>
-            <div class="plot-box"><canvas id="chart" role="img" aria-label="Price up to today, then the range past years covered from this date"></canvas><p id="chart-msg"></p></div>
+            <div class="plot-top"><div class="seg" id="spans" role="group" aria-label="How far back"><button type="button" data-near="1d">1D</button><button type="button" data-near="1w">1W</button><button type="button" data-span="0">1M</button><button type="button" data-span="1">3M</button><button type="button" data-span="2">6M</button><button type="button" data-span="3">1Y</button><button type="button" data-span="4">2Y</button><button type="button" data-span="5">4Y</button></div><p id="read"></p></div>
+            <div class="plot-box"><canvas id="chart" role="img" aria-label="Price up to today, then the range past years covered from this date"></canvas><i id="pulse" aria-hidden="true" hidden></i><p id="chart-msg"></p></div>
             <div id="year-bars"></div>
           </div>
           <aside id="verdict"></aside>
@@ -216,15 +216,15 @@
     <section id="news-mode" hidden>
       <form id="news-form" class="card form-card" autocomplete="off">
         <div class="field grow">
-          <label for="news-q">Ask the news, or name a stock</label>
-          <input id="news-q" placeholder="NVDA, gold, or a question: why is Nvidia falling?" maxlength="500" required>
+          <label for="news-q">Ask the filings and the news, or name a stock</label>
+          <input id="news-q" placeholder="NVDA, gold, or a question: how much debt does Nvidia have?" maxlength="500" required>
         </div>
         <button class="primary" type="submit">Search</button>
         <div id="news-quick" class="quick"></div>
       </form>
       <div id="news-out"></div>
       <div id="news-split">
-        <aside class="card latest" id="news-company" aria-label="Latest news"></aside>
+        <aside class="card latest" id="news-company" aria-label="Latest news and filings"></aside>
         <section class="card" id="news-tree" aria-label="News tree"></section>
       </div>
       <p class="hint" id="news-hint"></p>

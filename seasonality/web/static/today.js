@@ -12,12 +12,22 @@ const back = (i) => today.season.horizons[SPANS[i][0]] * SPANS[i][1];
 /** Is there more to see at this length than at the one before it? A young stock has nothing for the longer ones. */
 const reaches = (i) => !i || !today.season || !!today.season.error || today.season.recent.values.length - 1 > back(i - 1);
 /** The length on screen: the one chosen, or the longest this stock has. */
-const spanNow = () => { let i = today.span; while (!reaches(i)) i--; return i; };
+const spanNow = () => { let i = today.near ? 0 : today.span; while (!reaches(i)) i--; return i; };
+// 1D and 1W ("near") show the price alone, from intraday bars; the facts beside them then look a month ahead.
+const NEAR = { "1d": 30_000, "1w": 120_000 };       // how often each is asked for again
 const ahead = () => SPANS[spanNow()][0];
-const today = { sym: load("heroSym", "^GSPC"), span: Math.min(5, Number(load("heroSpan", "1")) || 0), list: "board", edit: false, dir: "up", year: null, board: null, seen: {}, outlooks: {}, season: null, sectors: null, hot: null, line: null, timer: null, started: false, run: 0 };
+const today = { sym: load("heroSym", "^GSPC"), near: NEAR[load("heroSpan", "1")] ? load("heroSpan", "1") : null, close: null, tick: null, ticks: {}, beat: null, filed: null, span: NEAR[load("heroSpan", "1")] ? 1 : Math.min(5, Number(load("heroSpan", "1")) || 0), list: "board", edit: false, dir: "up", year: null, board: null, seen: {}, outlooks: {}, season: null, sectors: null, hot: null, line: null, timer: null, started: false, run: 0 };
 try { Object.assign(today.seen, JSON.parse(load("heroSeen", "{}"))); } catch { /* old or damaged: names fill in again */ }
 
-const quoteOf = (sym) => [...(today.board?.board || []), ...(today.board?.mine || [])].find((x) => x.symbol === sym) || today.seen[sym];
+const quoteOf = (sym) => fresh([...(today.board?.board || []), ...(today.board?.mine || [])].find((x) => x.symbol === sym) || today.seen[sym]);
+/** A quote with the stream's price in it, while there is one: the board's own is up to a minute old. */
+function fresh(q) {
+  const t = q && isNum(q.price) && tickOf(q.symbol);
+  if (!t || !alike(t.price, q.price)) return q;
+  return { ...q, price: t.price, change_pct: isNum(q.change_pct) ? (t.price / (q.price / (1 + q.change_pct / 100)) - 1) * 100 : q.change_pct };
+}
+const tickOf = (sym) => { const t = today.ticks[sym]; return t && Date.now() - t.seen < 90_000 ? t : null; };
+const alike = (a, b) => a / b < 2 && b / a < 2;        // the same money: not pounds against pence
 const nameOf = (sym) => quoteOf(sym)?.name || { "^GSPC": "S&P 500" }[sym] || sym;
 const theName = (sym) => (/^\^(GSPC|IXIC|DJI|FTSE|GDAXI|VIX)$/.test(sym) ? `the ${nameOf(sym)}` : nameOf(sym));
 const quotePrice = (q, v = q?.price) => (!isNum(v) ? "–" : /=X$/.test(q?.symbol || "") ? v.toFixed(4)
@@ -32,7 +42,7 @@ const up = (a, b) => a - b;
 function renderList() {
   if (!today.board) return;
   $$("#lists button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.list === today.list));
-  const mine = today.list === "mine", rows = mine ? mineRows() : today.board.board, box = $("#markets"), was = box.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
+  const mine = today.list === "mine", rows = (mine ? mineRows() : today.board.board).map(fresh), box = $("#markets"), was = box.contains(document.activeElement) ? { ...document.activeElement.dataset } : null;
   $("#edit-mine").setAttribute("aria-pressed", mine && today.edit);
   $("#add-mine").hidden = !mine;
   if (mine && today.edit && rows.length) {
@@ -177,22 +187,145 @@ const paint = {
       }
     }
     const on = c.getActiveElements()[0];
-    if (on) { const px = x.getPixelForValue(on.index); ctx.strokeStyle = css("--dash"); ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke(); }
+    if (c.$price) {                              // the price now, at the end of the line and named in the margin
+      const { x: px, y: py } = c.getDatasetMeta(0).data.at(-1), [price, change] = c.$price, y0 = Math.min(Math.max(py, a.top + 8), a.bottom - 14);
+      ctx.strokeStyle = css("--line-2"); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a.right + 6, py); ctx.stroke();
+      ctx.fillStyle = css("--ink");
+      if (c.$live) Object.assign($("#pulse").style, { left: `${px}px`, top: `${py}px` });       // the page's own dot, which can move without redrawing the chart
+      else { ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill(); }
+      ctx.textBaseline = "middle"; ctx.font = `650 14px ${font}`; ctx.fillText(price, a.right + 12, y0 - 1);
+      ctx.fillStyle = css(change >= 0 ? "--pos-text" : "--neg-text"); ctx.font = `600 11.5px ${font}`; ctx.fillText(pct(change, true, 2), a.right + 12, y0 + 15);
+    }
+    if (on) { const px = on.element.x; ctx.strokeStyle = css("--dash"); ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke(); }
     ctx.restore();
   },
 };
+const lineFade = (color) => ({ chart: c }) => { if (!c.chartArea) return "transparent"; const g = c.ctx.createLinearGradient(0, c.chartArea.top, 0, c.chartArea.bottom); g.addColorStop(0, `${color}59`); g.addColorStop(1, `${color}00`); return g; };
+/** What the near chart draws: its bars, ending at the newest price there is, the stream's or the chart's own. */
+function nearLine(d) {
+  const pts = d.points.map(([t, v]) => ({ x: Date.parse(t), y: v })), end = pts.at(-1), t = tickOf(d.symbol);
+  if (d.range === "1d") {
+    if (t && alike(t.price, d.price) && t.at > Date.parse(d.at) && t.at <= Date.parse(d.close)) Object.assign(d, { price: t.price, at: new Date(t.at).toISOString() });
+    const x = Date.parse(d.at);
+    if (x > end.x) pts.push({ x, y: d.price }); else end.y = d.price;
+  } else if (t && alike(t.price, end.y) && t.at > end.x) end.y = t.price;
+  const last = pts.at(-1).y, base = (d.range === "1d" && d.previous) || pts[0].y;
+  return { pts, last, base, color: css(last >= base ? "--pos" : "--neg") };
+}
+/** 1D: the latest session, from its open to its close, with the price now. 1W: the last five sessions, end to end. */
+function drawNear() {
+  const d = nearData(), day = today.near === "1d";
+  readChart(null);
+  if (!d?.points?.length || $("#today-mode").hidden) return;
+  const { pts, last, base, color } = nearLine(d), small = $("#chart").parentElement.clientWidth < 520;
+  const zone = d.timezone || undefined, dayOf = (k) => d.points[k][0].slice(0, 10), start = Date.parse(d.open), end = Date.parse(d.close);
+  const x = day ? { type: "linear", min: start, max: end, afterBuildTicks: (s) => { s.ticks = sessionTicks(start, end, small ? 4 : 7).map((value) => ({ value })); }, ticks: { autoSkip: false, callback: (v) => clockTime(v, zone) } }
+    : { ticks: { autoSkip: false, callback: (_, k) => (k && dayOf(k) === dayOf(k - 1) ? null : `${fmtDate(dayOf(k), { weekday: "short" })} ${Number(dayOf(k).slice(8))}`) } };
+  const c = today.line = new Chart($("#chart"), {
+    type: "line", plugins: [paint],
+    data: { labels: day ? undefined : pts.map((p) => p.x), datasets: [{ data: day ? pts : pts.map((p) => p.y), borderColor: color, borderWidth: 2, fill: "start", backgroundColor: lineFade(color), pointRadius: 0, pointHoverRadius: 0, borderJoinStyle: "round" }] },
+    options: {
+      layout: { padding: { right: 88 } }, interaction: { mode: "index", intersect: false },
+      scales: { x: { ...x, grid: { display: false }, border: { display: false }, ticks: { ...x.ticks, color: css("--muted"), maxRotation: 0, align: day ? "center" : "start" } },
+        y: { suggestedMin: base, suggestedMax: base, grid: { color: css("--line") }, border: { display: false }, ticks: { color: css("--muted"), maxTicksLimit: 6, callback: axisPrice } } },
+      plugins: { legend: { display: false }, tooltip: { enabled: false, external: ({ tooltip: t }) => readChart(t.opacity ? t.dataPoints?.[0]?.dataIndex : null) } },
+    },
+  });
+  Object.assign(c, { $now: 0, $last: base, $price: [quotePrice(quoteNow(), last), (last / base - 1) * 100], $near: { pts, base, zone, day }, $live: isLive(d) });
+  $("#pulse").hidden = !c.$live;
+  c.update();
+  readChart(null);
+}
+/** Is this near chart's market trading now, and are its prices still coming? The board only knows US and London hours. */
+function isLive(d) {
+  const old = (t) => Date.now() - Date.parse(t);
+  if (d.range === "1d") return Date.now() < Date.parse(d.close) && old(d.at) < 20 * 60e3;
+  return old(d.points.at(-1)[0]) < 60 * 60e3 && (!!quoteOf(d.symbol)?.live || /=[XF]$|-USD$/.test(d.symbol));
+}
+/** Prices as they trade, every second while the page is in view. What the stream doesn't carry keeps the prices polled above. */
+async function loadTicks() {
+  clearTimeout(today.beat);
+  if (document.hidden || $("#today-mode").hidden) return;
+  const syms = [...new Set([today.sym, ...$$("#markets .m-row[data-sym]").map((b) => b.dataset.sym)])].slice(0, 60);
+  let wait = 1000;
+  try {
+    const got = await api(`/api/ticks?symbols=${syms.map(encodeURIComponent).join(",")}`), news = [];
+    for (const [sym, t] of Object.entries(got)) {
+      const was = today.ticks[sym];
+      if (was && t.at <= was.at) continue;
+      today.ticks[sym] = { ...t, seen: Date.now() };
+      news.push(sym);
+    }
+    news.forEach(tickRow);
+    if (news.includes(today.sym)) { tickChart(); renderPrice(); }
+  } catch { wait = 10_000; }      // the server is away; the page still has its other prices
+  clearTimeout(today.beat);
+  today.beat = setTimeout(loadTicks, wait);
+}
+/** In place: a row redrawn every second would lose the click that's on its way. */
+function tickRow(sym) {
+  const row = $(`#markets .m-row[data-sym="${CSS.escape(sym)}"]`), q = quoteOf(sym);
+  if (!row || !q) return;
+  const [price, change] = $$(".n", row);
+  price.textContent = quotePrice(q);
+  change.innerHTML = move(q.change_pct);
+  $(".dir", row).outerHTML = dir(q.change_pct);
+}
+function tickChart() {
+  const c = today.line, d = nearData();
+  if (!c?.$near || !d) return;
+  const { pts, last, base, color } = nearLine(d), set = c.data.datasets[0];
+  set.data = c.$near.day ? pts : pts.map((p) => p.y);
+  if (!c.$near.day) c.data.labels = pts.map((p) => p.x);
+  Object.assign(set, { borderColor: color, backgroundColor: lineFade(color) });
+  c.$price = [quotePrice(quoteNow(), last), (last / base - 1) * 100];
+  c.$near.pts = pts;
+  c.$live = isLive(d);
+  const dot = $("#pulse");
+  dot.hidden = !c.$live;
+  c.update("none");
+  if (!c.$live || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  dot.style.animation = "none";       // one beat for each new price, instead of a steady one
+  dot.animate([{ transform: "scale(0.8)" }, { transform: "scale(1.7)", offset: 0.35 }, { transform: "scale(0.8)" }], { duration: 850, easing: "ease-in-out" });
+  clearTimeout(today.steady);
+  today.steady = setTimeout(() => { dot.style.animation = ""; }, 5000);
+}
+const nearData = () => (today.close && today.close.sym === today.sym && today.close.rng === today.near ? today.close.data : null);
+/** The chosen one's quote, with its currency even when it isn't on either list. */
+const quoteNow = () => { const q = quoteOf(today.sym) || { symbol: today.sym }; return { ...q, currency: q.currency ?? nearData()?.currency ?? today.season?.currency ?? (today.sym.startsWith("^") ? "" : undefined) }; };
+const clockTime = (ms, timeZone, more = {}) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone, ...more });
+/** The open, the close, and whole hours between them, no closer than fits. */
+function sessionTicks(start, end, most) {
+  const hour = 3600e3, step = [1, 2, 3, 4, 6].find((h) => (end - start) / hour / h <= most) || 8, out = [start];
+  for (let t = Math.ceil(start / hour) * hour; t < end; t += step * hour) if (t - start > step * hour * 0.6 && end - t > step * hour * 0.6) out.push(t);
+  return [...out, end];
+}
+/** Ask for the near chart now, and again while it's on screen. */
+async function loadNear() {
+  clearTimeout(today.tick);
+  const { near: rng, sym } = today;
+  if (!rng || document.hidden || $("#today-mode").hidden) return;
+  let data;
+  try { data = await api(`/api/chart/${encodeURIComponent(sym)}?range=${rng}`); } catch (e) { data = { error: e.message }; }
+  if (today.near !== rng || today.sym !== sym) return;
+  if (data.points?.length || !nearData()?.points?.length) { today.close = { sym, rng, data }; redraw(); }
+  else drawChart();      // a failed refresh keeps the last picture, and its dot stops once that is old
+  clearTimeout(today.tick);
+  today.tick = setTimeout(loadNear, NEAR[rng]);
+}
 function drawChart() {
   today.line?.destroy(); today.line = null;
+  $("#pulse").hidden = true;
+  if (today.near) return drawNear();
   const s = today.season;
   if (!s || s.error || $("#today-mode").hidden) return;
   const o = outlook(), far = back(spanNow()), dates = s.recent.dates.slice(-far - 1), real = s.recent.values.slice(-far - 1), now = real.length - 1, last = real[now];
   const labels = o ? [...dates, ...nextDates(dates[now], o.h, s.every_day)] : dates, lead = Array(now).fill(null), next = (p) => [...lead, ...p.map((v) => last * (1 + v / 100))];
   const color = css(last >= real[0] ? "--pos" : "--neg"), blue = css("--accent"), clear = "transparent", year = o && today.year !== null ? s.years.indexOf(today.year) : -1, small = $("#chart").parentElement.clientWidth < 520;
-  const fade = ({ chart: c }) => { if (!c.chartArea) return clear; const g = c.ctx.createLinearGradient(0, c.chartArea.top, 0, c.chartArea.bottom); g.addColorStop(0, `${color}59`); g.addColorStop(1, `${color}00`); return g; };
   const c = today.line = new Chart($("#chart"), {
     type: "line", plugins: [paint],
     data: { labels, datasets: [
-      { data: real, borderColor: color, borderWidth: 2, fill: "start", backgroundColor: fade },
+      { data: real, borderColor: color, borderWidth: 2, fill: "start", backgroundColor: lineFade(color) },
       ...(o ? [{ data: next(o.p90), borderColor: clear, fill: "+1", backgroundColor: `${blue}1f` }, { data: next(o.p10), borderColor: clear },
         { data: next(o.p75), borderColor: clear, fill: "+1", backgroundColor: `${blue}38` }, { data: next(o.p25), borderColor: clear },
         { data: next(o.p50), borderColor: blue, borderWidth: 2.5 }] : []),
@@ -212,7 +345,13 @@ function drawChart() {
 }
 /** The line above the chart: what's under the pointer, or how to read the picture when nothing is. */
 function readChart(i) {
-  const r = today.line?.$read, el = $("#read"), q = quoteOf(today.sym) || { symbol: today.sym, currency: today.sym.startsWith("^") ? "" : undefined };
+  const r = today.line?.$read, el = $("#read"), q = quoteNow(), n = today.line?.$near;
+  if (n) {
+    const p = n.pts[i], zone = clockTime(n.pts[0].x, n.zone, { timeZoneName: "short" }).split(" ").at(-1);
+    el.innerHTML = p ? `<b>${quotePrice(q, p.y)}</b> ${move((p.y / n.base - 1) * 100)} · ${n.day ? "" : `${new Date(p.x).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })}, `}${clockTime(p.x, n.zone)}`
+      : n.day ? `Dashed: last close ${quotePrice(q, n.base)} · ${esc(zone)}` : "The last five sessions";
+    return;
+  }
   if (!r) return void (el.textContent = "");
   const day = (k) => fmtDate(r.labels[k], { month: "short", day: "numeric", year: "numeric" });
   if (!isNum(i)) el.innerHTML = r.year >= 0 ? `<b>${today.year}</b> ended ${move(r.o.ends[r.year], 1)}` : r.o ? `Blue: the next ${AHEAD[ahead()].replace(/^1 /, "")} in past years` : `Too new to have past years`;
@@ -222,23 +361,43 @@ function readChart(i) {
     el.innerHTML = `${r.year >= 0 ? today.year : "Middle"} <b>${quotePrice(q, r.last * (1 + v / 100))}</b> ${move(v, 1)} · higher in ${r.o.steps[k].filter((x) => x > 0).length} of ${r.o.n} years · ${day(i)}`;
   }
 }
+/** The company's latest quarter, from its SEC filings. Nothing for an index, a currency, a commodity or a coin. */
+function quarterHtml() {
+  const f = today.filed;
+  if (!f || f.symbol !== today.sym || /[\^=]|-USD$/.test(today.sym)) return "";
+  if (f.status !== "ok" || !f.period_end) return `<div class="quarter"><h2>Latest quarter</h2><p class="quiet">${esc(f.status === "ok" ? "SEC has no quarterly figures for this company in a form the app reads." : f.note || "")}${f.status === "no_contact" ? ` <a href="/settings">Open Settings</a>` : ""}</p></div>`;
+  const row = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`, om = f.operating_margin, was = f.operating_margin_year_ago, sane = isNum(om) && Math.abs(om) <= 100;      // beyond that the profit isn't from sales
+  const pts = sane && isNum(was) && Math.abs(was) <= 100 ? ` <small>(${om - was > 0 ? "+" : ""}${(om - was).toFixed(1)} pts)</small>` : "";
+  return `<div class="quarter" title="${esc(f.source)}. A just-filed report can take a day to show."><h2>Latest quarter <span>to ${fmtDate(f.period_end, { month: "short", day: "numeric", year: "numeric" })}${f.derived ? " (derived)" : ""}</span></h2>
+    <dl>${row("Revenue vs a year ago", move(f.revenue_yoy, 1))}${row("EPS vs a year ago", move(f.eps_yoy, 1))}${row("Operating margin", sane ? `${pct(om, false)}${pts}` : "–")}${row("Diluted EPS", isNum(f.eps) ? f.eps.toFixed(2) : "–")}</dl></div>`;
+}
+/** The price beside the name, and whether it's live. */
+function renderPrice() {
+  const s = today.season, q = quoteOf(today.sym), box = $("#main-head .big");
+  if (!box) return;
+  const last = s && !s.error ? s.recent.values[s.recent.values.length - 1] : null, near = nearData(), now = today.near === "1d" && isNum(near?.price) ? near : null;      // on 1D the chart's price is the newer one
+  const price = now ? now.price : isNum(q?.price) ? q.price : last, change = now?.previous ? (now.price / now.previous - 1) * 100 : q?.change_pct;
+  box.innerHTML = `<b>${quotePrice(quoteNow(), price)}</b>${isNum(change) ? `<span>${dir(change)}${move(change)}</span>` : ""}`;
+  $("#main-head p").textContent = q?.live || (now && isLive(now)) || tickOf(today.sym) ? "Live" : q?.as_of ? `Closed ${fmtDate(q.as_of, { weekday: "short", month: "short", day: "numeric" })}` : /^[A-Z.]+$/.test(today.sym) ? today.sym : "";
+}
 function renderMain() {
   const s = today.season, o = outlook(), q = quoteOf(today.sym);
   $$("#spans button").forEach((b) => {
+    if (b.dataset.near) return b.setAttribute("aria-pressed", b.dataset.near === today.near);
     const i = Number(b.dataset.span);
-    b.setAttribute("aria-pressed", i === spanNow());
+    b.setAttribute("aria-pressed", !today.near && i === spanNow());
     b.disabled = !reaches(i);
     b.title = b.disabled ? `Prices for ${nameOf(today.sym)} only go back to ${fmtDate(s.recent.dates[0], { month: "short", year: "numeric" })}` : "";
   });
-  const last = s && !s.error ? s.recent.values[s.recent.values.length - 1] : null, price = isNum(q?.price) ? q.price : last;
-  $("#main-head").innerHTML = `<div><h1>${esc(nameOf(today.sym))}</h1><p class="quiet">${q?.live ? "Live" : q?.as_of ? `Closed ${fmtDate(q.as_of, { weekday: "short", month: "short", day: "numeric" })}` : /^[A-Z.]+$/.test(today.sym) ? esc(today.sym) : "&nbsp;"}</p></div>
-    <div class="big"><b>${quotePrice(q || { symbol: today.sym }, price)}</b>${isNum(q?.change_pct) ? `<span>${dir(q.change_pct)}${move(q.change_pct)}</span>` : ""}</div>`;
-  $("#main").classList.toggle("wait", !s);
-  $("#chart-msg").textContent = s?.error || "";
+  $("#main-head").innerHTML = `<h1>${esc(nameOf(today.sym))}</h1><div class="big"></div><p class="quiet"></p>`;
+  renderPrice();
+  const near = nearData();
+  $("#main").classList.toggle("wait", today.near ? !near : !s);
+  $("#chart-msg").textContent = today.near ? near?.error || (near && !near.points.length ? "No prices for this just now." : "") : s?.error || "";
   const box = $("#verdict"), bars = $("#year-bars");
   if (!o) {
     bars.innerHTML = "";
-    box.innerHTML = !s ? `<div class="bone tall"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div>` : `<h2>Past years</h2>${none(s.error || "This one hasn't traded long enough to compare with past years.")}<button type="button" class="btn-g" data-analyze="${esc(today.sym)}">Full analysis</button>`;
+    box.innerHTML = !s ? `<div class="bone tall"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div>` : `<h2>Past years</h2>${none(s.error || "This one hasn't traded long enough to compare with past years.")}<button type="button" class="btn-g" data-analyze="${esc(today.sym)}">Full analysis</button>${quarterHtml()}`;
     return;
   }
   const share = (o.up / o.n) * 100, edge = share - o.base, date = new Date(`${s.date}T00:00:00`).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -252,7 +411,7 @@ function renderMain() {
     <h2>Years higher after</h2>
     <div class="odds">${AHEAD.map((label, i) => { const x = outlook(i); return `<div class="${i === ahead() ? "on" : ""}"><span>${label}</span><span class="track"><i style="width:${((x.up / x.n) * 100).toFixed(0)}%"></i></span><b>${x.up}/${x.n}</b></div>`; }).join("")}</div>
     <button type="button" class="btn-g main-btn" data-analyze="${esc(today.sym)}">Full analysis</button>
-    <p class="quiet">A small sample: context, not a forecast.</p>`;
+    <p class="quiet">A small sample: context, not a forecast.</p>${quarterHtml()}`;
   const top = Math.max(0.1, ...o.ends), low = Math.max(0.1, ...o.ends.map((v) => -v)), unit = 100 / (top + low);
   bars.innerHTML = `<h2>Each year, ${AHEAD[ahead()]} on</h2><div class="bars" style="--n:${o.n};--zero:${(top * unit).toFixed(1)}%">${s.years.map((y, i) => { const v = o.ends[i];
     return `<button type="button" data-year="${y}" aria-pressed="${y === today.year}" aria-label="${y}: ${pct(v)}" title="${y}: ${pct(v)}"><span><i class="${v > 0 ? "up" : "down"}" style="${v > 0 ? `bottom:${(low * unit).toFixed(1)}%` : `top:${(top * unit).toFixed(1)}%`};height:${Math.max(1.5, Math.abs(v) * unit).toFixed(1)}%"></i></span><small>${String(y).slice(2)}</small></button>`; }).join("")}</div>`;
@@ -296,11 +455,13 @@ function redraw() { renderMain(); drawChart(); }
 async function show(sym, name) {
   const run = ++today.run, still = () => run === today.run;
   if (name && !quoteOf(sym)) today.seen[sym] = { symbol: sym, name };
-  today.sym = sym; today.season = today.year = null;
+  today.sym = sym; today.season = today.year = today.filed = null;
   save("heroSym", sym);
   if (today.seen[sym]) save("heroSeen", JSON.stringify({ [sym]: { symbol: sym, name: today.seen[sym].name } }));
   renderList(); redraw();
   if (!$("#today-mode").hidden) newsTree((t) => t.show(sym));
+  loadNear(); loadTicks();
+  api(`/api/filings/${encodeURIComponent(sym)}`).then((f) => { if (still()) { today.filed = f; renderMain(); } }, () => { /* the page works without them */ });
   try { await fast(`/api/season?symbol=${encodeURIComponent(sym)}`, (s) => { today.season = s; redraw(); renderCalendar(); }, still); }
   catch (e) { if (still() && !today.season) { today.season = { error: e.message }; redraw(); renderCalendar(); } }
 }
@@ -333,7 +494,7 @@ async function startToday() {
 function showToday() {
   hostTree("today");                             // research.js: the news tree, for the chosen market
   if (!today.started) return startToday();
-  renderList(); redraw();
+  renderList(); redraw(); loadNear(); loadTicks();
   if (today.board && myPicks().some((t) => !today.board.mine.some((q) => q.symbol === t))) loadBoard();      // one was added on another page
 }
 
@@ -425,10 +586,12 @@ $("#today-mode").addEventListener("click", (e) => {
   if (d.newsym) return show(d.newsym);
   if (d.sym) { const beside = b.closest(".side"); show(d.sym, d.name); if (!beside) $("#main").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
   else if (d.list) { today.list = d.list; today.edit = false; shutAdd(); renderList(); $("#markets").scrollTop = 0; }
-  else if (d.span) { today.span = Number(d.span); save("heroSpan", d.span); redraw(); }
+  else if (d.near) { today.near = d.near; today.year = null; save("heroSpan", d.near); redraw(); loadNear(); }
+  else if (d.span) { today.near = null; today.span = Number(d.span); save("heroSpan", d.span); redraw(); }
   else if (d.dir) { today.dir = d.dir; renderMovers(); }
   else if (d.year) {
     today.year = today.year === Number(d.year) ? null : Number(d.year);
+    if (today.near) { today.near = null; today.span = 0; save("heroSpan", "0"); return redraw(); }      // a past year needs the chart that looks ahead
     $$("#year-bars button").forEach((x) => x.setAttribute("aria-pressed", Number(x.dataset.year) === today.year));
     drawChart();
   }
@@ -436,6 +599,6 @@ $("#today-mode").addEventListener("click", (e) => {
   else if (d.goto) { showMode(d.goto); window.scrollTo({ top: 0 }); }
 });
 window.addEventListener("themechange", () => { if (!$("#today-mode").hidden) drawChart(); });
-document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(today.timer); else loadBoard(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) clearTimeout(today.timer); else { loadBoard(); loadNear(); loadTicks(); } });
 loadBoard();
 if (!$("#today-mode").hidden) showToday();

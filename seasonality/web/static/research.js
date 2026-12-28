@@ -9,7 +9,7 @@ const newsState = { sym: null, name: null };
 window.onModeShown = (mode) => {
   if (mode === "investors" && !$("#inv-known").innerHTML) renderInvestorQuick();
   if (mode === "news" && !newsState.sym) renderNewsQuick();
-  if (mode === "news") { loadNewsletters(); newsMode().catch(() => {}); hostTree("news"); }
+  if (mode === "news") { loadNewsletters(); lateFilings(); newsMode().catch(() => {}); hostTree("news"); }
 };
 // The 3D tree (news-tree.js) brings three.js with it, so it's loaded the first time the News tab opens.
 // There's one, and it moves to the page being shown: small on Today, for the chosen market, or whole on News.
@@ -146,27 +146,27 @@ const DESK_WAIT = 90 * 1000;   // answer from what's been read by then
 // broker actions for one stock. deskOff says why; "" while the model is there.
 let deskOff = "";
 const HINT = {
-  desk: "A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and stock lists are set aside. It can misread a story, so open the source before acting on it.",
-  plain: "Yahoo Finance headlines, plus the company's SEC 8-K filings from the last 120 days when it files with the SEC (red flags such as restatements or delisting notices are marked). UK stocks also get BBC, City AM and This is Money stories.",
+  desk: "A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and stock lists are set aside. Filings answers come from the company's own SEC filings of the last year. The model can misread either, so open the source before acting on it.",
+  plain: "Yahoo Finance headlines, and the company's SEC filings of the last year when it files with the SEC (red flags such as restatements or delisting notices are marked). UK stocks also get BBC, City AM and This is Money stories.",
 };
 async function newsMode() {
   const s = await api("/api/newsdesk/status");
   deskOff = s.ok ? "" : s.note;
   $("#news-hint").textContent = s.ok ? HINT.desk : HINT.plain;
-  $('label[for="news-q"]').textContent = s.ok ? "Ask the news, or name a stock" : "News for a stock, currency or commodity";
-  $("#news-q").placeholder = s.ok ? "NVDA, gold, or a question: why is Nvidia falling?" : "Ticker, company, currency or commodity, e.g. NVDA, GBP to INR, gold";
+  $('label[for="news-q"]').textContent = s.ok ? "Ask the filings and the news, or name a stock" : "Filings and news for a stock, currency or commodity";
+  $("#news-q").placeholder = s.ok ? "NVDA, gold, or a question: how much debt does Nvidia have?" : "Ticker, company, currency or commodity, e.g. NVDA, GBP to INR, gold";
   return s.ok;
 }
 
-// ---- The page is split. With a stock: brokers and company filings on the left, the news tree turned to it on the right, and
-// the brief underneath. Without one: the latest news on the left, each story showing its company on the tree, and the
-// answer to a question on top.
+// ---- The page is split. With a stock: brokers on the left, the news tree turned to it on the right, and two panes underneath,
+// Filings and News, each with its own brief. Without one: the latest news and filings on the left, each story showing its company
+// on the tree, and on top the answers to a question, one pane from the filings and one from the news.
 function splitNews(on) {
   const split = $("#news-split"), out = $("#news-out");
   if (on === split.classList.contains("on")) return;
   split.classList.toggle("on", on);
   $("#news-company").classList.toggle("latest", !on);
-  $("#news-company").setAttribute("aria-label", on ? "Brokers and company filings" : "Latest news");
+  $("#news-company").setAttribute("aria-label", on ? "Brokers" : "Latest news and filings");
   if (on) {
     split.after(out);
     $("#news-form").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });     // both panes in the window
@@ -179,15 +179,17 @@ function latestPane() {
   const pane = $("#news-company");
   if (!stories || !pane.classList.contains("latest")) return;
   const names = new Map(stories.companies.map((c) => [c.ticker, c.name || c.ticker])), rows = stories.items.filter((i) => i.type !== "broker" && !i.aside);
+  if (!$("#late-news")) { pane.innerHTML = `<div id="late-news"></div><div id="late-filings"></div>`; drawLateFilings(); }
+  const box = $("#late-news");
   const html = `<div class="result-head"><h2>Latest news</h2></div>
     <p class="small">Point at a story to find its company on the tree. Click to open it there.</p>
     <div class="late-list">${rows.map((i) => `<button type="button" class="late ${esc(i.effect)}" data-late="${esc(i.id)}" data-on="${esc(i.tickers.join(" "))}">
       <small><b>${esc(i.tickers.map((t) => names.get(t)).join(", "))}</b> · ${whenHtml(i.published)}</small><span>${i.effect === "neutral" ? "" : `<span class="arrow">${ARROW[i.effect]}</span> `}${esc(i.finding)}</span></button>`).join("")
       || `<p class="small">No stories yet. They come in while the app runs; <code>main.py news</code> fetches the last 7 days.</p>`}</div>`;
   if (html !== latestShown) {                    // leave the reader's place alone when nothing changed
-    const at = $(".late-list", pane)?.scrollTop || 0;
-    pane.innerHTML = latestShown = html;
-    $(".late-list", pane).scrollTop = at;
+    const at = $(".late-list", box)?.scrollTop || 0;
+    box.innerHTML = latestShown = html;
+    $(".late-list", box).scrollTop = at;
   }
   if (!rows.some((i) => i.id === pointing)) pointAt(rows[0]?.id);        // the newest, until the reader points at another
   else markLate();
@@ -226,15 +228,100 @@ async function companyPane(sym, name) {
       <button type="button" class="secondary sm" data-unsplit>Close</button></div>
     <div class="row"><button type="button" class="secondary sm" data-pick="${esc(sym)}">Check it in Stock picks</button>
       <button type="button" class="secondary sm" data-analyze="${esc(sym)}">Full analysis</button></div>
-    <div id="company-brokers"><p class="desk-status"><span class="spinner inline"></span>What brokers are saying…</p></div>
-    <div id="company-filings"><p class="desk-status"><span class="spinner inline"></span>Company filings…</p></div>`;
+    <div id="company-brokers"><p class="desk-status"><span class="spinner inline"></span>What brokers are saying…</p></div>`;
   const none = (title, text) => `<section class="brokers"><h3>${title}</h3><p class="small">${esc(text)}</p></section>`;
-  // Each fills in as it arrives: brokers don't wait for the SEC
   api(`/api/brokers/${q}`).then((b) => (b.status === "ok" ? brokersHtml(b) : none("What brokers are saying", b.note || "No analyst coverage.")),
     (e) => none("What brokers are saying", e.message)).then((html) => { if (here()) $("#company-brokers").innerHTML = html; });
-  api(`/api/filings/${q}`).then((f) => (f.status === "ok" ? `<section class="brokers">${fundamentalsHtml(f)}</section>` : f.rns || f.status === "no_contact"
-    ? `<section class="brokers"><h3>Company filings</h3>${fundamentalsHtml(f)}</section>` : none("Company filings", f.note || "Not available.")),
-    (e) => none("Company filings", e.message)).then((html) => { if (here()) $("#company-filings").innerHTML = html; });
+}
+// ---- The Filings pane (seasonality/filings): a year of the company's SEC filings, stored here, that the model answers from
+let filed = null, filedAt = 0;
+async function lateFilings() {
+  if (Date.now() - filedAt < 60 * 1000) return;
+  filedAt = Date.now();
+  try { filed = await api("/api/library"); drawLateFilings(); } catch { filedAt = 0; }
+}
+function drawLateFilings() {
+  const box = $("#late-filings");
+  if (!box || !filed) return;
+  const n = filed.counts.waiting + filed.counts.later;
+  const note = !filed.status.ok ? `${esc(filed.status.note)}${/SEC contact/.test(filed.status.note) ? ` <a href="/settings">Open Settings</a>` : ""}` : n ? `${n} still to read.` : "";
+  box.innerHTML = `<div class="result-head"><h2>Latest filings</h2></div>${note ? `<p class="small">${note}</p>` : ""}
+    <div class="late-list">${filed.filings.map((f) => `<button type="button" class="late-file" data-newsym="${esc(f.ticker)}" title="Open ${esc(f.ticker)}">
+      <small><b>${esc(f.name || f.ticker)}</b> · ${whenHtml(f.filed)}</small><span>${esc(f.title)} <span class="tag-form">${esc(f.form)}</span></span></button>`).join("")
+      || (filed.status.ok ? `<p class="small">None yet. They come in while the app runs; <code>main.py filings</code> fetches the last year.</p>` : "")}</div>`;
+}
+/** The two panes, side by side: what the filings say, and what the news says. */
+const panesHtml = (sub, news) => `<div class="panes">
+  <section class="card" id="filings-pane" aria-labelledby="filings-h"><h2 id="filings-h">Filings <span class="sub">${sub}</span></h2>
+    <div id="file-wait"></div><div id="file-answer" aria-live="polite"></div><div id="file-numbers"></div><div id="file-items"></div></section>
+  <section class="card" id="news-pane" aria-labelledby="news-h"><h2 id="news-h">News <span class="sub">${sub}</span></h2>${news}</section></div>`;
+const waitHtml = (text) => `<p class="desk-status"><span class="spinner inline"></span>${esc(text)}</p>`;
+function filingHtml(f) {
+  return `<li class="desk-item"><div><b>${esc(f.title)}</b> <span class="tag-form">${esc(f.form)}</span></div>
+    <div class="small"><a href="${esc(f.url)}" target="_blank" rel="noopener">SEC</a> · ${whenHtml(f.filed)}${f.state === "stored" ? "" : ` · ${esc(f.note || "not read yet")}`}
+    ${f.state === "stored" ? `<button type="button" class="secondary sm" data-filing="${esc(f.accession)}" aria-expanded="false">Read ▾</button><div class="article filing" hidden></div>` : ""}</div></li>`;
+}
+function filingsHtml(d, asked) {
+  const list = (rows) => `<ul class="desk-list">${rows.map(filingHtml).join("")}</ul>`, first = d.filings.slice(0, 8), more = d.filings.slice(8);
+  if (asked) return d.filings.length ? `<details class="desk-skipped"><summary>${d.filings.length} latest filings</summary>${list(d.filings)}</details>` : "";      // the answer is what matters
+  return (d.insiders ? `<h3>Insiders</h3>${d.insiders.text.split(/ (?=In the last 12 months)/).map((x) => `<p class="small insiders">${esc(x)}</p>`).join("")}` : "")
+    + (d.insider_filings.length ? `<details class="desk-skipped"><summary>Latest insider filings</summary>${list(d.insider_filings)}</details>` : "")
+    + (first.length ? `<h3 style="margin-top:16px">Filed in the last year</h3>${list(first)}` : "")
+    + (more.length ? `<details class="desk-skipped"><summary>${more.length} earlier ${more.length === 1 ? "filing" : "filings"}</summary>${list(more)}</details>` : "");
+}
+/** Fill the Filings pane: read what's new, list it, then the brief or the answer. Runs beside the news. `ask`: is the model there? */
+async function filingsPane(syms, name, question, run, t0, ask = true) {
+  const current = () => run === newsRun, have = [], notes = [];
+  let left = 0;
+  try {
+    for (const s of syms) {
+      const until = Date.now() + DESK_WAIT;
+      if (syms.length === 1 && !question) api(`/api/filings/${encodeURIComponent(s)}`).then((f) => { if (current() && f.status === "ok") $("#file-numbers").innerHTML = fundamentalsHtml(f, false); }).catch(() => {});
+      for (let shown = ""; ;) {
+        const d = await api(`/api/library/stock/${encodeURIComponent(s)}?q=${encodeURIComponent(question)}`);
+        if (!current()) return;
+        if (d.status !== "ok") { notes.push(`${esc(d.note)}${d.status === "no_contact" ? ` <a href="/settings">Open Settings</a>` : ""}`); break; }
+        const n = d.counts.waiting, html = filingsHtml(d, !!question);
+        if (syms.length === 1 && html !== shown) { $("#file-items").innerHTML = html; shown = html; }
+        const wait = !d.listed || n;
+        if (!wait || Date.now() > until || d.last_error) {
+          have.push(s);
+          left += n;
+          if (d.last_error && wait) notes.push(esc(d.last_error));
+          break;
+        }
+        $("#file-wait").innerHTML = waitHtml(d.listed ? `Reading ${n} ${s} ${n === 1 ? "filing" : "filings"} (about ${Math.max(10, Math.ceil(n * 0.5 / 10) * 10)} seconds)…` : `Asking SEC what ${s} has filed…`);
+        await pause(1500);
+        if (!current()) return;
+      }
+    }
+    if (left) notes.push(`${left} ${left === 1 ? "filing is" : "filings are"} still being read; search again in a minute to include ${left === 1 ? "it" : "them"}.`);
+    $("#file-wait").innerHTML = notes.map((n) => `<p class="desk-status">${n}</p>`).join("");
+    if (!ask || (syms.length && !have.length)) return;
+    $("#file-answer").innerHTML = waitHtml(question ? "Writing the answer…" : "Writing the brief…");
+    const a = await postAsk({ symbols: have, question, name: name || "", scope: "filings", waited: since(t0) });
+    if (current()) $("#file-answer").innerHTML = pointsHtml(a, !!question, "filings");
+  } catch (e) { if (current()) { $("#file-answer").innerHTML = `<p class="desk-status warn">${esc(e.message)}</p>`; } }
+}
+const filingTexts = new Map();
+async function toggleFiling(btn) {
+  const box = btn.nextElementSibling, open = btn.getAttribute("aria-expanded") === "true";
+  btn.setAttribute("aria-expanded", String(!open));
+  btn.textContent = open ? "Read ▾" : "Hide ▴";
+  box.hidden = open;
+  if (open || box.dataset.loaded) return;
+  box.textContent = "Opening the filing…";
+  try {
+    const id = btn.dataset.filing, f = filingTexts.get(id) || await api(`/api/library/filing/${encodeURIComponent(id)}`);
+    filingTexts.set(id, f);
+    let section = "";
+    box.innerHTML = `<div class="filing-text">${f.passages.map((p) => {
+      const head = p.section && p.section !== section ? `<h4>${esc(p.section)}</h4>` : "";
+      section = p.section;
+      return `${head}<p>${esc(p.text)}</p>`;
+    }).join("")}</div><p class="legend-note">${f.total > f.passages.length ? `The first ${f.passages.length} of ${f.total} parts; the model can search them all. ` : ""}<a href="${esc(f.url)}" target="_blank" rel="noopener">Read it at SEC ↗</a></p>`;
+    box.dataset.loaded = "1";
+  } catch (e) { box.innerHTML = `<p class="legend-note">${esc(e.message)}</p>`; }
 }
 /** news-tree.js: another company was chosen in the tree. A stock's page beside it follows. */
 window.onTreeCompany = (sym, name) => {
@@ -260,7 +347,8 @@ async function plainNews(sym, name) {
   const out = $("#news-out"), run = ++newsRun;
   Object.assign(newsState, { sym, name });
   companyPane(sym, name);
-  loading(out, `Headlines for ${sym}…`);
+  out.innerHTML = panesHtml(esc(name || sym), `<div id="plain-news">${waitHtml("Headlines…")}</div>`);
+  filingsPane([sym], name, "", run, performance.now(), false);
   try {
     const n = await api(`/api/news?limit=50&brokers=1&symbols=${encodeURIComponent(sym)}`);
     if (run !== newsRun) return;
@@ -270,10 +358,10 @@ async function plainNews(sym, name) {
         ${it.summary ? `<div class="small">${esc(it.summary.slice(0, 240))}${it.summary.length > 240 ? "…" : ""}</div>` : ""}
         <button type="button" class="secondary sm" data-read="${esc(it.url)}" aria-expanded="false" style="margin-top:4px">Read ▾</button>
         <div class="article" hidden></div></li>`).join("");
-    out.innerHTML = `<div class="card">${deskOff ? `<p class="desk-status warn">${esc(deskOff)} Showing the plain headlines.</p>` : ""}<h2>Headlines and broker actions <span class="sub">${esc(sym)}</span></h2>
-        <div class="sub">Yahoo Finance · updated ${esc(n.updated)}</div>
-      ${items ? `<ul style="list-style:none;padding:0;margin:12px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}</div>`;
-  } catch (e) { errorBox(out, e.message); }
+    $("#plain-news").innerHTML = `${deskOff ? `<p class="desk-status warn">${esc(deskOff)} Showing the plain headlines.</p>` : ""}
+        <div class="sub">Headlines and broker actions · Yahoo Finance · updated ${esc(n.updated)}</div>
+      ${items ? `<ul style="list-style:none;padding:0;margin:12px 0 0">${items}</ul>` : `<p class="small">No recent headlines.</p>`}`;
+  } catch (e) { if (run === newsRun) $("#plain-news").innerHTML = `<p class="desk-status warn">${esc(e.message)}</p>`; }
 }
 
 async function searchNews(q) {
@@ -302,10 +390,10 @@ const chipsHtml = (syms, skip) => syms.filter((s) => s !== skip).slice(0, 5).map
 const whenHtml = (iso) => (iso ? esc(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleString([], iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" })) : "");
 const sourceLink = (s, text) => (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(text)}</a>` : `<span title="${esc(s.title)}">${esc(text)}</span>`);
 
-function pointsHtml(a, asked) {
+function pointsHtml(a, asked, from = "news") {
   const by = new Map(a.sources.map((s) => [s.n, s]));
-  const note = asked && !a.answered ? `<p class="small">The stored news doesn't answer that${a.points.length ? ". The closest it has:" : "."}</p>`
-    : !a.points.length ? `<p class="small">Nothing worth reporting in the stored news.</p>` : "";
+  const note = asked && !a.answered ? `<p class="small">The stored ${from} ${from === "news" ? "doesn't" : "don't"} answer that${a.points.length ? ". The closest it has:" : "."}</p>`
+    : !a.points.length ? `<p class="small">Nothing worth reporting in the stored ${from}.</p>` : "";
   return `${note}${a.points.length ? `<ul class="bullets desk-points">${a.points.map((p) => `<li>${esc(p.text)}
     <span class="cites">${p.sources.map((n) => by.get(n)).filter(Boolean).map((s) => sourceLink(s, s.publisher || "source")).join(" · ")}</span></li>`).join("")}</ul>` : ""}`;
 }
@@ -342,9 +430,10 @@ async function askNews(question, symbols, t0 = performance.now()) {
   const out = $("#news-out"), run = ++newsRun, syms = symbols.map((s) => s.ticker);
   splitNews(false);
   if (syms.length === 1) Object.assign(newsState, { sym: syms[0], name: symbols[0].name });
-  out.innerHTML = `<div class="card"><h2>${esc(question)}</h2>
-    <div class="sub">${syms.length ? `From stored news on${chipsHtml(syms)}` : "From the stored news on every stock you follow"}</div>
-    <div id="desk-wait"></div><div id="desk-answer"></div></div>`;
+  out.innerHTML = `<div class="asked"><h2>${esc(question)}</h2>
+    <div class="sub">${syms.length ? `About${chipsHtml(syms)}` : "About every stock you follow"}</div></div>
+    ${panesHtml("", `<div id="desk-wait"></div><div id="desk-answer" aria-live="polite"></div>`)}`;
+  filingsPane(syms, "", question, run, t0);
   let last = null;
   try {
     for (const s of syms) {
@@ -353,7 +442,7 @@ async function askNews(question, symbols, t0 = performance.now()) {
       if (!last.status.ok) return loadNews(s, "");      // the model went away meanwhile: the plain headlines
     }
     $("#desk-answer").innerHTML = `<p class="desk-status"><span class="spinner inline"></span>Writing the answer…</p>`;
-    const a = await postAsk({ symbols: syms, question, waited: since(t0) });
+    const a = await postAsk({ symbols: syms, question, scope: "news", waited: since(t0) });
     if (run !== newsRun) return;
     $("#desk-wait").innerHTML = leftHtml(last);
     $("#desk-answer").innerHTML = pointsHtml(a, true);
@@ -367,9 +456,9 @@ async function loadNews(sym, name, t0 = performance.now()) {
   if (run !== newsRun) return;
   Object.assign(newsState, { sym, name });
   companyPane(sym, name);
-  out.innerHTML = `<div class="card"><h2>Brief <span class="sub">${esc(name || sym)}</span></h2>
-    <div id="desk-wait"><p class="desk-status"><span class="spinner inline"></span>Fetching the latest…</p></div>
-    <div id="desk-answer"></div><div id="desk-items"></div></div>`;
+  out.innerHTML = panesHtml(esc(name || sym), `<div id="desk-wait">${waitHtml("Fetching the latest…")}</div>
+    <div id="desk-answer" aria-live="polite"></div><div id="desk-items"></div>`);
+  filingsPane([sym], name, "", run, t0);
   let shown = "";
   const draw = (d) => {
     $("#desk-wait").innerHTML = deskNote(d);
@@ -382,7 +471,7 @@ async function loadNews(sym, name, t0 = performance.now()) {
     if (!d) return;
     if (!d.status.ok) return loadNews(sym, name);      // the model went away meanwhile: the plain headlines
     $("#desk-answer").innerHTML = `<p class="desk-status"><span class="spinner inline"></span>Writing the brief…</p>`;
-    const a = await postAsk({ symbols: [sym], name: name || "", waited: since(t0) });
+    const a = await postAsk({ symbols: [sym], name: name || "", scope: "news", waited: since(t0) });
     if (run !== newsRun) return;
     $("#desk-wait").innerHTML = leftHtml(d);
     $("#desk-answer").innerHTML = pointsHtml(a, false);
@@ -473,6 +562,8 @@ $("#news-form").addEventListener("submit", (e) => { e.preventDefault(); const q 
 $("#news-mode").addEventListener("click", (e) => {
   const r = e.target.closest("[data-read]");
   if (r) return toggleArticle(r);
+  const f = e.target.closest("[data-filing]");
+  if (f) return toggleFiling(f);
   if (e.target.closest("[data-unsplit]")) {
     newsRun++;                                   // stop filling the page that's being closed
     Object.assign(newsState, { sym: null, name: null });
