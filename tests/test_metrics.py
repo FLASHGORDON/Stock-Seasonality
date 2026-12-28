@@ -39,7 +39,7 @@ def replies(monkeypatch):
 
 @pytest.fixture
 def desk(tmp_path, monkeypatch, replies):
-    monkeypatch.setattr(A, "sources", lambda store, symbols: [SOURCE])
+    monkeypatch.setattr(A, "sources", lambda store, *a: [SOURCE])
     return runner.Desk(Store(tmp_path / "news.db"))
 
 

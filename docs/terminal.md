@@ -13,6 +13,7 @@ uv run main.py analyze AAPL -y       # skip confirmation
 uv run main.py analyze TSLA --strategy bearish
 uv run main.py scan --group mag7     # mag7 | pe | mega | uk | commodities | all
 uv run main.py news                  # last 7 days of news for the Today page's markets and your stocks
+uv run main.py filings               # the last year of SEC filings of your stocks (or name tickers), for the News page to answer from
 uv run main.py universe              # list built-in tickers
 ```
 

@@ -82,6 +82,11 @@ class CachedFetcher(E.Fetcher):
         path.write_bytes(gzip.compress(data))
         return data
 
+    def fresh(self, url: str) -> bytes:
+        """Straight from SEC, not kept: for seasonality/filings, which stores the text itself."""
+        with self._lock:
+            return E.Fetcher.get(self, url)
+
 
 def fetcher() -> CachedFetcher | None:
     ua = contact()

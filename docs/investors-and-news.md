@@ -39,17 +39,20 @@ one-line story (`deepseek-r1:1.5b`) is refused.
 **The search box** takes a stock or a question:
 
 - `NVDA`, `gold`: a short brief, what happened, what was set aside and why, brokers, and SEC filings
-- `why is Nvidia falling?`: an answer from the stored news on that stock. With a stock open, "why did it fall?" means that one
+- `how much debt does Nvidia have?`, `why is Nvidia falling?`: an answer from that stock's filings, and one from its stored news. With a stock open, "why did it fall?" means that one
 - `what should I know today?`: an answer from the stored news on every stock you follow
 
 Every sentence links to its source. If the stored news doesn't answer the question, it says so.
 
-**The page** (dashboard) has the latest news on the left and the news tree on the right. Point at a story and the tree lights
+**Two panes** (dashboard): **Filings** answers only from the company's SEC filings, **News** only from the stories. The widget gives
+one answer from both.
+
+**The page** (dashboard) has the latest news and the latest filings on the left and the news tree on the right. Point at a story and the tree lights
 its company; click it and the tree turns there and opens the story. Click it again, or press Escape, to go back.
 **Enlarge** gives the tree the whole window, where a plain scroll zooms; **Shrink** or Escape puts it back.
 
-**Searching a stock** (dashboard) splits the page: what brokers are saying and the company's SEC filings on the left, the
-news tree zoomed to that stock on the right, and the brief and its stories underneath. Choosing another company in the tree
+**Searching a stock** (dashboard) splits the page: what brokers are saying on the left, the news tree zoomed
+to that stock on the right, and the Filings and News panes underneath. Choosing another company in the tree
 changes the whole page to it. **Close** goes back to the latest news. On a narrow window the two are stacked.
 
 **The news tree** (dashboard, on the Today and News pages) draws the last two weeks in 3D as one tree hanging from the top, made of nerve fibers. It
@@ -106,6 +109,25 @@ leaning the same way, or a target moved by 15% or more in two weeks. Plain rules
 run weeks behind; rating changes reported in the news arrive through the stories.
 
 Everything is kept in `cache/news.db`.
+
+### Filings
+
+The app reads the last year of SEC filings of every company on your list, and of any you search, into `cache/filings.db`
+(`seasonality/filings/`). It needs your SEC contact in Settings, and no model. New filings are looked for every 30 minutes while the
+app runs. To fetch the year in one go: `uv run main.py filings`, or `uv run main.py filings NVDA` for one stock. Ctrl+C stops it and the
+rest are kept for next time.
+
+- **What is read:** every form, with press releases attached to 8-Ks and 6-Ks. Reports and events go first, insider forms last.
+  About 20 companies are 3,700 filings, 20 to 30 minutes the first time.
+- **What isn't:** PDFs, exhibits other than those press releases (contracts, for example), the holdings table of a 13F, and the structured-note prospectuses of banks
+  that file more than 200 a year. Filings are dropped after 400 days.
+- **How a question is answered:** the model can't read a year of filings at once, so a full-text search picks up to eight
+  passages, newer filings first, and the model answers from those. It can miss something worded very differently.
+- **Counted, not read:** insiders' purchases and sales are added up from their Form 4s, and the latest quarter's figures come from the
+  data attached to the report.
+- A sentence with a figure that isn't in a passage is dropped. When the figure is in another passage than the one cited, the link is corrected.
+
+`FILINGS=off` in `.env` turns this off. (`/api/library`, `/api/library/stock/<symbol>`)
 
 **How good the answers are** (Settings → **Metrics**, on this computer only). Every answer and brief is measured
 (`seasonality/newsdesk/metrics.py`, `judge.py`, `/api/metrics`):

@@ -29,6 +29,9 @@ seasonality/
               metrics.py        how long answers took and what share of their facts are true (Settings → Metrics)
               llm.py            Ollama client: JSON answers, your questions ahead of background reading
               store.py, runner.py   cache/news.db; the background loop
+  filings/    parse.py          one SEC document -> passages of text with their section; insider forms -> trades
+              store.py, retrieve.py   cache/filings.db with a full-text index; the passages that bear on a question
+              runner.py         the background loop that keeps a year of filings per company, and what the API calls
   config/     paths.py          where cache/, reports/ and .env live (source tree, or the app's folder: ~/Library/Application
                                 Support on macOS, %APPDATA% on Windows)
               settings.py       API keys and SEC contact in .env, behind the Settings page
@@ -43,6 +46,7 @@ seasonality/
               newsletters.py    investors' newsletters (Burry's Cassandra Unchained) from their RSS feeds
               live.py           the widget's Live tab: official 24/7 news streams (YouTube) + your own streams
               activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
+              ticks.py          prices as they trade, from Yahoo's stream, for what's on the Today page
   sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
               edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)
   analysis/   seasonal.py       seasonality, yearly view, trend state, RSI, macro & event studies

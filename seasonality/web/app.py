@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import mimetypes
+import re
 import socket
 import sys
 import threading
@@ -482,6 +483,32 @@ def filings(symbol: str):
     return jsonify(clean({"symbol": symbol, **SD.fundamentals(symbol)}))
 
 
+# ---------------------------------------------------------------- a year of SEC filings, read into cache/filings.db
+@app.get("/api/library")
+def library_latest():
+    """The newest reports and events filed by the companies you follow."""
+    from seasonality.filings import runner as FR
+    return jsonify(clean(FR.get().latest()))
+
+
+@app.get("/api/library/stock/<symbol>")
+def library_stock(symbol: str):
+    """One company's filings of the last year. Asking reads its filings next; counts.waiting says how many are left that matter
+    to ?q=, the question being asked, if any."""
+    from seasonality.filings import runner as FR
+    return jsonify(clean(FR.get().stock(_symbols_arg([symbol])[0], request.args.get("q", "")[:500])))
+
+
+@app.get("/api/library/filing/<accession>")
+def library_filing(accession: str):
+    """The opening of one stored filing, to read in place."""
+    from seasonality.filings import runner as FR
+    out = FR.get().store.text(accession, 12) if re.fullmatch(r"\d{10}-\d\d-\d{6}", accession) else None
+    if out is None:
+        abort(404, "That filing isn't stored")
+    return jsonify(out)
+
+
 # ---------------------------------------------------------------- hedge: overnight leveraged-ETF trades
 HEDGE_TTL = 5 * 60  # intraday picks move; don't reuse them as long as the seasonality results
 
@@ -604,6 +631,14 @@ def today_board():
     names = {t: n for t, (n, _) in U.all_known().items()}
     return jsonify(clean({"updated": datetime.fromtimestamp(ts).strftime("%H:%M:%S"), "clock": clock,
                           **TD.board(quotes, clock, mine, names)}))
+
+
+@app.get("/api/ticks")
+def ticks():
+    """The last trade of ?symbols=AAPL,MSFT from Yahoo's stream, for the Today page to ask every second: {symbol: {"price", "at"}}, only
+    those that are trading right now. It answers from memory."""
+    from seasonality.market import ticks as TK
+    return jsonify(TK.latest(_symbols_arg(request.args.get("symbols", "").split(","))))
 
 
 @app.get("/api/season")
@@ -751,7 +786,8 @@ def newsdesk_find():
 @app.post("/api/newsdesk/ask")
 def newsdesk_ask():
     """{"symbols": [...], "question": "..."} -> points with their sources. No question: the brief on that one stock.
-    No symbols: a question about everything stored."""
+    No symbols: a question about everything stored. "scope": "news" or "filings" for only that kind of source."""
+    from seasonality.newsdesk import answer as NA
     from seasonality.newsdesk import llm
     from seasonality.newsdesk import runner as ND
     body = _json_body()
@@ -763,11 +799,18 @@ def newsdesk_ask():
     waited = body.get("waited", 0)      # seconds the page spent on new stories first, for Settings → Metrics
     if isinstance(waited, bool) or not isinstance(waited, (int, float)) or not 0 <= waited <= 3600:
         abort(400, "waited must be a number of seconds")
+    scope = body.get("scope", "all")    # the page's two panes ask separately: "filings" and "news"
+    if scope not in NA.SCOPES:
+        abort(400, f"scope must be one of: {', '.join(NA.SCOPES)}")
     if not ND.enabled():
         abort(422, "The news desk is turned off (NEWSDESK=off).")
+    if scope == "all" and question:     # the widget doesn't open the filings itself; have them read for the next question
+        from seasonality.filings import runner as FR
+        for s in symbols if FR.enabled() else []:
+            FR.get().want(s)
     try:
-        out = (ND.get().answer(symbols, question, waited) if question
-               else ND.get().brief(symbols[0], str(body.get("name") or "")[:80], waited))
+        out = (ND.get().answer(symbols, question, waited, scope) if question
+               else ND.get().brief(symbols[0], str(body.get("name") or "")[:80], waited, scope))
     except llm.LLMError as e:
         abort(422, str(e))
     return jsonify(clean(out))
@@ -815,7 +858,7 @@ def details(symbol: str):
 
 @app.get("/api/chart/<symbol>")
 def chart(symbol: str):
-    """Closes for the widget's price chart; ?range=3d|1w|1m|3m|6m."""
+    """Closes for the price charts of the widget and the Today page; ?range=1d|3d|1w|1m|3m|6m."""
     symbol, rng = symbol.strip().upper(), request.args.get("range", "1m").lower()
     if not N.valid_symbol(symbol):
         abort(400, "Not a ticker symbol")
@@ -1280,16 +1323,18 @@ def lan_ip() -> str:
 def start_background() -> None:
     """Work the server does on its own between requests: the background analyst (seasonality/analyst), the intraday
     predictor, which locks each tracked stock's forecast before the open and scores it after the close, the trading
-    agents (seasonality/agents), which each decide once per trading day, and the news desk (seasonality/newsdesk), which
-    has the local model read new stories."""
+    agents (seasonality/agents), which each decide once per trading day, the news desk (seasonality/newsdesk), which
+    has the local model read new stories, and the reader of SEC filings (seasonality/filings)."""
     from seasonality.agents import runner as AG
     from seasonality.analyst import runner as AN
+    from seasonality.filings import runner as FR
     from seasonality.newsdesk import runner as ND
     from seasonality.predictor import tracker as PR
     AN.start()
     PR.start()
     AG.start()
     ND.start()
+    FR.start()
     threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
 
 

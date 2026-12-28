@@ -154,3 +154,28 @@ def test_answers_saved_by_other_code_are_not_used(monkeypatch, tmp_path):
     monkeypatch.setattr(W, "_VERSION", "new")
     assert ask() == 2.0
     W._cache.clear()
+
+
+def test_one_day_chart_runs_from_the_open_to_the_close(monkeypatch):
+    from seasonality.market import news as N
+    zone, day = "America/New_York", lambda t: pd.Timestamp(f"2026-12-24 {t}", tz="America/New_York")
+    bars = pd.DataFrame({"Close": [8.0, 10.0, 11.0]}, index=[day("09:30") - pd.Timedelta(days=1), day("09:30"), day("09:35")])
+
+    class Ticker:
+        history_metadata = {"tradingPeriods": pd.DataFrame({"end": [day("13:00")], "start": [day("09:30")]}), "previousClose": 9.0, "regularMarketPrice": 11.5,
+                            "regularMarketTime": int(day("09:37").timestamp()), "exchangeTimezoneName": zone}
+
+        def __init__(self, symbol): ...
+
+        def history(self, period, **kw):
+            return bars if period == "5d" else bars.iloc[:0]        # before the open there are no bars for the day
+
+    monkeypatch.setattr(N.yf, "Ticker", Ticker)
+    monkeypatch.setattr(N, "_cached", lambda key, ttl, compute: compute())
+    d = N.chart("NVDA", "1d")
+    assert (d["open"], d["close"]) == (day("09:30").isoformat(), day("13:00").isoformat())      # an early close
+    assert len(d["points"]) == 2 and (d["price"], d["previous"], d["at"]) == (11.5, 8.0, day("09:37").isoformat())
+    Ticker.history_metadata = {}
+    d = N.chart("NVDA", "1d")
+    assert (d["open"], d["close"], d["price"]) == (day("09:30").isoformat(), day("09:35").isoformat(), 11.0)
+    assert "open" not in N.chart("NVDA", "1w")

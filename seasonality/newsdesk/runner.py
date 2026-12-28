@@ -259,12 +259,12 @@ class Desk:
                      "matters": "high" if a["kind"] in ("upgrade", "downgrade") else "medium", "tickers": [s]} for a in told[:most]]
         return out
 
-    def brief(self, symbol: str, name: str = "", waited: float = 0) -> dict:
-        return self._measured("brief", [symbol], "", waited, lambda stats: A.brief(self.store, symbol, name or symbol, stats))
+    def brief(self, symbol: str, name: str = "", waited: float = 0, scope: str = "all") -> dict:
+        return self._measured("brief", [symbol], "", waited, lambda stats: A.brief(self.store, symbol, name or symbol, stats, scope))
 
-    def answer(self, symbols: list[str], question: str, waited: float = 0) -> dict:
+    def answer(self, symbols: list[str], question: str, waited: float = 0, scope: str = "all") -> dict:
         name, question = ", ".join(symbols) or "the stocks the reader follows", question[:A.MAX_QUESTION]
-        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, question, stats))
+        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, question, stats, scope))
 
     def _measured(self, kind: str, symbols: list[str], question: str, waited: float, write) -> dict:
         """Write, and record it for Settings → Metrics. A brief reused as it was isn't the model's work, so it's not counted.

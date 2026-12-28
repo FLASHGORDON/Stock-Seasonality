@@ -828,8 +828,8 @@ function renderPickCheck() {
   if (buy) buy.onclick = () => placeOrder(p.ticker, qty, buy);
 }
 
-/** The company's SEC numbers and recent 8-Ks under a pick (sec_data.fundamentals). */
-function fundamentalsHtml(f) {
+/** The company's SEC numbers and recent 8-Ks under a pick (sec_data.fundamentals). `list` false: without the 8-Ks. */
+function fundamentalsHtml(f, list = true) {
   if (!f) return "";
   if (f.status !== "ok") return `<p class="small" style="margin-top:10px"><b>SEC filings:</b> ${esc(f.note || "not available")}${f.rns ? ` <a href="${esc(f.rns)}" target="_blank" rel="noopener">RNS announcements ↗</a>` : ""}
     ${f.status === "no_contact" ? ` <a href="/settings">Open Settings</a>` : ""}</p>`;
@@ -837,11 +837,11 @@ function fundamentalsHtml(f) {
   const recent = f.filings.filter((x) => !x.red_flags.length).slice(0, 4).map((x) =>
     `<li>${esc(x.filed)} · ${esc(x.form)} ${esc((x.notable.length ? x.notable : x.items).join(", ") || "")} · <a href="${esc(x.url)}" target="_blank" rel="noopener">↗</a></li>`).join("");
   const om = isNum(f.operating_margin) ? `${f.operating_margin.toFixed(1)}%${isNum(f.operating_margin_year_ago) ? ` (${(f.operating_margin - f.operating_margin_year_ago) > 0 ? "+" : ""}${(f.operating_margin - f.operating_margin_year_ago).toFixed(1)} pts)` : ""}` : "–";
-  return `<div style="margin-top:12px"><h3>Company filings (SEC) <span class="sub">${esc(f.name || "")} · quarter to ${esc(f.period_end || "–")}${f.derived ? " (derived)" : ""}</span></h3>
+  return `<div style="margin-top:12px"><h3>${list ? "Company filings (SEC)" : "Latest quarter"} <span class="sub">${list ? `${esc(f.name || "")} · ` : ""}quarter to ${esc(f.period_end || "–")}${f.derived ? " (derived)" : ""}</span></h3>
     <div class="tiles">${tile("Revenue vs a year ago", pct(f.revenue_yoy), sgn(f.revenue_yoy))}${tile("EPS vs a year ago", pct(f.eps_yoy), sgn(f.eps_yoy))}
       ${tile("Operating margin", om)}${tile("Diluted EPS", isNum(f.eps) ? f.eps.toFixed(2) : "–")}</div>
     ${flags ? `<p class="small neg" style="margin:8px 0 2px"><b>Red flags in the last 120 days</b></p><ul class="small">${flags}</ul>` : ""}
-    ${recent ? `<p class="small" style="margin:8px 0 2px">Recent 8-Ks</p><ul class="small">${recent}</ul>` : ""}
+    ${recent && list ? `<p class="small" style="margin:8px 0 2px">Recent 8-Ks</p><ul class="small">${recent}</ul>` : ""}
     <p class="legend-note">${esc(f.source)}. Read straight from the company's filings; numbers can trail a just-filed report.</p></div>`;
 }
 

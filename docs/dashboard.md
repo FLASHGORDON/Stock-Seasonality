@@ -33,11 +33,16 @@ It opens on **Today**, which looks and works like the desktop widget at full siz
 - **The chart (middle):** the real price up to today, then in blue the range past years covered from this date, scaled to
   today's price. The line is the middle year, the dark band holds the middle half of years, and the pale band leaves out
   only the best and worst tenth. Choose how far back it goes, from 1 month to 4 years; the blue part
-  looks as far ahead, up to 6 months. Or click a year's bar to draw that year.
+  looks as far ahead, up to 6 months. Or click a year's bar to draw that year. **1D** is the latest session from its open to its close, in the
+  exchange's own time, with the price now and the previous close as a dashed line; it refreshes every 30 seconds, and the dot at the end of the line grows and shrinks while the market trades.
+  In between, the price by the name, the list and the end of the 1D and 1W lines follow Yahoo's free stream, about once a second for a busy
+  stock, and the dot beats with each new price. Most indexes and futures aren't in the stream and keep the slower refresh. **1W** is the last
+  five sessions. Neither has a blue part, and the facts beside them look a month ahead.
 - **The facts (right):** how often it was higher, next to how often *any* stretch of that length was. If the two are
-  close, the date isn't telling you much. Also the best and worst year, and the usual dip on the way.
+  close, the date isn't telling you much. Also the best and worst year, and the usual dip on the way. For a company that files with
+  the SEC, its latest quarter is below: revenue and earnings per share against a year earlier, operating margin and diluted EPS.
 
-On a window at least 1,181 px wide and about 860 px tall, the chart, the month table and the news tree fit on one screen, with
+On a window at least 1,181 px wide and about 860 px tall (960 to 990 for a company, which has more to show), the chart, the month table and the news tree fit on one screen, with
 the list beside them. Under 1,420 px wide the list is one line per market; point at a row for its month-ahead odds.
 
 Below it: average returns by month for the chosen market and each US sector (indexes are price only, without dividends),
