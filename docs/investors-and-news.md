@@ -27,9 +27,14 @@ for one stock. It switches back once the model is there. Set these in `.env` if 
 
 | Setting | Default | |
 |---|---|---|
-| `NEWS_MODEL` | `qwen3.5:9b` | any Ollama model; a smaller one is faster and makes more mistakes |
+| `NEWS_MODEL` | `qwen3.5:9b` | any Ollama model; easier to pick under Settings → **News model**, which lists the ones installed |
 | `OLLAMA_HOST` | `127.0.0.1:11434` | stories are sent only here |
 | `NEWSDESK` | `on` | `off` stops the reading |
+
+A new model is used from the next story or answer on, in the dashboard and the widget, without a restart. Stories already
+read stay as the earlier model wrote them. A smaller model is usually faster and makes more mistakes.
+Each gets a short trial when you pick it; one that can't answer a simple question about a
+one-line story (`deepseek-r1:1.5b`) is refused.
 
 **The search box** takes a stock or a question:
 
@@ -101,6 +106,19 @@ leaning the same way, or a target moved by 15% or more in two weeks. Plain rules
 run weeks behind; rating changes reported in the news arrive through the stories.
 
 Everything is kept in `cache/news.db`.
+
+**How good the answers are** (Settings → **Metrics**, on this computer only). Every answer and brief is measured
+(`seasonality/newsdesk/metrics.py`, `judge.py`, `/api/metrics`):
+
+- **Time taken to answer**, from your search to the text on screen, and where it went: reading new stories first, finding
+  the sources, waiting for the model, loading it, writing. A brief shown again unchanged isn't counted.
+- **Factual accuracy**: true facts ÷ facts checked. In the background, the model splits each sentence into facts and looks for each in
+  the original article (or the stored notes, when the page can't be read or the source is broker or SEC data). A fact is
+  true, wrong, or not in the source. If the passage it quotes isn't there, the fact is "unsure" and isn't counted.
+
+The checker is the same local model that wrote the answer, so mark some facts yourself: your verdict replaces its own, and
+the page shows how often it agreed with you. It checks what the source says, not whether the source is right. To improve
+the answers, change the model (Settings → General) or the prompt in `answer.py`, then compare the rows under **Compare models and prompts**.
 
 **What brokers are saying.** Searching a stock in the News tab (dashboard or widget) also shows the Wall Street side of
 the conversation, from Yahoo Finance's analyst data (`seasonality/market/brokers.py`, `/api/brokers/<symbol>`):

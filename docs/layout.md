@@ -25,6 +25,8 @@ seasonality/
   newsdesk/   reader.py, check.py   the local model reads one story: what happened, to whom, worth knowing? + number check
               digest.py         two weeks of broker actions -> one line per stock (rules)
               answer.py         briefs and answers from stored items, every sentence with its sources
+              judge.py          fact-checks a sentence of an answer against the original articles
+              metrics.py        how long answers took and what share of their facts are true (Settings → Metrics)
               llm.py            Ollama client: JSON answers, your questions ahead of background reading
               store.py, runner.py   cache/news.db; the background loop
   config/     paths.py          where cache/, reports/ and .env live (source tree, or the app's folder: ~/Library/Application
@@ -58,7 +60,7 @@ seasonality/
               static/           dashboard (index.html, app.js, today.js + today.css = Today, research.js = Investors + News,
                                 news-tree.js + news-tree.css = the 3D news tree,
                                 shell.js = header + theme on every page), widget.html,
-                                ideas.html, predict.html, agents.html, settings.html; Chart.js and three.js vendored, work offline on the LAN
+                                ideas.html, predict.html, agents.html, settings.html (its Metrics tab: metrics.js); Chart.js and three.js vendored, work offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
 windows/                        build_app.ps1 + StockSeasonality.spec = the Windows app; install.ps1 runs it from source
 .github/workflows/windows.yml   tests on Windows, builds the Windows zip and checks the packaged app starts

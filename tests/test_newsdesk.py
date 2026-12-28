@@ -39,8 +39,10 @@ def model(monkeypatch):
     """Give the model's next answers; returns the prompts it was sent."""
     sent, answers = [], []
 
-    def ask(system, user, schema, max_tokens=700, urgent=False):
+    def ask(system, user, schema, max_tokens=700, urgent=False, stats=None):
         sent.append(user)
+        if stats is not None:
+            stats.update(queue_s=0.5, load_s=0.0, writing_s=4.0, tokens=80)
         a = answers.pop(0) if len(answers) > 1 else answers[0]
         if isinstance(a, Exception):
             raise a

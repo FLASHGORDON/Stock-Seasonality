@@ -2233,7 +2233,7 @@ function renderPlain() {
 
 // The search box: a stock opens its brief, a question is answered from what's stored.
 async function searchNews(q) {
-  const msg = $("#news-msg"), run = ++news.run;
+  const msg = $("#news-msg"), run = ++news.run, t0 = performance.now();
   msg.textContent = `Looking up “${q}”…`;
   try {
     setNewsMode(await api("/api/newsdesk/status"));
@@ -2247,7 +2247,7 @@ async function searchNews(q) {
       return;
     }
     $("#news-q").value = "";
-    runSearch(d.symbols.map((s) => s.ticker), d.symbols[0]?.name || "", d.question);
+    runSearch(d.symbols.map((s) => s.ticker), d.symbols[0]?.name || "", d.question, t0);
   } catch (e) { if (run === news.run) msg.textContent = e.message; }
 }
 async function openStock(sym) {
@@ -2259,7 +2259,7 @@ async function openStock(sym) {
   return plainSearch(sym, true);
 }
 
-async function runSearch(syms, name, question) {
+async function runSearch(syms, name, question, t0 = performance.now()) {
   const run = ++news.run, x = { syms, name, question, desk: null, answer: null, error: "", filings: null, brokers: null };
   const current = () => run === news.run;
   news.search = x;
@@ -2289,7 +2289,7 @@ async function runSearch(syms, name, question) {
     } else {
       x.writing = true;
       if (current()) renderNews();
-      x.answer = await api("/api/newsdesk/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: syms, question: question || "", name }) });
+      x.answer = await api("/api/newsdesk/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ symbols: syms, question: question || "", name, waited: Math.round(performance.now() - t0) / 1000 }) });
     }
   } catch (e) { x.error = e.message; }
   if (current()) renderNews();

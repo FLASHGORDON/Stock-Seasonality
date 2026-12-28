@@ -278,6 +278,7 @@ async function plainNews(sym, name) {
 
 async function searchNews(q) {
   const out = $("#news-out"), run = ++newsRun;
+  const t0 = performance.now();
   if (/[\s?]/.test(q)) splitNews(false);         // a question, most likely: its answer goes on top
   loading(out, `Looking up “${q}”…`);
   try {
@@ -285,8 +286,8 @@ async function searchNews(q) {
     if (run !== newsRun) return;
     const d = await api(`/api/newsdesk/find?q=${encodeURIComponent(q)}&on=${encodeURIComponent(newsState.sym || "")}`);
     if (run !== newsRun) return;
-    if (d.question) return askNews(d.question, d.symbols);
-    if (d.symbols.length) return loadNews(d.symbols[0].ticker, d.symbols[0].name);
+    if (d.question) return askNews(d.question, d.symbols, t0);
+    if (d.symbols.length) return loadNews(d.symbols[0].ticker, d.symbols[0].name, t0);
     splitNews(false);
     out.innerHTML = d.alternatives.length
       ? `<div class="card confirm-card"><h3>Which one?</h3><div class="alt-list">${altButtons(d.alternatives)}</div></div>`
@@ -295,6 +296,7 @@ async function searchNews(q) {
 }
 
 const leftHtml = (d) => (d && d.counts.waiting ? `<p class="desk-status">${d.counts.waiting} ${d.counts.waiting === 1 ? "story is" : "stories are"} still being read; search again in a minute to include them.</p>` : "");
+const since = (t0) => Math.round(performance.now() - t0) / 1000;      // for Settings → Metrics
 const postAsk = (body) => api("/api/newsdesk/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const chipsHtml = (syms, skip) => syms.filter((s) => s !== skip).slice(0, 5).map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("");
 const whenHtml = (iso) => (iso ? esc(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleString([], iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" })) : "");
@@ -336,7 +338,7 @@ async function readUp(sym, run, draw) {
   }
 }
 
-async function askNews(question, symbols) {
+async function askNews(question, symbols, t0 = performance.now()) {
   const out = $("#news-out"), run = ++newsRun, syms = symbols.map((s) => s.ticker);
   splitNews(false);
   if (syms.length === 1) Object.assign(newsState, { sym: syms[0], name: symbols[0].name });
@@ -351,14 +353,14 @@ async function askNews(question, symbols) {
       if (!last.status.ok) return loadNews(s, "");      // the model went away meanwhile: the plain headlines
     }
     $("#desk-answer").innerHTML = `<p class="desk-status"><span class="spinner inline"></span>Writing the answer…</p>`;
-    const a = await postAsk({ symbols: syms, question });
+    const a = await postAsk({ symbols: syms, question, waited: since(t0) });
     if (run !== newsRun) return;
     $("#desk-wait").innerHTML = leftHtml(last);
     $("#desk-answer").innerHTML = pointsHtml(a, true);
   } catch (e) { if (run === newsRun) $("#desk-answer").innerHTML = `<p class="desk-status warn">${esc(e.message)}</p>`; }
 }
 
-async function loadNews(sym, name) {
+async function loadNews(sym, name, t0 = performance.now()) {
   const out = $("#news-out"), run = ++newsRun;
   try { if (!(await newsMode())) return run === newsRun ? plainNews(sym, name) : undefined; }
   catch (e) { return errorBox(out, e.message); }
@@ -380,7 +382,7 @@ async function loadNews(sym, name) {
     if (!d) return;
     if (!d.status.ok) return loadNews(sym, name);      // the model went away meanwhile: the plain headlines
     $("#desk-answer").innerHTML = `<p class="desk-status"><span class="spinner inline"></span>Writing the brief…</p>`;
-    const a = await postAsk({ symbols: [sym], name: name || "" });
+    const a = await postAsk({ symbols: [sym], name: name || "", waited: since(t0) });
     if (run !== newsRun) return;
     $("#desk-wait").innerHTML = leftHtml(d);
     $("#desk-answer").innerHTML = pointsHtml(a, false);

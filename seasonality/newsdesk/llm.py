@@ -1,6 +1,6 @@
 """The local model, through Ollama's HTTP API. Nothing here leaves the computer (unless OLLAMA_HOST points elsewhere).
 
-Environment (shell or .env): NEWS_MODEL (default qwen3.5:9b), OLLAMA_HOST (default http://127.0.0.1:11434).
+Environment (shell or .env): NEWS_MODEL (default qwen3.5:9b; also chosen on the Settings page), OLLAMA_HOST (default http://127.0.0.1:11434).
 """
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ import threading
 import time
 
 import requests
+
+from seasonality.config import settings as ST
 
 DEFAULT_MODEL = "qwen3.5:9b"
 CONTEXT = 8192         # tokens; one size for every call, because a different size makes Ollama reload the model
@@ -27,7 +29,7 @@ class LLMError(Exception):
 
 
 def model() -> str:
-    return os.environ.get("NEWS_MODEL", "").strip() or DEFAULT_MODEL
+    return ST.news_model()[0] or DEFAULT_MODEL
 
 
 def host() -> str:
@@ -79,13 +81,71 @@ def status() -> dict:
     return _status[1]
 
 
-def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: bool = False) -> dict:
-    """The model's answer as a dict in the given JSON schema."""
+def installed() -> list[dict]:
+    """Every model Ollama has: [{"name", "size" in bytes, "params", "why_not"}], those that can be used first, largest first.
+    why_not says why a model can't read the news, else None. Raises LLMError when Ollama isn't running."""
+    try:
+        r = requests.get(f"{host()}/api/tags", timeout=3)
+        r.raise_for_status()
+        found = r.json().get("models") or []
+    except (requests.RequestException, ValueError):
+        raise LLMError("Ollama isn't running. Open the Ollama app (or run: ollama serve).", down=True) from None
+    out = []
+    for m in found:
+        about, can = m.get("details") or {}, m.get("capabilities")      # older versions of Ollama don't list capabilities
+        writes = "completion" in can if can else "bert" not in (about.get("family") or "")
+        why = ("Runs on Ollama's servers, not on this computer" if m.get("remote_host") or m.get("remote_model")
+               else None if writes else "Can't write text; it only indexes it for search")
+        out.append({"name": m["name"], "size": m.get("size") or 0, "params": about.get("parameter_size") or "", "why_not": why})
+    return sorted(out, key=lambda m: (m["why_not"] is not None, -m["size"]))
+
+
+def _unload(name: str) -> None:
+    """Free a model's memory now. Where two don't fit, Ollama makes the new one wait until the old one's KEEP_ALIVE is over."""
+    try:
+        requests.post(f"{host()}/api/generate", timeout=(4, 30), json={"model": name, "keep_alive": 0})
+    except requests.RequestException:
+        pass        # it only makes the switch slower
+
+
+def choose(name: str) -> None:
+    """Use this installed model from the next call on, if it passes a short trial (answer.trial). A model that can't
+    do the job would have stories set aside for good after a few failures."""
     global _status
+    found = next((m for m in installed() if m["name"] == name), None)
+    if found is None:
+        raise ValueError(f"Ollama doesn't have {name}.")
+    if found["why_not"]:
+        raise ValueError(f"{name} can't be used: {found['why_not'][0].lower()}{found['why_not'][1:]}.")
+    from seasonality.newsdesk.answer import trial
+    if name != model():
+        _unload(model())
+    try:
+        passed = trial(name)
+    except LLMError as e:
+        if e.down:
+            raise
+        passed = False
+    if not passed:
+        raise ValueError(f"{name} couldn't answer a simple test question about a one-line story, so the model wasn't changed.")
+    ST.save_news_model(name)
+    _status = None
+
+
+def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: bool = False, stats: dict | None = None,
+        name: str | None = None) -> dict:
+    """The model's answer as a dict in the given JSON schema. `stats` is filled with where the time went: queue_s waiting for
+    another call, load_s loading the model, writing_s reading the prompt and writing, and the tokens written."""
+    global _status
+    using = name or model()
+    asked = time.monotonic()
+    if stats is not None:
+        stats["model"] = using
     _gate.enter(urgent)
+    began = time.monotonic()
     try:
         r = requests.post(f"{host()}/api/chat", timeout=TIMEOUT, json={
-            "model": model(), "stream": False, "think": False, "format": schema, "keep_alive": KEEP_ALIVE,
+            "model": using, "stream": False, "think": False, "format": schema, "keep_alive": KEEP_ALIVE,
             "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": max_tokens},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
     except requests.ConnectionError:
@@ -94,6 +154,7 @@ def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: boo
     except requests.RequestException as e:
         raise LLMError(f"Ollama didn't answer: {type(e).__name__}") from None
     finally:
+        ended = time.monotonic()
         _gate.leave()
     if r.status_code != 200:
         _status = None
@@ -103,7 +164,11 @@ def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: boo
             why = None
         raise LLMError(f"Ollama: {why or f'HTTP {r.status_code}'}"[:300], down=r.status_code == 404)
     try:
-        out = json.loads(r.json()["message"]["content"])
+        body = r.json()
+        if stats is not None:
+            load = (body.get("load_duration") or 0) / 1e9      # Ollama counts in nanoseconds
+            stats.update(queue_s=began - asked, load_s=load, writing_s=max(0.0, ended - began - load), tokens=body.get("eval_count"))
+        out = json.loads(body["message"]["content"])
     except (ValueError, KeyError, TypeError):
         raise LLMError("the model's answer was cut off or wasn't valid JSON") from None
     if not isinstance(out, dict):
