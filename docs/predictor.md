@@ -7,6 +7,10 @@ of each hour and at the close, and how far it will drop (the day's low) and rise
 page draws the live price as a solid line over the forecast's dashed line, with how far it has strayed. Each forecast,
 the real prices and the errors go in a database, and the next morning's model for the same stock learns from them.
 
+It also forecasts **how violently** the stock will move, hour by hour: the odds of a **spike at the open**, what the price
+usually does if it spikes up or drops, and the effect of **earnings** and **Fed decisions**. See
+[Opening spikes and events](#opening-spikes-and-events).
+
 It's in two places:
 
 - the widget's **Ideas** tab, at the top: each tracked stock's live price, how far it is from the forecast, the forecast
@@ -68,8 +72,45 @@ days, move on, about 500 days in all. That test also sets:
 
 The page shows each target's test result: the model's error, the baseline's error, the skill (how much of the baseline's
 squared error it removes) and how often it got the direction right. For NVDA in December 2026, the hourly path and close
-had about zero skill (direction right 50-55%). The day's **low and high** had real skill: about 9% and 12% less error
-than the baseline. The model can't tell you which way the day goes, but it can tell you how far it is likely to drop.
+had about zero skill (direction right 50-55%), which is why the dashed line is nearly flat. It's the average of every way
+the day could go. The volatility model below sets the 80% range, the low and the high.
+
+## Opening spikes and events
+
+Which way a stock goes after the open is close to a coin flip. How far it goes isn't, so a second model
+(`seasonality/predictor/spikes.py`) forecasts the high-low range of each hour.
+
+**What it knows before the open:** the stock's normal range for that hour (60 days), its last day and week against that
+normal, the size of the pre-market gap, the VIX and its last change, whether the stock's results came out since the last
+close, whether the Fed decides today, and whether it's Monday. It trains on every stock in the database together, because
+one stock has only four earnings days a year. Tracking more stocks gives it more to learn from.
+
+**What comes out of it:**
+
+- **Odds of a spike.** A spike is a move from the pre-market price, before 10:30, of a size the stock reaches on one morning
+  in five. So 20% is normal, and 60% means three times as likely as usual.
+- **Two cases**, dotted on the chart: what the price did on past mornings that spiked up, and on those that dropped, scaled
+  to today's volatility. Neither is the forecast: they show what a spike would look like. Inside the first hour their shape comes
+  from 5-minute bars of 28 large stocks (October to December 2026).
+- **Expected movement by hour** against normal. On a Fed day the 13:30 and 14:30 bars stand out (the decision is at 14:00).
+- **The 80% range, the low and the high.** They widen on wild days and tighten on calm ones, instead of being the same width
+  every day.
+
+**How well it does** (December 2026, days it hadn't seen, 8 stocks and SPY):
+
+| | |
+|---|---|
+| the size of each hour's range | explains 26-32% of the variation that the 60-day normal misses |
+| spike odds | the fifth of mornings with the highest odds: 50% forecast, 47% spiked. The lowest fifth: 6% and 5% |
+| the day's low and high | better than the first model on all seven tracked stocks (NVDA's low: skill 17%, was 9%) |
+| the close inside the 80% range after results | 85% of days, was 65% (48 days) |
+| which way a spike goes | follows the overnight gap 50% of the time: a coin flip |
+
+**Events.** Earnings dates and times come from Yahoo; results after the close count for the next session. Yahoo's future
+dates can be estimates. Fed, jobs and CPI dates are lists in `seasonality/market/macro.py` and
+`seasonality/predictor/events.py`, through 2027: update them yearly. The page lists what's next and what each kind did to the
+stock before. The jobs report and CPI aren't model inputs: they come out at 08:30, so the pre-market gap already
+carries them, and adding them didn't improve the test. The model doesn't see news, expectations or option prices.
 
 ## How it learns from tracked days
 
@@ -80,8 +121,9 @@ Everything goes in `cache/predictor.db` (SQLite):
 | `bars` | every hourly bar downloaded, and each tracked day's 5-minute bars, kept split-adjusted |
 | `tracked` | your stocks |
 | `models` | one row per trained model, pointing at its saved file |
-| `forecasts` | each locked forecast: the model's raw output, the baseline, the corrections applied, the final prices and ranges |
-| `evaluations` | each day's actual prices at every checkpoint, the errors, and the low, high and direction results |
+| `forecasts` | each locked forecast: the model's raw output, the baseline, the corrections applied, the final prices and ranges, the spike odds and cases |
+| `earnings` | when each stock reported, and is due to |
+| `evaluations` | each day's actual prices at every checkpoint, the errors, the low, high and direction results, and whether the open spiked |
 
 The next morning's model uses that history four ways:
 
@@ -114,4 +156,4 @@ works when you open it.
 | `GET /api/predict` | tracked stocks with the current session's forecast at a glance, and the loop's status |
 | `POST /api/predict/track` | `{"ticker": "NVDA"}` starts tracking |
 | `DELETE /api/predict/track/<ticker>` | stops tracking (history kept) |
-| `GET /api/predict/<ticker>` | the day: forecast, live price, errors, scored days, the model. `?date=YYYY-MM-DD` replays a day |
+| `GET /api/predict/<ticker>` | the day: forecast (with `spike`), live price, errors, events, scored days, the model. `?date=YYYY-MM-DD` replays a day |

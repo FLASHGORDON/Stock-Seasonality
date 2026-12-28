@@ -7,6 +7,7 @@
     tracked      the stocks you picked
     models       one row per trained model (the model itself is a JSON file next to the database)
     forecasts    one row per stock per session: the locked forecast, its raw model output and the corrections applied
+    earnings     when each stock reported, and is due to
     evaluations  how far the real day strayed from the forecast, checkpoint by checkpoint; final after the close
 """
 from __future__ import annotations
@@ -49,10 +50,13 @@ CREATE TABLE IF NOT EXISTS evaluations (
     mae_pct REAL, naive_mae_pct REAL, close_err_pct REAL, low_err_pct REAL, high_err_pct REAL,
     direction_hit INTEGER, in_band_pct REAL
 );
+CREATE TABLE IF NOT EXISTS earnings (ticker TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (ticker, ts));
 CREATE INDEX IF NOT EXISTS evaluations_by_ticker ON evaluations (ticker, session);
 """
 
-JSON_COLS = ("raw", "naive", "final", "adjustments", "actual", "errors", "summary")
+# columns added to databases made before them
+ADDED = (("forecasts", "spike", "TEXT"), ("evaluations", "opening", "TEXT"))
+JSON_COLS = ("spike", "opening", "raw", "naive", "final", "adjustments", "actual", "errors", "summary")
 
 
 def _plain(x):
@@ -79,6 +83,9 @@ class DB:
         with self.connect() as con:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA)
+            for table, col, kind in ADDED:
+                if col not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
 
     @contextmanager
     def connect(self):
@@ -141,6 +148,25 @@ class DB:
         df.index = pd.DatetimeIndex(idx, name="ts")
         return df
 
+    def bar_tickers(self, interval: str) -> list[str]:
+        with self.connect() as con:
+            return [r["ticker"] for r in con.execute("SELECT DISTINCT ticker FROM bars WHERE interval=? ORDER BY ticker",
+                                                     (interval,))]
+
+    # ---------------------------------------------------------------- earnings
+    def save_earnings(self, ticker: str, times: list[datetime], now: datetime) -> None:
+        """Past dates are kept for good; future ones are replaced, since companies move them."""
+        if not times:
+            return
+        with self.lock, self.connect() as con:
+            con.execute("DELETE FROM earnings WHERE ticker=? AND ts>=?", (ticker, int(now.timestamp())))
+            con.executemany("INSERT OR IGNORE INTO earnings VALUES (?,?)", [(ticker, int(t.timestamp())) for t in times])
+
+    def earnings(self, ticker: str) -> list[datetime]:
+        with self.connect() as con:
+            rows = con.execute("SELECT ts FROM earnings WHERE ticker=? ORDER BY ts", (ticker,)).fetchall()
+        return [pd.Timestamp(r["ts"], unit="s", tz="UTC").tz_convert("America/New_York").to_pydatetime() for r in rows]
+
     # ---------------------------------------------------------------- tracked stocks
     def tracked(self) -> list[dict]:
         with self.connect() as con:
@@ -186,10 +212,10 @@ class DB:
         """Lock a forecast. A session's first forecast wins: a second call returns the one already stored."""
         with self.lock, self.connect() as con:
             con.execute("INSERT OR IGNORE INTO forecasts (ticker, session, made_at, late, model_id, prev_close, pm_price,"
-                        " pm_time, raw, naive, final, adjustments) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        " pm_time, raw, naive, final, adjustments, spike) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (f["ticker"], f["session"], f["made_at"], int(f["late"]), f.get("model_id"), f["prev_close"],
                          f["pm_price"], f.get("pm_time"), dumps(f["raw"]), dumps(f["naive"]), dumps(f["final"]),
-                         dumps(f["adjustments"])))
+                         dumps(f["adjustments"]), dumps(f["spike"]) if f.get("spike") else None))
         return self.forecast(f["ticker"], f["session"])
 
     def forecast(self, ticker: str, session: str) -> dict | None:
@@ -210,12 +236,14 @@ class DB:
     # ---------------------------------------------------------------- evaluations
     def save_evaluation(self, forecast: dict, ev: dict) -> None:
         with self.lock, self.connect() as con:
-            con.execute("INSERT OR REPLACE INTO evaluations VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            con.execute("INSERT OR REPLACE INTO evaluations (forecast_id, ticker, session, final, updated_at, actual,"
+                        " errors, mae_pct, naive_mae_pct, close_err_pct, low_err_pct, high_err_pct, direction_hit,"
+                        " in_band_pct, opening) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (forecast["id"], forecast["ticker"], forecast["session"], int(ev["final"]),
                          datetime.now().isoformat(timespec="seconds"), dumps(ev["actual"]), dumps(ev["errors"]),
                          ev.get("mae_pct"), ev.get("naive_mae_pct"), ev.get("close_err_pct"), ev.get("low_err_pct"),
                          ev.get("high_err_pct"), None if ev.get("direction_hit") is None else int(ev["direction_hit"]),
-                         ev.get("in_band_pct")))
+                         ev.get("in_band_pct"), dumps(ev["opening"]) if ev.get("opening") else None))
 
     def evaluation(self, forecast_id: int) -> dict | None:
         with self.connect() as con:
@@ -224,7 +252,8 @@ class DB:
     def history(self, ticker: str, before: str | None = None, limit: int = 60, final_only: bool = True) -> list[dict]:
         """A stock's scored days, newest first, each with its forecast (what the next model learns from)."""
         q = ("SELECT e.*, f.raw AS f_raw, f.naive AS f_naive, f.final AS f_final, f.late AS late, f.made_at AS made_at,"
-             " f.pm_price AS pm_price, f.prev_close AS prev_close, f.adjustments AS f_adjustments "
+             " f.pm_price AS pm_price, f.prev_close AS prev_close, f.adjustments AS f_adjustments,"
+             " f.spike AS f_spike "
              "FROM evaluations e JOIN forecasts f ON f.id=e.forecast_id WHERE e.ticker=?")
         args: list = [ticker]
         if final_only:
@@ -237,8 +266,9 @@ class DB:
         for r in rows:
             d = self._row(r)
             for k, name in (("f_raw", "raw"), ("f_naive", "naive"), ("f_final", "predicted"),
-                            ("f_adjustments", "adjustments")):
+                            ("f_adjustments", "adjustments"), ("f_spike", "spike")):
                 v = d.pop(k)
                 d[name] = json.loads(v) if v else None
+            d["sigma"] = (d["spike"] or {}).get("sigma")
             out.append(d)
         return out

@@ -20,6 +20,10 @@ One ridge regression per target on standardized features, recent sessions weight
 target by a walk-forward test (train on the past only, predict the next block of sessions, repeat), and that test's
 out-of-sample errors set how far the model is trusted over the baseline (the blend weight) and the width of the 80%
 band. Days you tracked live add to both, and correct any bias the model shows (`corrections`).
+
+That test finds almost no skill in the path: which way a day goes can't be known before the open. How far it goes can,
+so the volatility model in spikes.py takes over the band, the low and the high whenever it has enough history, and adds
+the odds of an opening spike (`with_spikes`, and `predict`'s `spike`).
 """
 from __future__ import annotations
 
@@ -33,7 +37,7 @@ import pandas as pd
 
 from seasonality.predictor import calendar as C
 
-VERSION = 1
+VERSION = 2              # 2: the volatility model (spikes.py) sets the ranges, the low and the high
 PATH_TARGETS = C.CHECKPOINTS
 TARGETS = (*PATH_TARGETS, "low", "high")
 FEATURES = ("pm_gap", "abs_pm_gap", "ret_1d", "ret_5d", "ret_20d", "range_1d", "vol_20d", "ma20_dist", "rsi14",
@@ -61,7 +65,8 @@ def sessions(bars: pd.DataFrame) -> pd.DataFrame:
     """One row per trading day from hourly bars (New York time index, pre/post included).
 
     full: the day has every regular hourly bar (early closes and gappy days are not trained on)
-    cp_<HH:MM>: price at each checkpoint; low/high/close/last_open: the regular session's
+    cp_<HH:MM>: price at each checkpoint; hi_/lo_<HH:MM>: the high and low of the hour starting then;
+    low/high/close/last_open: the regular session's
     pm: the last pre-market trade (NaN when there was none)
     """
     if bars.empty:
@@ -80,7 +85,8 @@ def sessions(bars: pd.DataFrame) -> pd.DataFrame:
         if row["full"]:
             row["cp_09:30"] = g["open"].iloc[0]
             for start, cp in zip(REGULAR_STARTS, PATH_TARGETS[1:]):
-                row[f"cp_{cp}"] = g["close"].iloc[starts.index(start)]
+                bar = g.iloc[starts.index(start)]
+                row[f"cp_{cp}"], row[f"hi_{start}"], row[f"lo_{start}"] = bar["close"], bar["high"], bar["low"]
         rows[d] = row
     out = pd.DataFrame.from_dict(rows, orient="index").sort_index()
     out["pm"] = pm.reindex(out.index)
@@ -257,10 +263,18 @@ def train(stock: pd.DataFrame, market: pd.DataFrame, session: date, ticker: str 
     }
 
 
+def with_spikes(model: dict, spike: dict | None) -> dict:
+    """Attach the volatility model: the low and high targets are then judged on its test instead of the ridge's."""
+    model["spike"] = spike
+    for name, t in ((spike or {}).get("trust") or {}).items():
+        model["targets"][name] |= t
+    return model
+
+
 # ---------------------------------------------------------------- learning from tracked days
 def corrections(model: dict, live: list[dict]) -> dict:
     """Adjustments from the days you tracked (newest first; each with the forecast's raw model output, its baseline and
-    what really happened, all as log returns from the reference price):
+    what really happened, all as log returns from the reference price, and its own sigmas when it had them):
 
     blend:      the walk-forward test's trust in the model over the baseline, with each tracked day added to it
     bias:       the average error the model still makes on those days, shrunk toward zero while there are few
@@ -269,12 +283,13 @@ def corrections(model: dict, live: list[dict]) -> dict:
     out = {"live_days": len(live), "targets": {}}
     for name in TARGETS:
         t = model["targets"][name]
-        rows = [(d["raw"][name], d["naive"][name], d["actual"][name]) for d in live
+        rows = [(d["raw"][name], d["naive"][name], d["actual"][name], (d.get("sigma") or {}).get(name) or t["sigma"])
+                for d in live
                 if all(isinstance(d.get(k), dict) and d[k].get(name) is not None for k in ("raw", "naive", "actual"))]
         n = len(rows)
         num, den = t["blend_num"], t["blend_den"]
         if n:
-            m, nv, y = (np.array(c, dtype=float) for c in zip(*rows))
+            m, nv, y, sig = (np.array(c, dtype=float) for c in zip(*rows))
             k = LIVE_WEIGHT / model["test_weight"]  # the test's sums are per unit of weight; its latest day weighs 1
             num += k * float(np.sum((m - nv) * (y - nv)))
             den += k * float(np.sum((m - nv) ** 2))
@@ -283,23 +298,28 @@ def corrections(model: dict, live: list[dict]) -> dict:
         if n:
             resid = y - (nv + blend * (m - nv))
             bias = float(resid.mean() * n / (n + BIAS_PRIOR))
-            z2 = ((resid - bias) / max(t["sigma"], 1e-9)) ** 2
+            z2 = ((resid - bias) / np.maximum(sig, 1e-9)) ** 2
             scale = float(np.clip(math.sqrt((z2.sum() + BAND_PRIOR) / (n + BAND_PRIOR)), *BAND_LIMITS))
         out["targets"][name] = {"blend": blend, "bias": bias, "band_scale": scale, "days": n}
     return out
 
 
-def predict(model: dict, x: dict, adj: dict | None = None) -> dict:
-    """{target: {"raw", "naive", "y", "sigma"}} in log returns from the reference price, for one feature row."""
+def predict(model: dict, x: dict, adj: dict | None = None, spike: dict | None = None) -> dict:
+    """{target: {"raw", "naive", "y", "sigma"}} in log returns from the reference price, for one feature row.
+    spike: this morning's volatility forecast (spikes.forecast), which sets the sigmas, the low and the high."""
     xv = (np.array([x[k] for k in model["features"]], dtype=float) - np.array(model["x_mean"])) / np.array(model["x_std"])
     out = {}
     for name in TARGETS:
         t = model["targets"][name]
         a = (adj or {}).get("targets", {}).get(name, {})
         raw = float(t["intercept"] + xv @ np.array(t["coef"]))
+        sigma = t["sigma"]
+        if spike:
+            sigma = spike["sigma"][name]
+            raw = spike.get(name, raw)  # low and high only: the path keeps the ridge's
         blend = a.get("blend", t["blend"])
         y = t["naive"] + blend * (raw - t["naive"]) + a.get("bias", 0.0)
-        out[name] = {"raw": raw, "naive": t["naive"], "y": y, "sigma": t["sigma"] * a.get("band_scale", 1.0)}
+        out[name] = {"raw": raw, "naive": t["naive"], "y": y, "sigma": sigma * a.get("band_scale", 1.0)}
     # the day's low can't be above any point on the expected path, nor its high below one
     path = [out[c]["y"] for c in PATH_TARGETS]
     out["low"]["y"] = min(out["low"]["y"], min(path))
@@ -337,7 +357,8 @@ def summary(model: dict) -> dict:
     """What the page shows about a model: when, on what, and how its walk-forward test went."""
     return {k: model[k] for k in ("ticker", "session", "trained_at", "data_from", "data_to", "n_sessions", "n_test")} | {
         "targets": {n: {k: t.get(k) for k in ("alpha", "blend", "rmse", "naive_rmse", "skill", "direction_hit")}
-                    for n, t in model["targets"].items()}}
+                    for n, t in model["targets"].items()},
+        "spike": model.get("spike") and {k: model["spike"][k] for k in ("stocks", "n_rows", "spike_size", "test")}}
 
 
 # ---------------------------------------------------------------- scoring a day
@@ -387,4 +408,21 @@ def score(forecast: dict, day_bars: pd.DataFrame, now: datetime, final: bool) ->
         "direction_hit": (None if not close or abs(pc / ref - 1) < 1e-6
                           else bool(np.sign(pc - ref) == np.sign(close["actual"] - ref))),
         "in_band_pct": float(np.mean([r["in_band"] for r in done]) * 100) if done else None,
+        "opening": _opening(forecast, b, session, final),
     }
+
+
+def _opening(forecast: dict, regular: pd.DataFrame, session: date, final: bool) -> dict | None:
+    """The first hour against the forecast odds of a spike: how far the price got from pre-market, and whether that was
+    a spike (up, down or none)."""
+    spike, ref = forecast.get("spike"), forecast["pm_price"]
+    end = C.at(session, PATH_TARGETS[1])
+    b = regular[regular.index < end]
+    if not spike or b.empty:
+        return None
+    up, down = math.log(float(b["high"].max()) / ref), -math.log(float(b["low"].min()) / ref)
+    done = final or bool((regular.index >= end).any())
+    side = "up" if up >= down else "down"
+    hit = max(up, down) >= spike["size"]
+    return {"up_pct": math.expm1(up) * 100, "down_pct": math.expm1(-down) * 100, "done": done,
+            "spike": side if hit else "none" if done else None, "odds": spike["odds"]}
