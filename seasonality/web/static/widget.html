@@ -664,7 +664,8 @@ const priceAt = (pts, m) => { let best = null; for (const p of pts) { if (p[0] >
 function predGeom(v, W, H, from) {
   const f = v.forecast, x0 = from ?? 570, x1 = v.close === "13:00" ? 780 : 960;
   const act = (v.actual.points || []).filter((p) => p[0] >= x0 && p[0] <= x1 + 1);
-  const ys = [...f.path.flatMap((p) => [p.lo, p.hi]), ...act.map((p) => p[1]), ...(from != null ? [f.low.price, f.high.price] : [])];
+  const ys = [...f.path.flatMap((p) => [p.lo, p.hi]), ...act.map((p) => p[1]), ...(from != null ? [f.low.price, f.high.price] : []),
+    ...(from != null && f.spike ? [f.spike.up_case.peak, f.spike.down_case.peak] : [])];
   const lo = Math.min(...ys), hi = Math.max(...ys), pad = (hi - lo || 1) * 0.05;
   const X = (m) => ((m - x0) / (x1 - x0)) * W, Y = (y) => ((hi + pad - y) / (hi - lo + 2 * pad)) * H;
   return { f, act, x0, x1, lo: lo - pad, hi: hi + pad, X, Y };
@@ -682,6 +683,8 @@ function predMarks(g, W, H, big) {
     ${big ? ref(f.low.price) + ref(f.high.price) : ""}
     <polyline points="${f.path.map((p) => P(p.minute, p.price)).join(" ")}" fill="none" stroke="${FC}" stroke-width="${big ? 1.8 : 1.5}"
       stroke-dasharray="${big ? "6 4" : "4 3"}" ${nse}/>
+    ${big && f.spike ? [[f.spike.up_case, "var(--pos)"], [f.spike.down_case, "var(--neg)"]].map(([c, color]) => `<polyline points="${c.path.map((p) => P(p.minute, p.price)).join(" ")}"
+      fill="none" stroke="${color}" stroke-width="1.3" stroke-dasharray="1.5 3" ${nse}/>`).join("") : ""}
     ${big ? line(pre, 0.45) : ""}${line(day, 1)}`;
 }
 function predSpark(v) {
@@ -713,7 +716,7 @@ function predChart(t, v) {
     </div>
     <div class="pred-axis">${ticks.map((m) => `<span style="left:${pctX(m)}">${hhmm(m)}</span>`).join("")}</div>
     <div class="pred-key"><span><i></i>price, faint before the open</span><span><i class="fc"></i>forecast, 80% range shaded</span>
-      <span><i class="ref"></i>forecast low / high</span></div>`;
+      <span><i class="ref"></i>forecast low / high</span>${f.spike ? "<span>dotted: if it spikes up or drops at the open</span>" : ""}</div>`;
 }
 // the readout above the chart: at the pointer's time, or the latest price when the pointer is away
 function predReadout(v, m) {
@@ -784,7 +787,13 @@ function predMore(t, v) {
   }
   const made = f.stored === false ? `Preview: locks at ${v.forecast_at} ET` : `${f.late ? "Locked late" : "Locked"} ${f.made_at.slice(11, 16)} ET`
     + `${f.late ? " from pre-open data only" : ""}`;
-  return `${facts}
+  const k = f.spike, nx = v.events?.next?.[0], o = d.opening;
+  const spike = !k ? "" : `<p class="pred-ctx"><b>${Math.round(k.odds * 100)}% chance of an opening spike</b> (normally ${Math.round(k.normal_odds * 100)}%): ${k.size_pct.toFixed(1)}% or more
+      from pre-market before 10:30. Up case ${usd(k.up_case.peak)}, down case ${usd(k.down_case.peak)}; either way is about as likely.
+      ${o?.spike === "up" ? `It spiked up ${spct(o.up_pct)}.` : o?.spike === "down" ? `It spiked down ${spct(o.down_pct)}.` : o?.done ? "It didn't spike." : ""}
+      ${k.events.map((e) => `<b>${esc(e.label)}</b> ${esc(e.when)}.`).join(" ")} Whole day: ${k.day_ratio.toFixed(1)}× its normal movement.
+      ${nx ? `Next: ${esc(nx.label)}, ${esc(nx.session)}.` : ""}</p>`;
+  return `${facts}${spike}
     <div class="d-h3">Checkpoints (ET)</div>
     <table class="pred-cp"><thead><tr><th>Time</th><th>Forecast</th><th>80% range</th><th>Actual</th><th>Off</th></tr></thead><tbody>${cps}</tbody></table>
     ${note ? `<p class="pred-note">${note}</p>` : ""}
@@ -809,7 +818,7 @@ function predRow(t, v) {
     <div class="pred-sum" data-pred="${esc(t.ticker)}" role="button" tabindex="0" aria-expanded="${open}"
       title="${esc(t.name)}: ${open ? "collapse" : "show the chart and details"}">
       <div class="top"><span class="t">${esc(t.ticker)}</span>${top}<span class="chev" aria-hidden="true">${open ? "▾" : "▸"}</span></div>
-      <div class="info">close ${usd(close.price)} · low ${usd(f.low.price)}${low}${err} · ${state}${v.is_today ? "" : ` · ${esc(v.session)}`}</div>
+      <div class="info">close ${usd(close.price)} · low ${usd(f.low.price)}${low}${f.spike ? ` · spike odds ${Math.round(f.spike.odds * 100)}%${f.spike.events.length ? ` (${esc(f.spike.events[0].label)})` : ""}` : ""}${err} · ${state}${v.is_today ? "" : ` · ${esc(v.session)}`}</div>
       ${open ? "" : predSpark(v)}</div>
     ${open ? `<div class="pred-more">${predChart(t.ticker, v)}${predMore(t, v)}</div>` : ""}</div>`;
 }

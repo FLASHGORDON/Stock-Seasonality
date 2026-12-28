@@ -3,6 +3,7 @@ one day. Columns are lower case and the index is New York time. A failed downloa
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 import pandas as pd
 import yfinance as yf
@@ -32,6 +33,20 @@ def bars(ticker: str, interval: str, days: int) -> pd.DataFrame:
         log.warning("Predictor: %s %s bars failed: %s", ticker, interval, e)
         raw = None
     return _frame(raw)
+
+
+def earnings(ticker: str) -> list[datetime]:
+    """When the company reported (or is due to), New York time, newest first; about four years. Empty for funds."""
+    try:
+        d = yf.Ticker(ticker).get_earnings_dates(limit=20)
+    except Exception as e:
+        log.info("Predictor: no earnings dates for %s: %s", ticker, e)
+        return []
+    if d is None or d.empty:
+        return []
+    idx = pd.DatetimeIndex(d.index)
+    idx = idx.tz_localize("America/New_York") if idx.tz is None else idx.tz_convert("America/New_York")
+    return [t.to_pydatetime() for t in idx.unique()]
 
 
 def name(ticker: str) -> str | None:

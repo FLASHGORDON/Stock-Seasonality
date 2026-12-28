@@ -29,6 +29,18 @@
     .key.fc { border-top: 2px dashed var(--s2); }
     .key.band { height: 10px; border: 0; background: color-mix(in srgb, var(--s2) 16%, transparent); }
     .key.ref { border-top: 1.5px dashed var(--ink-2); }
+    .key.up { border-top: 2px dotted var(--good); }
+    .key.down { border-top: 2px dotted var(--critical); }
+    .events { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+    .ev { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: color-mix(in srgb, var(--s2) 18%, transparent); }
+    .ev.next { background: var(--surface-2); color: var(--ink-2); font-weight: 400; }
+    .lead { font-size: 14px; line-height: 1.55; margin: 6px 0 12px; }
+    .hours { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; margin: 8px 0 4px; }
+    .hour { text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .hour .col { height: 96px; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--grid); position: relative; }
+    .hour .fill { width: 60%; max-width: 44px; background: var(--s2); border-radius: 4px 4px 0 0; }
+    .hour .norm { position: absolute; left: 12%; right: 12%; height: 0; border-top: 2px solid var(--ink-2); }
+    .hour .sub { font-size: 11px; }
     .key.pre { border-top-color: color-mix(in srgb, var(--s1) 45%, transparent); }
     .chart-box.predict { height: 360px; }
     .tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
@@ -175,6 +187,58 @@
       </div>`;
     }
 
+    // ------------------------------------------------------------ how it may move: the opening spike, hour by hour, events
+    const pc0 = (x) => `${Math.round(x * 100)}%`;
+    const EVKEY = { earnings: "its results", fomc: "the Fed decision", jobs: "the jobs report", cpi: "CPI" };
+    function moveCard(d) {
+      const k = d.forecast?.spike, ev = d.events;
+      if (!k && !ev) return "";
+      const today = k?.events ?? ev?.today ?? [];
+      const chips = `<div class="events">${today.map((e) => `<span class="ev">${esc(e.label)}: ${esc(e.when)}</span>`).join("")
+        || `<span class="ev next">No scheduled event this session</span>`}${(ev?.next || []).map((e) =>
+        `<span class="ev next">Next ${esc(EVKEY[e.kind] || e.label)}: ${dayName(e.session)}, ${esc(e.when)}</span>`).join("")}</div>`;
+      if (!k) return `<section class="card"><h3>How it may move</h3>${chips}${pastTable(ev)}</section>`;
+      const o = d.deviation?.opening, up = k.up_case, dn = k.down_case;
+      const happened = !o ? "" : o.spike === "up" ? ` <b>It spiked up: ${pct(o.up_pct)} at the most.</b>` : o.spike === "down" ? ` <b>It spiked down: ${pct(o.down_pct)} at the most.</b>`
+        : o.done ? ` <b>No spike: the first hour stayed between ${pct(o.down_pct)} and ${pct(o.up_pct)}.</b>` : "";
+      const why = k.why.map((w) => `${esc(w.name)} ${w.push_pct > 0 ? "adds" : "takes off"} ${Math.abs(w.push_pct).toFixed(0)}%`).join(", ");
+      const big = Math.max(...k.hours.flatMap((h) => [h.range_pct, h.normal_pct]));
+      const bars = k.hours.map((h, i) => `<div class="hour" title="${h.t}: expected high-low range ${h.range_pct.toFixed(2)}%, normally ${h.normal_pct.toFixed(2)}%">
+          <div>${h.range_pct.toFixed(1)}%</div>
+          <div class="col"><div class="fill" style="height:${(h.range_pct / big * 100).toFixed(1)}%"></div><div class="norm" style="bottom:${(h.normal_pct / big * 100).toFixed(1)}%"></div></div>
+          <div>${h.t}</div><div class="sub">${h.ratio.toFixed(1)}×</div></div>`).join("");
+      const t = d.model?.spike?.test;
+      const tested = t && isNum(t.top_odds) ? `<p class="sub">Tested on ${t.days.toLocaleString()} past stock-days the model hadn't seen: on the fifth of mornings with the highest odds it said
+          ${pc0(t.top_odds)} and ${pc0(t.top_rate)} spiked; on the fifth with the lowest, it said ${pc0(t.low_odds)} and ${pc0(t.low_rate)} did.
+          ${isNum(t.with_gap) ? `The direction is a coin flip: spikes followed the overnight gap ${pc0(t.with_gap)} of the time, so both cases are drawn.` : ""}</p>` : "";
+      return `<section class="card"><h3>How it may move</h3>${chips}
+        <p class="lead"><b>${pc0(k.odds)} chance of a spike at the open</b> (normally ${pc0(k.normal_odds)}): a move of ${k.size_pct.toFixed(1)}% or more from the pre-market
+          price before 10:30, up ${pc0(k.up)} or down ${pc0(k.down)}.${happened}</p>
+        <div class="tiles">
+          <div class="tile"><div class="k">If it spikes up</div><div class="v sm">${usd(up.peak)}</div><div class="d">${pct(up.peak_pct)} at the peak, then ${usd(up.path.at(-1).price)} by the close</div></div>
+          <div class="tile"><div class="k">If it drops</div><div class="v sm">${usd(dn.peak)}</div><div class="d">${pct(dn.peak_pct)} at the bottom, then ${usd(dn.path.at(-1).price)} by the close</div></div>
+          <div class="tile"><div class="k">Whole day</div><div class="v sm">${k.day_ratio.toFixed(1)}× normal</div><div class="d">expected movement against its last 60 days</div></div>
+        </div>
+        ${why ? `<p class="sub" style="margin-top:8px">First hour's expected range: ${why}.</p>` : ""}
+        <h3 style="margin-top:16px">Expected movement by hour</h3>
+        <p class="sub">High-low range of the hour starting then (ET). The line is this stock's normal for that hour.</p>
+        <div class="hours">${bars}</div>${tested}${pastTable(ev)}</section>`;
+    }
+    function pastTable(ev) {
+      const p = ev?.past || [];
+      if (!p.length) return "";
+      const n = (x) => (isNum(x) ? `${x.toFixed(1)}%` : "–");
+      const last = p.find((r) => r.kind === "earnings")?.last || [];
+      return `<h3 style="margin-top:16px">What past events did to it</h3><div class="table-wrap"><table><thead><tr><th>Sessions</th><th class="num">Days</th>
+          <th class="num" title="Typical size of the open's jump from the previous close, either way">Gap at the open</th><th class="num">Opened up</th>
+          <th class="num" title="Typical furthest move from the pre-market price before 10:30">First hour</th>
+          <th class="num" title="Typical high-low range from 14:30 to 15:30">14:30 hour</th><th class="num">Day's range</th></tr></thead><tbody>
+        ${p.map((r) => `<tr><td>${esc(r.label)}</td><td class="num">${r.n}</td><td class="num">±${n(r.gap_abs_pct)}</td><td class="num">${r.gap_up} of ${r.n}</td>
+          <td class="num">±${n(r.first_hour_pct)}</td><td class="num">${n(r.fed_hour_pct)}</td><td class="num">${n(r.day_range_pct)}</td></tr>`).join("")}</tbody></table></div>
+        ${last.length ? `<p class="sub">Last results, open against the previous close, then open to close: ${last.map((x) => `${dayName(x.session)} ${pct(x.gap_pct, 1)}, ${pct(x.day_pct, 1)}`).join(" · ")}</p>` : ""}
+        <p class="sub">Medians. Jobs and CPI are out at 08:30, so most of their effect is already in the pre-market price.</p>`;
+    }
+
     function checkpointTable(d) {
       const f = d.forecast, v = d.deviation;
       const rows = v.errors.map((e) => `<tr><td>${e.t}${e.t === "09:30" ? " open" : e.t === "16:00" ? " close" : ""}</td>
@@ -204,6 +268,7 @@
           ${t("Direction right", isNum(s.direction_hit_pct) ? `${s.direction_hit_pct.toFixed(0)}%` : "–", "close up or down from pre-market")}
           ${t("Low (drop) error", abspct(s.low_abs_err_pct), `high ${abspct(s.high_abs_err_pct)} · close ${abspct(s.close_abs_err_pct)}`)}
           ${t("Inside the 80% range", isNum(s.in_band_pct) ? `${s.in_band_pct.toFixed(0)}%` : "–", "of checkpoints (80% is right)")}
+          ${s.spike_days ? t("Opening spikes", `${s.spikes} of ${s.spike_days} days`, `the odds added up to ${s.spikes_expected.toFixed(1)}`) : ""}
         </div>
         <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Day</th><th class="num">Pre-market</th>
           <th class="num">Forecast close</th><th class="num">Actual close</th><th class="num">Forecast low</th><th class="num">Actual low</th>
@@ -250,6 +315,8 @@
             prices and the error are stored in <code>predictor.db</code>. The next morning's model trains on all the stored hourly
             history (it keeps growing past Yahoo's two years), adds the tracked days to its test, which sets how much it trusts itself over the
             baseline, removes any average bias they show, and widens or narrows the 80% range to match how often prices really fell in it.</p>
+          ${m.spike ? `<p><b>Size and direction are forecast apart.</b> Direction barely beats a coin flip, so the path stays near pre-market. The size of the moves is
+            forecast by a second model, trained on ${m.spike.stocks.length} stocks together (${m.spike.n_rows.toLocaleString()} days): it sets the 80% range, the low, the high and the odds of a spike.</p>` : ""}
         </div></section>`;
     }
 
@@ -258,20 +325,21 @@
       const head = `<div class="head"><h1>${esc(d.ticker)}</h1><span class="nm">${esc(d.name || "")}</span>
         <span class="sub">${dayName(d.session)}${d.is_today ? " (today)" : ""}</span>${statusPill(d)}<span class="grow"></span></div>`;
       if (!f) {
-        $("#view").innerHTML = `<section class="card">${head}${noForecast(d)}</section>${historyCard(d)}${modelCard(d)}`;
+        $("#view").innerHTML = `<section class="card">${head}${noForecast(d)}</section>${moveCard(d)}${historyCard(d)}${modelCard(d)}`;
         destroyChart();
         return;
       }
       const gap = chg(f.pm_price, f.prev_close);
       $("#view").innerHTML = `<section class="card">${head}
           <p class="sub" style="margin-top:4px">From ${f.pm_time ? `the last pre-market trade, ${usd(f.pm_price)} at ${f.pm_time} ET` : `the previous close, ${usd(f.pm_price)} (no pre-market trades)`}:
-            ${f.pm_time ? `${pct(gap)} from the previous close of ${usd(f.prev_close)}. ` : ""}The dashed line is the forecast, made once before the open; the solid line is the real price.</p>
+            ${f.pm_time ? `${pct(gap)} from the previous close of ${usd(f.prev_close)}. ` : ""}The dashed line is the average of every way the day could go, so it is nearly flat; ${f.spike ? "the dotted lines are what an opening spike has looked like, and " : ""}the solid line is the real price.</p>
           ${tiles(d)}
           <div class="legend" aria-hidden="true"><span><i class="key"></i>Price</span><span><i class="key pre"></i>Pre-market</span>
-            <span><i class="key fc"></i>Forecast</span><span><i class="key band"></i>80% range</span><span><i class="key ref"></i>Forecast low and high</span></div>
+            <span><i class="key fc"></i>Forecast</span><span><i class="key band"></i>80% range</span><span><i class="key ref"></i>Forecast low and high</span>
+            ${f.spike ? `<span><i class="key up"></i>If it spikes up</span><span><i class="key down"></i>If it drops</span>` : ""}</div>
           <div class="chart-box predict"><canvas id="cv" role="img" aria-label="${esc(d.ticker)} price against the forecast for ${dayName(d.session)}; the table below has every value"></canvas><div class="tip" id="tip" hidden></div></div>
           <h3 style="margin-top:16px">Checkpoints</h3>${checkpointTable(d)}
-        </section>${historyCard(d)}${modelCard(d)}`;
+        </section>${moveCard(d)}${historyCard(d)}${modelCard(d)}`;
       drawChart(d);
     }
 
@@ -298,7 +366,8 @@
       const lastAt = pts.length ? pts.at(-1)[0] : 570, firstAt = pts.length ? pts[0][0] : 480;
       const xmin = lastAt > 480 ? 480 : Math.max(240, Math.floor(firstAt / 60) * 60), xmax = d.close === "13:00" ? 780 : 960;
       const seen = pts.filter((p) => p[0] >= xmin && p[0] <= xmax + 1);
-      const ys = [...seen.map((p) => p[1]), ...path.flatMap((p) => [p.lo, p.hi]), f.low.price, f.high.price];
+      const ys = [...seen.map((p) => p[1]), ...path.flatMap((p) => [p.lo, p.hi]), f.low.price, f.high.price,
+        ...(f.spike ? [f.spike.up_case.peak, f.spike.down_case.peak] : [])];
       const span = (Math.max(...ys) - Math.min(...ys)) || 1;
       const step = [0.05, 0.1, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100].find((s) => span / s <= 8) || 100;
       const ymin = Math.floor((Math.min(...ys) - span * 0.03) / step) * step, ymax = Math.ceil((Math.max(...ys) + span * 0.03) / step) * step;
@@ -335,6 +404,8 @@
             fill: "-1", backgroundColor: s2 + (dark ? "1c" : "29") },
           { label: "Forecast", data: path.map((p) => ({ x: p.minute, y: p.price })), borderColor: s2, borderWidth: 2, borderDash: [6, 4],
             pointRadius: 4, pointBackgroundColor: s2, pointBorderColor: surface, pointBorderWidth: 2, tension: 0 },
+          ...(f.spike ? [["If it spikes up", f.spike.up_case, css("--good")], ["If it drops", f.spike.down_case, css("--critical")]].map(([label, c, color]) => (
+            { label, data: c.path.map((p) => ({ x: p.minute, y: p.price })), borderColor: color, borderWidth: 1.5, borderDash: [2, 3], pointRadius: 0, tension: 0 })) : []),
           { label: "Price", data: seen.map((p) => ({ x: p[0], y: p[1] })), borderColor: s1, borderWidth: 2, pointRadius: 0, tension: 0,
             segment: { borderColor: (ctx) => (ctx.p1.parsed.x <= 570 ? s1 + "73" : s1) } },
         ] },
@@ -362,6 +433,7 @@
         if (act && m - act[0] < 30) rows.push(["Price", usd(act[1])]);
         if (fc) rows.push(["Forecast", usd(fc)], ["80% range", `${usd(logInterp(path, m, "lo"))}–${usd(logInterp(path, m, "hi"))}`]);
         if (act && fc && m - act[0] < 30 && m >= 570) rows.push(["Off by", pct(chg(act[1], fc))]);
+        if (f.spike && m >= 570) rows.push(["Spike up / drop", `${usd(logInterp(f.spike.up_case.path, m, "price"))} / ${usd(logInterp(f.spike.down_case.path, m, "price"))}`]);
         chart._hoverX = px; chart.draw();
         if (!rows.length) { tip.hidden = true; return; }
         tip.innerHTML = `<b>${hhmm(m)} ET</b>${rows.map(([k, v]) => `<div class="r"><span>${k}</span><span>${v}</span></div>`).join("")}`;

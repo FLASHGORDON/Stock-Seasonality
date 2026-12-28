@@ -24,12 +24,16 @@ import pandas as pd
 from seasonality.config.paths import CACHE_DIR
 from seasonality.predictor import calendar as C
 from seasonality.predictor import data as D
+from seasonality.predictor import events as E
 from seasonality.predictor import model as M
+from seasonality.predictor import spikes as S
 from seasonality.predictor.db import DB
 
 log = logging.getLogger(__name__)
 
 MARKET = "SPY"
+VIX = "^VIX"
+VIX_DAYS = 1500
 MAX_TRACKED = 12
 LIVE_TTL = 30            # seconds a live minute-bar download is reused
 PREVIEW_TTL = 5 * 60     # ... and an unstored pre-09:25 preview
@@ -56,6 +60,7 @@ class Predictor:
         self._guard = threading.Lock()
         self._locks: dict[str, threading.Lock] = {}
         self._refreshed: set[tuple[str, date]] = set()
+        self._sessions: dict[str, tuple] = {}
         self._live: dict[tuple[str, date], tuple[float, pd.DataFrame]] = {}
         self._preview: dict[tuple[str, date], tuple[float, dict]] = {}
         self.thread: threading.Thread | None = None
@@ -67,8 +72,8 @@ class Predictor:
             return self._locks.setdefault(key, threading.Lock())
 
     # ---------------------------------------------------------------- price history
-    def _hourly(self, ticker: str, session: date) -> pd.DataFrame:
-        """Every stored hourly bar for the stock, topped up from Yahoo once per session."""
+    def _top_up(self, ticker: str, session: date) -> None:
+        """Add the hourly bars since the last download, once per session."""
         with self._lock(f"hourly:{ticker}"):
             if (ticker, session) not in self._refreshed:
                 last = self.db.last_bar(ticker, "1h")
@@ -76,13 +81,71 @@ class Predictor:
                     D.MAX_HOURLY_DAYS, (self.clock().date() - last.date()).days + 3)
                 if self.db.upsert_bars(ticker, "1h", self.source.bars(ticker, "1h", days)):
                     self._refreshed.add((ticker, session))  # a failed download is retried on the next call
-        return self.db.bars(ticker, "1h")
 
     def _sessions_before(self, ticker: str, session: date) -> pd.DataFrame:
         """Daily sessions built only from bars before the session's open: nothing the forecast couldn't have known."""
-        bars = self._hourly(ticker, session)
-        s = M.sessions(bars[bars.index < C.at(session, C.OPEN)])
-        return s[s.index < session] if not s.empty else s
+        self._top_up(ticker, session)
+        return self._stored_sessions(ticker, session)
+
+    def _stored_sessions(self, ticker: str, session: date) -> pd.DataFrame:
+        """The same from the database alone. Kept in memory: every stock's model trains on all of them."""
+        with self._lock(f"sessions:{ticker}"):  # the widget opens every stock at once: build each one's days once
+            last = self.db.last_bar(ticker, "1h")
+            hit = self._sessions.get(ticker)
+            if hit and hit[0] == (session, last):
+                return hit[1]
+            s = M.sessions(self.db.bars(ticker, "1h", end=C.at(session, C.OPEN)))
+            s = s[s.index < session] if not s.empty else s
+            self._sessions[ticker] = ((session, last), s)
+            return s
+
+    # ---------------------------------------------------------------- volatility: events, VIX and every stored stock
+    def _earnings(self, ticker: str, session: date) -> list[datetime]:
+        """The stock's report times, asked from Yahoo once per session."""
+        if ticker == MARKET:
+            return []
+        with self._lock(f"earnings:{ticker}"):
+            if (f"earnings:{ticker}", session) not in self._refreshed:
+                self.db.save_earnings(ticker, self.source.earnings(ticker), self.clock())
+                self._refreshed.add((f"earnings:{ticker}", session))
+        return self.db.earnings(ticker)
+
+    def _vix(self, session: date) -> pd.Series:
+        """VIX closes before the session, by day."""
+        with self._lock("vix"):
+            if (VIX, session) not in self._refreshed:
+                last = self.db.last_bar(VIX, "1d")
+                days = VIX_DAYS if last is None else (self.clock().date() - last.date()).days + 5
+                self.db.upsert_bars(VIX, "1d", self.source.bars(VIX, "1d", days))
+                self._refreshed.add((VIX, session))
+        v = self.db.bars(VIX, "1d", end=C.at(session, "00:00"))["close"].dropna()
+        return pd.Series(v.to_numpy(float), index=pd.Index(v.index.date))
+
+    def _spike_model(self, ticker: str, session: date) -> dict | None:
+        """The volatility model, trained on every stock with hourly bars in the database. None when it can't be."""
+        try:
+            vix, pool = self._vix(session), {}
+            for t in sorted({ticker, MARKET, *self.db.bar_tickers("1h")}):
+                s = self._stored_sessions(t, session)
+                if not s.empty:
+                    pool[t] = S.frame(s, self._earnings(t, session), vix)
+            return S.train(pool, ticker)
+        except Exception:
+            log.exception("Predictor: no volatility model for %s", ticker)
+            return None
+
+    def _spike(self, model: dict, ticker: str, session: date, pm: float | None) -> dict | None:
+        if not model.get("spike"):
+            return None
+        earnings = self._earnings(ticker, session)
+        f = S.frame(self._stored_sessions(ticker, session), earnings, self._vix(session), session, pm)
+        return S.forecast(model["spike"], f, E.on(session, earnings))
+
+    def events(self, ticker: str, session: date) -> dict:
+        """The scheduled events ahead of a session, and how the stock's past ones went."""
+        earnings = self._earnings(ticker, session)
+        return {"today": E.on(session, earnings), "next": E.upcoming(earnings, session),
+                "past": E.reactions(self._stored_sessions(ticker, session), earnings)}
 
     def day_bars(self, ticker: str, session: date) -> tuple[pd.DataFrame, int]:
         """One session's bars from 04:00 to 20:00 ET and their length in minutes: live 1-minute bars while they're
@@ -128,19 +191,31 @@ class Predictor:
         """The model for this session: trained once (on every complete day before it), saved, and reused all day."""
         with self._lock(f"model:{ticker}"):
             row = self.db.model(ticker, session.isoformat())
-            if row and row["session"] == session.isoformat() and Path(row["path"]).exists():
-                return M.load(row["path"]), row
+            old = self._load(row)
+            if old and row["session"] == session.isoformat():
+                return old, row
             try:
                 model = M.train(self._sessions_before(ticker, session), self._sessions_before(MARKET, session),
                                 session, ticker)
+                M.with_spikes(model, self._spike_model(ticker, session))
             except M.NotEnoughData:
-                if row and Path(row["path"]).exists():  # e.g. Yahoo is down: yesterday's model still works
+                if old:  # e.g. Yahoo is down: yesterday's model still works
                     log.warning("Predictor: %s retrain failed, using the model from %s", ticker, row["session"])
-                    return M.load(row["path"]), row
+                    return old, row
                 raise
             path = M.save(model, self.model_dir)
             return model, self.db.model_by_id(self.db.save_model(ticker, session.isoformat(), str(path),
                                                                  M.summary(model)))
+
+    @staticmethod
+    def _load(row: dict | None) -> dict | None:
+        """A saved model, or None when its file is gone or from an older version of the app (it's then retrained)."""
+        if not row or not Path(row["path"]).exists():
+            return None
+        try:
+            return M.load(row["path"])
+        except ValueError:
+            return None
 
     def build(self, ticker: str, session: date, now: datetime) -> dict:
         """A forecast for the session from what was known before its open (not stored)."""
@@ -153,7 +228,8 @@ class Predictor:
         if x[list(M.FEATURES)].isna().any():
             raise ValueError(f"Not enough recent history for {ticker} to forecast {session}")
         adj = M.corrections(model, self.db.history(ticker, before=session.isoformat(), limit=LEARN_DAYS))
-        pred = M.predict(model, x.to_dict(), adj)
+        spike = self._spike(model, ticker, session, pm)
+        pred = M.predict(model, x.to_dict(), adj, spike)
         ref = float(x["ref"])
         px = M.prices(pred, ref)
         return {
@@ -162,7 +238,7 @@ class Predictor:
             "pm_price": ref, "pm_time": pm_time if pm else None,
             "raw": {k: v["raw"] for k, v in pred.items()}, "naive": {k: v["naive"] for k, v in pred.items()},
             "final": {k: {**px[k], "y": pred[k]["y"], "sigma": pred[k]["sigma"]} for k in pred},
-            "adjustments": adj,
+            "adjustments": adj, "spike": spike,
         }
 
     def lock(self, ticker: str, session: date, now: datetime | None = None) -> dict:
@@ -299,12 +375,20 @@ class Predictor:
             out["deviation"] = None
         model_row = self.db.model_by_id(f.get("model_id")) if f else self.db.model(ticker)
         out["model"] = model_row and {**model_row["summary"], "path": model_row["path"], "id": model_row["id"]}
+        out["events"] = self._events_for_view(ticker, session)
         history = self.db.history(ticker, limit=120)
         out["history"] = [_history_row(h) for h in history]
         out["summary"] = _summary(history)
         out["next_session"] = (C.next_trading_day(today).isoformat() if ph["phase"] == "after"
                                else ph["session"] if ph["phase"] == "closed" else None)
         return out
+
+    def _events_for_view(self, ticker: str, session: date) -> dict | None:
+        try:
+            return self.events(ticker, session)
+        except Exception as e:  # extra information: never in the way of the forecast
+            log.warning("Predictor: no events for %s: %s", ticker, e)
+            return None
 
     # ---------------------------------------------------------------- background loop
     def start(self) -> None:
@@ -355,7 +439,22 @@ def _forecast_payload(f: dict) -> dict:
             "pm_time": f["pm_time"], "prev_close": f["prev_close"], "path": path,
             "low": {k: fin["low"][k] for k in ("price", "lo", "hi", "naive")},
             "high": {k: fin["high"][k] for k in ("price", "lo", "hi", "naive")},
-            "adjustments": f["adjustments"]}
+            "adjustments": f["adjustments"], "spike": _spike_payload(f)}
+
+
+def _spike_payload(f: dict) -> dict | None:
+    """The opening-spike forecast in prices and percentages."""
+    s, ref = f.get("spike"), f["pm_price"]
+    if not s:
+        return None
+    pct = lambda y: math.expm1(y) * 100  # noqa: E731
+    case = lambda c: {"peak": ref * math.exp(c["peak"]), "peak_pct": pct(c["peak"]),  # noqa: E731
+                      "path": [{"minute": m, "price": ref * math.exp(y)} for m, y in c["path"]]}
+    return {"odds": s["odds"], "normal_odds": s["normal_odds"], "up": s["up"], "down": s["down"], "size_pct": pct(s["size"]),
+            "day_ratio": s["day_ratio"], "events": s["events"], "why": s["why"],
+            "hours": [{"t": h["t"], "minute": C.minute(h["t"]), "range_pct": pct(h["range"]), "normal_pct": pct(h["normal"]),
+                       "ratio": h["ratio"]} for h in s["hours"]],
+            "up_case": case(s["up_case"]), "down_case": case(s["down_case"])}
 
 
 def _interp(path: list[dict], minute: float, key: str) -> float | None:
@@ -394,7 +493,7 @@ def _history_row(h: dict) -> dict:
             "mae_pct": h["mae_pct"], "naive_mae_pct": h["naive_mae_pct"], "close_err_pct": h["close_err_pct"],
             "low_err_pct": h["low_err_pct"], "high_err_pct": h["high_err_pct"],
             "direction_hit": None if h["direction_hit"] is None else bool(h["direction_hit"]),
-            "in_band_pct": h["in_band_pct"]}
+            "in_band_pct": h["in_band_pct"], "opening": h.get("opening")}
 
 
 def _mean(xs) -> float | None:
@@ -407,7 +506,10 @@ def _summary(history: list[dict]) -> dict:
     n = len(history)
     dirs = [h["direction_hit"] for h in history if h["direction_hit"] is not None]
     beat = [h["mae_pct"] < h["naive_mae_pct"] for h in history if h["mae_pct"] is not None and h["naive_mae_pct"] is not None]
+    opens = [h["opening"] for h in history if (h.get("opening") or {}).get("done")]
     return {"days": n,
+            "spike_days": len(opens), "spikes": sum(o["spike"] in ("up", "down") for o in opens),
+            "spikes_expected": float(sum(o["odds"] for o in opens)) if opens else None,
             "mae_pct": _mean(h["mae_pct"] for h in history),
             "naive_mae_pct": _mean(h["naive_mae_pct"] for h in history),
             "close_abs_err_pct": _mean(abs(h["close_err_pct"]) if h["close_err_pct"] is not None else None for h in history),

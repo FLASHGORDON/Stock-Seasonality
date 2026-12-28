@@ -7,7 +7,9 @@ import pandas as pd
 import pytest
 
 from seasonality.predictor import calendar as C
+from seasonality.predictor import events as E
 from seasonality.predictor import model as M
+from seasonality.predictor import spikes as S
 from seasonality.predictor import tracker as TR
 from seasonality.predictor.db import DB
 
@@ -27,9 +29,9 @@ def trading_days(end: date, n: int) -> list[date]:
 
 
 def synth(days: list[date], seed: int, fade: float = -0.6, market_gaps: np.ndarray | None = None,
-          start: float = 100.0) -> tuple[pd.DataFrame, np.ndarray]:
+          start: float = 100.0, wild: set[date] = frozenset()) -> tuple[pd.DataFrame, np.ndarray]:
     """Hourly bars like Yahoo's (pre-market, 7 regular bars, after hours). The day's move after the open fades
-    `fade` of the pre-market gap, plus noise: a signal the model should find."""
+    `fade` of the pre-market gap, plus noise: a signal the model should find. On `wild` days every move is 4x."""
     rng = np.random.default_rng(seed)
     gaps = rng.normal(0, 0.01, len(days)) + (0.5 * market_gaps if market_gaps is not None else 0)
     rows, c = [], start
@@ -37,7 +39,7 @@ def synth(days: list[date], seed: int, fade: float = -0.6, market_gaps: np.ndarr
         pm = c * np.exp(g)
         pre = np.linspace(c, pm, 7)[1:]  # six pre-market bar closes ending at the gap
         o = pm * np.exp(rng.normal(0, 0.0005))
-        drift = np.cumsum(np.full(7, fade * g / 7) + rng.normal(0, 0.003, 7))
+        drift = np.cumsum(np.full(7, fade * g / 7) + rng.normal(0, 0.003, 7) * (4 if d in wild else 1))
         reg = o * np.exp(drift)
         post = reg[-1] * np.exp(np.cumsum(rng.normal(0, 0.001, 4)))
         closes = [*pre, *reg, *post]
@@ -81,6 +83,10 @@ class FakeYahoo:
     def __init__(self, hourly: dict[str, pd.DataFrame], clock: Clock):
         self.hourly, self.clock, self.calls = hourly, clock, []
         self._min: dict[str, pd.DataFrame] = {}
+        self.reports: dict[str, list[datetime]] = {}
+
+    def earnings(self, ticker):
+        return self.reports.get(ticker, [])
 
     def bars(self, ticker, interval, days):
         self.calls.append((ticker, interval))
@@ -213,7 +219,7 @@ def test_save_and_load_round_trip(world, tmp_path):
     path = M.save(m, tmp_path / "models")
     assert path.name == f"{TODAY}.json" and (path.parent / "latest.json").exists()
     assert M.load(path) == m
-    path.write_text(path.read_text().replace('"version": 1', '"version": 99'))
+    path.write_text(path.read_text().replace(f'"version": {M.VERSION}', '"version": 99'))
     with pytest.raises(ValueError):
         M.load(path)
 
@@ -343,6 +349,131 @@ def test_early_close_days_are_skipped(world):
     p.track("ABC")
     clock.t = C.at(date(2026, 12, 24), "10:00")
     assert p.tick()["locked"] == [] and p.view("ABC")["status"] == "early_close"
+
+
+# ---------------------------------------------------------------- events and opening spikes
+def test_results_move_the_session_that_first_trades_on_them():
+    fri, mon = date(2026, 12, 18), date(2026, 12, 21)
+    assert E.reaction_session(C.at(fri, "16:05")) == mon and E.reaction_session(C.at(fri, "07:00")) == fri
+    assert E.reaction_session(C.at(date(2026, 12, 24), "16:05")) == date(2026, 12, 28)  # over Christmas
+    assert E.earnings_sessions([C.at(fri, "16:05")], [fri], upcoming=mon) == {mon}
+    kinds = [e["kind"] for e in E.on(date(2026, 12, 9), [C.at(date(2026, 12, 8), "16:05")])]
+    assert kinds == ["earnings", "fomc"]
+    nxt = E.upcoming([C.at(date(2027, 1, 20), "16:05")], TODAY)
+    assert [(e["kind"], e["session"]) for e in nxt] == [("jobs", "2027-01-08"), ("cpi", "2027-01-13"),
+                                                        ("earnings", "2027-01-21"), ("fomc", "2027-01-27")]
+
+
+@pytest.fixture
+def wild(world):
+    """The same world, but ABC reports every 20 sessions and is four times as wild on the day after. It reports again
+    the evening before today."""
+    p, clock, yahoo, days = world
+    hot = set(days[::-1][::20])
+    yahoo.hourly["ABC"], _ = synth(days, seed=7, fade=0.0, wild=hot)
+    yahoo.reports["ABC"] = [C.at(C.previous_trading_day(d), "16:05") for d in hot]
+    p.track("ABC")
+    return p, clock, yahoo, days
+
+
+def test_spike_odds_and_ranges_rise_after_results(wild):
+    p, clock, yahoo, days = wild
+    clock.t = C.at(TODAY, "09:25")
+    f = p.lock("ABC", TODAY)
+    k = f["spike"]
+    assert [e["kind"] for e in k["events"]] == ["earnings"] and "earnings" in {w["name"] for w in k["why"]}
+    assert k["odds"] > 0.5 and k["day_ratio"] > 1.8 and all(h["ratio"] > 1.5 for h in k["hours"])
+    calm = p.build("ABC", days[-2], C.at(days[-2], "09:25"))
+    assert not calm["spike"]["events"] and calm["spike"]["odds"] < 0.4 < k["odds"]
+    width = lambda x, cp: x["final"][cp]["hi"] / x["final"][cp]["lo"] - 1  # noqa: E731
+    assert width(f, "16:00") > 1.5 * width(calm, "16:00") and width(f, "10:30") > 1.5 * width(calm, "10:30")
+    for side, sign in (("up_case", 1), ("down_case", -1)):
+        path = k[side]["path"]
+        assert [m for m, _ in path] == sorted({m for m, _ in path})  # forward in time
+        assert max(sign * y for _, y in path) == pytest.approx(sign * k[side]["peak"]) and sign * k[side]["peak"] >= k["size"]
+
+
+def test_spike_forecast_knows_nothing_after_the_open(wild):
+    p, clock, yahoo, days = wild
+    s = M.sessions(yahoo.hourly["ABC"])
+    before, reports = s[s.index < TODAY], yahoo.reports["ABC"]
+    pm = float(s.at[TODAY, "pm"])
+    vix = pd.Series(np.linspace(15, 30, len(days)), index=days)
+    live = S.frame(before, reports, vix, TODAY, pm)[list(S.FEATURES)]
+    later = vix.copy()
+    later.loc[TODAY] = 90.0  # today's VIX close isn't known in the morning
+    pd.testing.assert_series_equal(live.loc[TODAY], S.frame(before, reports, later, TODAY, pm)[list(S.FEATURES)].loc[TODAY])
+    # and a day looks the same in training as it did on its own morning
+    pd.testing.assert_series_equal(live.loc[TODAY], S.frame(s, reports, vix)[list(S.FEATURES)].loc[TODAY])
+
+
+def test_a_fed_day_moves_the_afternoon_not_the_open(world):
+    """Planted: on Fed days the 14:30 hour is four times as wide."""
+    days = trading_days(TODAY, 700)
+    bars, _ = synth(days, seed=9, fade=0.0)
+    fed = [C.at(d, "14:30") for d in days if d in E.FOMC]
+    mid = (bars.loc[fed, "high"] + bars.loc[fed, "low"]) / 2
+    half = (bars.loc[fed, "high"] - bars.loc[fed, "low"]) * 2
+    bars.loc[fed, "high"], bars.loc[fed, "low"] = mid + half, mid - half
+    s = M.sessions(bars)
+    d = date(2026, 12, 9)
+    model = S.train({"ABC": S.frame(s[s.index < d], [], None)}, "ABC")
+    k = S.forecast(model, S.frame(s[s.index < d], [], None, d, None), E.on(d, []))
+    ratio = {h["t"]: h["ratio"] for h in k["hours"]}
+    assert ratio["14:30"] > 2 and 0.7 < ratio["09:30"] < 1.4
+    assert model["test"]["range_skill"]["14:30"] > 0.05
+
+
+def test_the_opening_is_scored_and_kept(wild):
+    p, clock, *_ = wild
+    clock.t = C.at(TODAY, "09:25")
+    f = p.lock("ABC", TODAY)
+    clock.t = C.at(TODAY, "10:00")
+    assert p.view("ABC")["deviation"]["opening"]["done"] is False
+    clock.t = C.at(TODAY, "16:15")
+    p.tick()
+    o = p.db.evaluation(f["id"])["opening"]
+    moved = max(np.log1p(o["up_pct"] / 100), -np.log1p(o["down_pct"] / 100))
+    assert o["done"] and o["odds"] == pytest.approx(f["spike"]["odds"])
+    assert (o["spike"] != "none") == (moved >= f["spike"]["size"])
+    v = p.view("ABC")
+    assert v["summary"]["spike_days"] == 1 and v["history"][0]["opening"]["spike"] == o["spike"]
+    assert v["forecast"]["spike"]["up_case"]["peak"] > v["forecast"]["pm_price"] > v["forecast"]["spike"]["down_case"]["peak"]
+    assert {r["kind"] for r in v["events"]["past"]} >= {"earnings", "ordinary"}
+
+
+def test_without_enough_history_the_forecast_still_works(world):
+    p, clock, yahoo, days = world
+    s = M.sessions(yahoo.hourly["ABC"]).iloc[-160:]
+    assert S.train({"ABC": S.frame(s, [], None)}, "ABC") is None
+    m = M.with_spikes(M.train(M.sessions(yahoo.hourly["ABC"]), pd.DataFrame(), TODAY, "ABC"), None)
+    assert M.summary(m)["spike"] is None
+
+
+def test_a_database_and_model_from_before_the_spikes_still_work(world, tmp_path):
+    import json
+    import sqlite3
+    p, clock, *_ = world
+    old = tmp_path / "old.db"
+    con = sqlite3.connect(old)
+    con.executescript("""CREATE TABLE forecasts (id INTEGER PRIMARY KEY, ticker TEXT NOT NULL, session TEXT NOT NULL,
+        made_at TEXT NOT NULL, late INTEGER NOT NULL, model_id INTEGER, prev_close REAL, pm_price REAL, pm_time TEXT,
+        raw TEXT, naive TEXT, final TEXT, adjustments TEXT, UNIQUE (ticker, session));
+        CREATE TABLE evaluations (forecast_id INTEGER PRIMARY KEY, ticker TEXT NOT NULL, session TEXT NOT NULL,
+        final INTEGER NOT NULL, updated_at TEXT NOT NULL, actual TEXT, errors TEXT, mae_pct REAL, naive_mae_pct REAL,
+        close_err_pct REAL, low_err_pct REAL, high_err_pct REAL, direction_hit INTEGER, in_band_pct REAL);
+        INSERT INTO forecasts VALUES (1,'ABC','2026-12-21','x',0,NULL,1,1,NULL,'{}','{}','{}','{}');
+        INSERT INTO evaluations VALUES (1,'ABC','2026-12-21',1,'x','{}','[]',1,1,1,1,1,1,80);""")
+    con.commit()
+    con.close()
+    h = DB(old).history("ABC")
+    assert h[0]["spike"] is None and h[0]["sigma"] is None and h[0]["opening"] is None and DB(old)
+
+    p.track("ABC")
+    model, row = p.model_for("ABC", TODAY)
+    from pathlib import Path
+    Path(row["path"]).write_text(json.dumps({**model, "version": 1}))
+    assert p.model_for("ABC", TODAY)[0]["version"] == M.VERSION  # retrained, not an error
 
 
 # ---------------------------------------------------------------- API
