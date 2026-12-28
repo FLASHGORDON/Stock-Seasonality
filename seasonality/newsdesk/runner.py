@@ -15,6 +15,7 @@ from seasonality.market import news as N
 from seasonality.newsdesk import answer as A
 from seasonality.newsdesk import digest as D
 from seasonality.newsdesk import llm
+from seasonality.newsdesk import metrics as M
 from seasonality.newsdesk import reader as R
 from seasonality.newsdesk.store import Store, when
 
@@ -69,11 +70,13 @@ def enabled() -> bool:
 class Desk:
     def __init__(self, store: Store | None = None):
         self.store = store or Store()
+        self.metrics = M.Metrics(self.store)
         self.wake = threading.Event()
         self.thread: threading.Thread | None = None
         self.collected = 0.0
         self.asked: set[str] = set()       # stocks that have been on screen: a new one is fetched now, not at the next round
         self.reading: str | None = None
+        self.awaited = False               # someone is on the page of the stock last read for
         self.last_error: str | None = None
 
     # ---------------------------------------------------------------- loop
@@ -94,7 +97,10 @@ class Desk:
                     continue
                 if time.time() - self.collected > COLLECT_EVERY:
                     self.collect()
-                pause = 0 if self.read_next() else 30
+                busy = self.read_next()
+                if not (busy and self.awaited):     # fact checks take turns with the stories nobody is waiting for
+                    busy = self.metrics.check_next() or busy
+                pause = 0 if busy else 30
             except llm.LLMError as e:
                 self.last_error, pause = str(e), RETRY if e.down else 5
             except Exception as e:  # keep the loop alive; the page shows the error
@@ -153,10 +159,11 @@ class Desk:
         s = self.store.claim()
         if s is None:
             return False
-        self.reading = s["title"]
+        self.reading, self.awaited = s["title"], s["asked"]
         try:
+            using = llm.model()        # it can be changed in Settings meanwhile
             recent = self.store.kept(s["feeds"], SEARCH_DAYS, RECENT) if s["feeds"] else []
-            self.store.save(s["id"], R.read(s, recent, self.names(s["feeds"])), llm.model())
+            self.store.save(s["id"], R.read(s, recent, self.names(s["feeds"])), using)
             self.last_error = None
         except llm.LLMError as e:
             self.store.release(s["id"], None if e.down else str(e))
@@ -252,12 +259,30 @@ class Desk:
                      "matters": "high" if a["kind"] in ("upgrade", "downgrade") else "medium", "tickers": [s]} for a in told[:most]]
         return out
 
-    def brief(self, symbol: str, name: str = "") -> dict:
-        return A.brief(self.store, symbol, name or symbol)
+    def brief(self, symbol: str, name: str = "", waited: float = 0) -> dict:
+        return self._measured("brief", [symbol], "", waited, lambda stats: A.brief(self.store, symbol, name or symbol, stats))
 
-    def answer(self, symbols: list[str], question: str) -> dict:
-        name = ", ".join(symbols) or "the stocks the reader follows"
-        return A.write(A.sources(self.store, symbols), name, question[:A.MAX_QUESTION])
+    def answer(self, symbols: list[str], question: str, waited: float = 0) -> dict:
+        name, question = ", ".join(symbols) or "the stocks the reader follows", question[:A.MAX_QUESTION]
+        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, question, stats))
+
+    def _measured(self, kind: str, symbols: list[str], question: str, waited: float, write) -> dict:
+        """Write, and record it for Settings → Metrics. A brief reused as it was isn't the model's work, so it's not counted.
+        `waited` is how long the page had been reading new stories before it asked."""
+        stats, began, out, error = {}, time.monotonic(), None, None
+        try:
+            out = write(stats)
+            return out
+        except llm.LLMError as e:
+            error = str(e)
+            raise
+        finally:
+            if (out or error) and not stats.get("reused"):
+                try:
+                    self.metrics.record(kind, symbols, question, stats, waited, time.monotonic() - began, out, error)
+                    self.wake.set()
+                except Exception:       # never lose an answer over its bookkeeping
+                    log.exception("Couldn't record the answer's metrics")
 
 
 _desk: Desk | None = None

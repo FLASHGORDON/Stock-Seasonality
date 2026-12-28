@@ -66,6 +66,20 @@ def save(updates: dict[str, str | None]) -> None:
                 raise ValueError("Enter your name and then your email, e.g. “Jane Doe jane@example.com”.")
         elif re.search(r"[\s'\"\\]", v):
             raise ValueError(f"{KEYS[k][0]} can't contain spaces or quotes.")
+    _write(updates)
+    for k, v in updates.items():
+        if v:
+            os.environ[k] = v
+            _from_file.add(k)
+        elif k in _from_file:
+            os.environ.pop(k, None)
+            _from_file.discard(k)
+    from seasonality.broker import trading212
+    trading212._client = None  # rebuilt with the new key on next use
+
+
+def _write(updates: dict[str, str]) -> None:
+    """Set or (empty string) remove these lines of the file, leaving the rest as it is."""
     lines = ENV_FILE.read_text().splitlines() if ENV_FILE.exists() else []
     kept, done = [], set()
     for line in lines:
@@ -80,12 +94,25 @@ def save(updates: dict[str, str | None]) -> None:
     ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
     ENV_FILE.write_text("\n".join(kept) + "\n")
     ENV_FILE.chmod(0o600)   # owner only. On Windows this does nothing; the folder's ACL (the user's profile) applies
-    for k, v in updates.items():
-        if v:
-            os.environ[k] = v
-            _from_file.add(k)
-        elif k in _from_file:
-            os.environ.pop(k, None)
-            _from_file.discard(k)
-    from seasonality.broker import trading212
-    trading212._client = None  # rebuilt with the new key on next use
+
+
+# ---------------------------------------------------------------- the news desk's model
+_model: tuple[tuple, str] | None = None       # (the file's path and time when read, what it said)
+
+
+def news_model() -> tuple[str, bool]:
+    """(NEWS_MODEL or "", is it set in the shell?). Read from the file whenever that changes, so a model chosen in the
+    dashboard also reaches the desktop app, which is another process."""
+    global _model
+    if os.environ.get("NEWS_MODEL", "").strip() and "NEWS_MODEL" not in _from_file:
+        return os.environ["NEWS_MODEL"].strip(), True
+    stamp = (ENV_FILE, ENV_FILE.stat().st_mtime_ns if ENV_FILE.exists() else 0)
+    if _model is None or _model[0] != stamp:
+        _model = (stamp, _read().get("NEWS_MODEL", ""))
+    return _model[1], False
+
+
+def save_news_model(name: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9][\w.:/-]{0,199}", name):
+        raise ValueError("That isn't a model name.")
+    _write({"NEWS_MODEL": name})

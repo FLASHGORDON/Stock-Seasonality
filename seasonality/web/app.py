@@ -760,10 +760,14 @@ def newsdesk_ask():
     symbols, question = _symbols_arg(body.get("symbols", []))[:3], (body.get("question") or "").strip()
     if not question and len(symbols) != 1:
         abort(400, "Ask a question, or name one stock for its brief")
+    waited = body.get("waited", 0)      # seconds the page spent on new stories first, for Settings → Metrics
+    if isinstance(waited, bool) or not isinstance(waited, (int, float)) or not 0 <= waited <= 3600:
+        abort(400, "waited must be a number of seconds")
     if not ND.enabled():
         abort(422, "The news desk is turned off (NEWSDESK=off).")
     try:
-        out = ND.get().answer(symbols, question) if question else ND.get().brief(symbols[0], str(body.get("name") or "")[:80])
+        out = (ND.get().answer(symbols, question, waited) if question
+               else ND.get().brief(symbols[0], str(body.get("name") or "")[:80], waited))
     except llm.LLMError as e:
         abort(422, str(e))
     return jsonify(clean(out))
@@ -1047,6 +1051,75 @@ def settings_post():
         abort(400, str(e))
     _cache.clear()  # e.g. picks are filtered by Trading 212 availability once a key is set
     return jsonify({"keys": ST.status()})
+
+
+def _news_models() -> Response:
+    from seasonality.config import settings as ST
+    from seasonality.newsdesk import llm
+    try:
+        models, note = llm.installed(), None
+    except llm.LLMError as e:
+        models, note = [], str(e)
+    return jsonify({"models": models, "current": llm.model(), "default": llm.DEFAULT_MODEL, "from_shell": ST.news_model()[1], "note": note})
+
+
+@app.get("/api/newsdesk/models")
+def news_models_get():
+    """The models Ollama has on this computer, and the one the news desk uses."""
+    _local_only()
+    return _news_models()
+
+
+@app.post("/api/newsdesk/models")
+def news_models_post():
+    """{"model": "qwen3.5:2b"}: read and answer with this one from now on."""
+    from seasonality.config import settings as ST
+    from seasonality.newsdesk import llm
+    from seasonality.newsdesk import runner as ND
+    _local_only()
+    body = _json_body()
+    if not isinstance(body, dict) or not isinstance(body.get("model"), str):
+        abort(400, 'Send {"model": "name"}')
+    if ST.news_model()[1]:
+        abort(409, "NEWS_MODEL is set in your shell; change it there.")
+    try:
+        llm.choose(body["model"])
+    except ValueError as e:
+        abort(400, str(e))
+    except llm.LLMError as e:
+        abort(422, str(e))
+    ND.get().wake.set()
+    return _news_models()
+
+
+@app.get("/api/metrics")
+def metrics_get():
+    """How the news answers are doing. ?days=30 (0 for all), ?kind=question or brief. This computer only: it lists what
+    you asked."""
+    from seasonality.newsdesk import runner as ND
+    _local_only()
+    kind = request.args.get("kind") or None
+    try:
+        days = int(request.args.get("days", 30))
+    except ValueError:
+        abort(400, "days must be a number")
+    if days < 0 or kind not in (None, "question", "brief"):
+        abort(400, "days can't be negative, and kind is question or brief")
+    d = ND.get()
+    return jsonify(clean({"status": d.status(), **d.metrics.report(days or None, kind)}))
+
+
+@app.post("/api/metrics/fact/<int:fact_id>")
+def metrics_fact(fact_id: int):
+    """{"yours": "true" | "wrong" | null}: your verdict on one fact, which replaces the checker's. null takes it back."""
+    from seasonality.newsdesk import runner as ND
+    _local_only()
+    body = _json_body()
+    if not isinstance(body, dict) or "yours" not in body or body["yours"] not in ("true", "wrong", None):
+        abort(400, 'Send {"yours": "true"}, "wrong" or null')
+    if not ND.get().metrics.overrule(fact_id, body["yours"]):
+        abort(404, "No such fact")
+    return jsonify({"ok": True})
 
 
 @app.post("/api/hedge/execute")

@@ -9,6 +9,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 from datetime import date
 
 from seasonality.market import brokers as B
@@ -84,13 +85,13 @@ def sources(store, symbols: list[str]) -> list[dict]:
 
 
 # ---------------------------------------------------------------- writing
-def write(srcs: list[dict], name: str, question: str = "") -> dict:
-    """{"answered", "points": [{"text", "sources": [n]}], "sources": [the cited ones], "dropped"}"""
+def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = None) -> dict:
+    """{"answered", "points": [{"text", "sources": [n]}], "sources": [the cited ones], "dropped"}. `stats`: see llm.ask."""
     if not srcs:
         return {"answered": False, "points": [], "sources": [], "dropped": 0}
     text = "\n".join(f"{s['n']}. ({(s['published'] or '')[:10]}, {s['publisher']}) {s['text']}" for s in srcs)
     task = ANSWER.format(name=name, question=question) if question else BRIEF.format(name=name)
-    out = llm.ask(SYSTEM.format(today=date.today().isoformat()), f"Sources:\n{text}\n\n{task}", SCHEMA, 600, urgent=True)
+    out = llm.ask(SYSTEM.format(today=date.today().isoformat()), f"Sources:\n{text}\n\n{task}", SCHEMA, 600, urgent=True, stats=stats)
     by_n, points, dropped = {s["n"]: s for s in srcs}, [], 0
     for p in out.get("points") or []:
         said = re.sub(r"\s*[\[(](?:sources? )?\d+(?:, ?\d+)*[\])]", "", " ".join(str(p.get("text") or "").split()), flags=re.I)
@@ -106,13 +107,35 @@ def write(srcs: list[dict], name: str, question: str = "") -> dict:
             "sources": [{k: s[k] for k in ("n", "kind", "title", "publisher", "url", "published")} for s in srcs if s["n"] in used]}
 
 
-def brief(store, symbol: str, name: str) -> dict:
-    srcs = sources(store, [symbol])
+def trial(model: str) -> bool:
+    """Can this model do the job at all? The real prompt, on a one-line made-up story."""
+    out = llm.ask(SYSTEM.format(today="2026-01-06"), "Sources:\n1. (2026-01-05, Example Wire) [ACME] Acme agreed to buy Example Labs for $2 billion.\n\n"
+                  + ANSWER.format(name="Acme", question="What did Acme buy?"), SCHEMA, 600, urgent=True, name=model)
+    return bool(out.get("answered")) and any("Example Labs" in str(p.get("text")) and 1 in (p.get("sources") or []) for p in out.get("points") or [])
+
+
+def _timed_sources(store, symbols: list[str], stats: dict | None) -> list[dict]:
+    began = time.monotonic()
+    srcs = sources(store, symbols)
+    if stats is not None:
+        stats.update(sources=srcs, sources_s=time.monotonic() - began)
+    return srcs
+
+
+def answer(store, symbols: list[str], name: str, question: str, stats: dict | None = None) -> dict:
+    return write(_timed_sources(store, symbols, stats), name, question, stats)
+
+
+def brief(store, symbol: str, name: str, stats: dict | None = None) -> dict:
+    """The stored brief when nothing has changed since (stats["reused"]), else a new one."""
+    srcs = _timed_sources(store, [symbol], stats)
     key = hashlib.sha256(json.dumps([llm.model(), date.today().isoformat(), [s["text"] for s in srcs]]).encode()).hexdigest()[:16]
     hit = store.brief(symbol, key)
     if hit:
+        if stats is not None:
+            stats["reused"] = True
         return hit
-    out = write(srcs, name)
+    out = write(srcs, name, stats=stats)
     if out["points"]:
         store.save_brief(symbol, key, out)
     return out

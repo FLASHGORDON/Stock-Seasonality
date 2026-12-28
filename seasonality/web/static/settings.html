@@ -7,7 +7,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/shell.js"></script>
   <style>
-    main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 12px; align-items: start; }
+    #general { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 0 12px; align-items: start; }
     .key { display: flex; flex-direction: column; gap: 4px; margin-bottom: 18px; }
     .key .row { display: flex; gap: 8px; }
     .key input { flex: 1; font-family: ui-monospace, Menlo, monospace; }
@@ -21,12 +21,55 @@
     #msg.err { color: var(--neg-text); }
     #msg.ok { color: var(--pos-text); }
     .where { font-size: 12px; color: var(--muted); word-break: break-all; }
+    #models { border: 0; margin: 0 0 14px; padding: 0; min-width: 0; }
+    .model { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); cursor: pointer; }
+    .model input { height: auto; margin: 0; accent-color: var(--accent); }
+    .model b { overflow-wrap: anywhere; }
+    .model .help { grid-column: 2 / -1; font-size: 12px; color: var(--muted); }
+    .model.off { cursor: default; } .model.off b { color: var(--muted); }
+    #mmsg { min-height: 20px; font-size: 13px; }
+    #mmsg.err { color: var(--neg-text); } #mmsg.ok { color: var(--pos-text); }
+    a.subtab { display: flex; align-items: center; text-decoration: none; }
+    .m-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    #metrics .grid2 > * { min-width: 0; }      /* lets the charts shrink with the window */
+    .m-gap { margin-top: 16px; }
+    #metrics .tiles { margin: 8px 0 12px; }
+    #metrics summary { cursor: pointer; }
+    .m-parts { display: grid; grid-template-columns: auto 1fr auto; gap: 8px 12px; align-items: center; font-size: 13px; }
+    .m-parts b { display: block; height: 8px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--accent); }
+    #metrics .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .m-answer { border-top: 1px solid var(--line); }
+    .m-answer summary { display: grid; grid-template-columns: 1fr 120px 70px 110px; gap: 12px; align-items: baseline; padding: 10px 0; list-style: none; }
+    .m-answer summary::-webkit-details-marker { display: none; }
+    .m-q { font-weight: 600; overflow-wrap: anywhere; }
+    .m-q::before { content: "▸"; display: inline-block; width: 16px; color: var(--muted); }
+    .m-answer[open] .m-q::before { content: "▾"; }
+    .m-point { margin: 0 0 14px 16px; }
+    .m-point ul { list-style: none; margin: 0; padding: 0; }
+    .m-point li { padding: 6px 0 6px 12px; border-left: 2px solid var(--line); }
+    .m-fact { display: grid; grid-template-columns: 112px 1fr auto; gap: 10px; align-items: baseline; }
+    .m-verdict { font-size: 12.5px; font-weight: 600; }
+    .m-mark { display: flex; gap: 4px; }
+    .m-mark [aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+    @media (max-width: 700px) {
+      .m-answer summary { grid-template-columns: 1fr auto auto; } .m-q { grid-column: 1 / -1; }
+      .m-fact { grid-template-columns: 1fr auto; } .m-fact > :nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+    }
   </style>
 </head>
 <body>
   <site-shell page="settings"></site-shell>
   <div class="band"><div class="wrap"><h1>Settings</h1><p>Optional keys, and the limits every order is checked against.</p></div></div>
   <main>
+    <nav class="subtabs" aria-label="Settings pages"><a class="subtab" href="#general">General</a><a class="subtab" href="#metrics">Metrics</a></nav>
+    <div id="metrics" hidden>
+      <div class="m-filters">
+        <select id="m-days" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="0">All time</option></select>
+        <select id="m-kind" aria-label="Kind of answer"><option value="">Questions and briefs</option><option value="question">Questions</option><option value="brief">Briefs on a stock</option></select>
+      </div>
+      <div id="m-body"><section class="card loading"><span class="spinner"></span>Loading…</section></div>
+    </div>
+    <div id="general">
     <section class="card">
       <h2>Keys</h2>
       <p class="hint" style="margin-bottom:16px">Prices and charts work without any keys. These turn on the
@@ -39,6 +82,14 @@
       <p class="where" id="where" style="margin-top:14px"></p>
     </section>
     <section class="card">
+      <h2>News model</h2>
+      <p class="hint" style="margin-bottom:12px">The model on this computer that reads the news and writes the answers. A smaller one is usually
+        faster and makes more mistakes; the <a href="#metrics">Metrics</a> tab shows how each one does. Pick one and it's used from the next story on.</p>
+      <fieldset id="models" aria-label="News model"><p class="small">Loading…</p></fieldset>
+      <span id="mmsg" role="status"></span>
+      <p class="hint">To add another, run <code>ollama pull</code> with a name from <a href="https://ollama.com/library" target="_blank" rel="noopener">Ollama's library ↗</a>. It then shows up here.</p>
+    </section>
+    <section class="card">
       <h2>Trading limits</h2>
       <p class="hint" style="margin-bottom:16px">Every Trading 212 buy placed from the dashboard or the widget is checked against
         these first, and blocked with the reason if it breaks one. Sells are never blocked, so you can always get out.</p>
@@ -49,7 +100,10 @@
       </div>
       <p class="where" id="lwhere" style="margin-top:14px"></p>
     </section>
+    </div>
   </main>
+  <script src="/static/vendor/chart.umd.js"></script>
+  <script src="/static/metrics.js"></script>
   <script>
     const form = document.getElementById("form"), msg = document.getElementById("msg");
     const say = (text, cls = "") => { msg.textContent = text; msg.className = cls; };
@@ -97,6 +151,38 @@
       if (name && confirm("Remove this key?")) save({ [name]: "" });
     });
     load();
+
+    const mbox = document.getElementById("models"), mmsg = document.getElementById("mmsg");
+    const msay = (text, cls = "") => { mmsg.textContent = text; mmsg.className = cls; };
+    function renderModels(d) {
+      const gone = d.models.some((m) => m.name === d.current || m.name === `${d.current}:latest`) ? "" : d.current;
+      const row = (m, note, on, off) => `<label class="model${off ? " off" : ""}"><input type="radio" name="model" value="${esc(m.name)}" ${on ? "checked" : ""} ${off || d.from_shell ? "disabled" : ""}>
+        <b>${esc(m.name)}</b><span class="small">${m.size ? `${(m.size / 1e9).toFixed(1)} GB` : ""}</span>${note ? `<span class="help">${esc(note)}</span>` : ""}</label>`;
+      mbox.innerHTML = (gone && !d.note ? row({ name: gone }, `Chosen, but not installed. In a terminal: ollama pull ${gone}`, true, true) : "")
+        + d.models.map((m) => row(m, m.why_not || [m.params && `${m.params} parameters`, m.name === d.default && "the app's default"].filter(Boolean).join(" · "),
+          m.name === d.current || m.name === `${d.current}:latest`, !!m.why_not)).join("")
+        + (d.note ? `<p class="small">${esc(d.note)} The chosen model is ${esc(d.current)}.</p>` : d.models.length ? "" : `<p class="small">Ollama has no models yet.</p>`);
+      if (d.from_shell) msay("NEWS_MODEL is set in your shell; change it there.");
+    }
+    async function loadModels() {
+      try {
+        const r = await fetch("/api/newsdesk/models"), d = await r.json();
+        if (r.ok) renderModels(d); else mbox.innerHTML = `<p class="small">${esc(d.error || "Couldn't list the models.")}</p>`;
+      } catch { mbox.innerHTML = `<p class="small">Couldn't list the models.</p>`; }
+    }
+    mbox.addEventListener("change", async (e) => {
+      const model = e.target.value;
+      msay("Trying the model… this can take half a minute while it loads.");
+      mbox.disabled = true;
+      const r = await fetch("/api/newsdesk/models", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model }) }).catch(() => null);
+      const d = r ? await r.json().catch(() => ({})) : {};
+      mbox.disabled = false;
+      if (!r?.ok) { await loadModels(); msay(d.error || "Couldn't save.", "err"); return; }
+      renderModels(d);
+      mbox.querySelector("input:checked")?.focus();
+      msay(`Saved. The news now uses ${d.current}.`, "ok");
+    });
+    loadModels();
 
     const lform = document.getElementById("limits"), lmsg = document.getElementById("lmsg");
     const lsay = (text, cls = "") => { lmsg.textContent = text; lmsg.className = cls; };
