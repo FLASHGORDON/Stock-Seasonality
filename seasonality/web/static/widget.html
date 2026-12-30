@@ -380,9 +380,10 @@
           <button class="btn" type="submit">Search</button></form>
         <div class="search-msg" id="inv-msg" aria-live="polite"></div>
         <div class="inv-list" id="inv-results"></div></section>
-      <section id="inv-sec" hidden><h2 id="inv-h"></h2><div class="msg" id="inv-meta"></div><div id="inv-chg"></div>
+      <section id="inv-sec" hidden><button type="button" class="iv-back" id="inv-back">← All investors</button><h2 id="inv-h"></h2><div class="msg" id="inv-meta"></div><div id="inv-chg"></div>
         <div class="actions"><button class="btn" id="inv-score" title="Score these holdings with your picks rules">Score with my rules</button></div>
         <div id="inv-list"></div><p class="sub" id="inv-foot" style="margin:6px 0 0"></p></section>
+      <div id="inv-analysis"></div>
     </div>
     <div class="pane" id="pane-news" hidden>
       <!-- The dashboard's News page: the same markup, for the same scripts -->
@@ -511,6 +512,7 @@ const newsHost = {
 <script src="/static/news-view.js"></script>
 <script src="/static/news-page.js"></script>
 <script src="/static/live-notes.js"></script>
+<script src="/static/investors-view.js"></script>
 <script>
 "use strict";
 const stamp = {};
@@ -1307,6 +1309,7 @@ function showTab(t) {
   if (t === "news" && !simpleMode) openNews();
   if (t === "ideas") { loadIdeas(); loadPredictor(); }
   if (t === "agents") loadAgents();
+  if (t === "investors" && !simpleMode) loadInvestors();
   if (t === "live" && !simpleMode) loadLive(); else stopLive();
 }
 $$("nav [data-tab]").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
@@ -2034,6 +2037,17 @@ $("#pane-picks").addEventListener("click", (e) => {
 
 // ------------------------------------------------ investors: 13F holdings from SEC EDGAR (trader-copycat)
 const inv = { data: null, scored: false };
+const loadInvestors = investorsView($("#inv-analysis"), () => tab === "investors" && !simpleMode && !document.hidden,
+  { fund: (cik) => loadInvestor(cik), stock: (t) => { showTab("picks"); checkPick(t); } });
+/** One fund's page takes the place of the analysis, until it's closed. */
+function closeInvestor() {
+  inv.data = null;
+  $("#inv-sec").hidden = true;
+  $("#inv-analysis").hidden = false;
+  $("#inv-msg").textContent = $("#inv-results").innerHTML = $("#inv-list").innerHTML = "";
+  setRows("investors", [], (p) => p.ticker);
+  renderDetail();
+}
 async function searchInvestors(q) {
   const msg = $("#inv-msg");
   msg.textContent = `Looking for “${q}” among SEC 13F filers…`;
@@ -2053,7 +2067,6 @@ async function loadInvestor(cik) {
   try {
     inv.data = await api(`/api/investors/${encodeURIComponent(cik)}`);
     inv.scored = false;
-    store.set("widgetInvestor", cik);
     msg.textContent = "";
     renderInvestor();
   } catch (e) {
@@ -2065,6 +2078,7 @@ function renderInvestor() {
   const change = new Map(Object.entries(h.changes).flatMap(([k, rows]) => rows.filter((r) => r.ticker).map((r) => [r.ticker, { ...r, change: k }])));
   const rows = h.positions.filter((p) => p.ticker).map((p) => ({ ...p, change: change.get(p.ticker) }));
   $("#inv-sec").hidden = false;
+  $("#inv-analysis").hidden = true;
   $("#inv-h").textContent = `${m.filer} · top holdings`;
   $("#inv-meta").innerHTML = `As of ${day(m.period)}, filed ${day(m.filed)} · ${h.positions_count} positions, ${big(h.total)} ·
     <a class="gear" data-open="${esc(m.info_table_url)}" role="link" tabindex="0">13F ↗</a>`
@@ -2110,9 +2124,10 @@ $("#inv-search").addEventListener("submit", (e) => {
   if (q) searchInvestors(q);
 });
 $("#pane-investors").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-cik], [data-inv], #inv-score");
+  const b = e.target.closest("[data-cik], [data-inv], #inv-score, #inv-back");
   if (!b) return;
-  if (b.dataset.cik) loadInvestor(b.dataset.cik);
+  if (b.id === "inv-back") closeInvestor();
+  else if (b.dataset.cik) loadInvestor(b.dataset.cik);
   else if (b.dataset.inv) { if (ROWS.investors.has(b.dataset.inv)) select("investors", b.dataset.inv); else { showTab("picks"); checkPick(b.dataset.inv); } }
   else scoreInvestor(b);
 });
@@ -2234,7 +2249,6 @@ $$("#pick-style [data-style]").forEach((b) => (b.onclick = () => setPickStyle(b.
 $$("#act-filters [data-act]").forEach((b) => (b.onclick = () => setActFilter(b.dataset.act)));
 setActFilter(actFilter);
 $("#settings-link").dataset.open = `${location.origin}/settings`;
-if (store.get("widgetInvestor", "")) setTimeout(() => loadInvestor(store.get("widgetInvestor", "")), 3000);
 setPickMarket(pickMarket);
 setPickStyle(pickStyle);
 loadMine();                    // your saved stocks show right away, before the slow ranking

@@ -2,9 +2,30 @@
 
 # Investors and news
 
+## Investors: who they are and what they buy
+
+The **Investors** tab (dashboard and widget) opens on an analysis of 38 large investors' SEC filings, worked out once a day
+(`seasonality/sec/investors.py`, kept in `cache/investors.json`):
+
+- **Biggest investors**, in one row that scrolls sideways, ranked by a score from 0 to 100: the average of an investor's place by the US stocks it manages and its place by years in business
+- **Most invested**: the stocks they hold, each ranked by the scores of its holders times the share of their portfolio it takes (up to 10%)
+- **Recently bought**: the same with what they put into a stock since the quarter before (up to 5% of the portfolio). A holding must have grown by 5% or more
+
+Click an investor for its full portfolio, or a stock to check it with your picks rules.
+
+**How recent.** Holdings come from 13F filings, sent once a quarter and up to 45 days late, so most of the analysis changes around mid-February, May, August and
+November. What can change daily: purchases by an investor that owns over 10% of a company (Form 4, within two business days), shown as *bought again*. Smaller purchases
+between quarters aren't public.
+
+**What it corrects for:** stock splits, companies that changed their CUSIP, an investor's stake in its own company, options (left out) and funds (left out). An investor
+whose last filing is over a quarter older than the others' isn't counted. Index-fund firms such as BlackRock and Vanguard aren't in the list: they buy whatever is in the index.
+
+Who counts is in `seasonality/sec/filers.json`; `since` is the first year in business. To add an investor, copy a row and set its CIK. One whose name at SEC doesn't
+match is skipped. The first analysis takes a few minutes; after that the saved one shows at once, also after a restart. It needs your SEC contact in Settings.
+
 ## Investors: copy a fund (13F)
 
-The **Investors** tab (and the widget's Investors tab) uses the trader-skill pack's *copycat* reader. Search a fund or a
+The search box on the **Investors** tab (and the widget's) uses the trader-skill pack's *copycat* reader. Search a fund or a
 person (Berkshire, Buffett, Pershing Square, Ackman, Bridgewater, ARK, Scion…). Famous names come from a bundled list,
 and anything else is searched on SEC EDGAR. Pick the filer to see its latest **13F-HR**:
 - the US-listed stocks it held at the end of the last quarter, as a share of the filing, with share classes combined

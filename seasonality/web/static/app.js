@@ -1150,7 +1150,7 @@ const PAGES = {
   picks: ["Stock picks", "About 60 large companies ranked on outlook, trend, season and momentum."],
   hot: ["Hot stocks", "Where today's volume is going."],
   hedge: ["Overnight", "One-night trades in leveraged ETFs, on paper."],
-  investors: ["Investors", "What well-known funds held at the end of last quarter."],
+  investors: ["Investors", "Who the big investors are, what they own and what they bought lately."],
   news: ["News", "Ask what happened, and see where each answer came from."],
 };
 function showMode(mode) {

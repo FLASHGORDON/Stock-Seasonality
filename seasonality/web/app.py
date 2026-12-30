@@ -463,6 +463,13 @@ def investors():
     return jsonify(out)
 
 
+@app.get("/api/investors/analysis")
+def investors_analysis():
+    """The big investors ranked, the stocks they hold most and those they bought lately (seasonality/sec/investors.py, once a day)."""
+    from seasonality.sec import investors as IV
+    return jsonify(clean(IV.get().view()))
+
+
 @app.get("/api/investors/<cik>")
 def investor(cik: str):
     from seasonality.sec import edgar as SD
@@ -1437,18 +1444,20 @@ def start_background() -> None:
     """Work the server does on its own between requests: the background analyst (seasonality/analyst), the intraday
     predictor, which locks each tracked stock's forecast before the open and scores it after the close, the trading
     agents (seasonality/agents), which each decide once per trading day, the news desk (seasonality/newsdesk), which
-    has the local model read new stories, the reader of SEC filings (seasonality/filings), and the notes from live TV, when turned on (seasonality/livenotes)."""
+    has the local model read new stories, the reader of SEC filings (seasonality/filings), the daily analysis of big investors' filings (seasonality/sec/investors.py), and the notes from live TV, when turned on (seasonality/livenotes)."""
     from seasonality.agents import runner as AG
     from seasonality.analyst import runner as AN
     from seasonality.filings import runner as FR
     from seasonality.livenotes import runner as LR
     from seasonality.newsdesk import runner as ND
     from seasonality.predictor import tracker as PR
+    from seasonality.sec import investors as IV
     AN.start()
     PR.start()
     AG.start()
     ND.start()
     FR.start()
+    IV.start()
     LR.start()
     threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
 

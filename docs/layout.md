@@ -48,6 +48,7 @@ seasonality/
               activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
               ticks.py          prices as they trade, from Yahoo's stream, for what's on the Today page
   sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
+              investors.py      once a day: big investors ranked, what they hold most and bought lately
               edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)
   analysis/   seasonal.py       seasonality, yearly view, trend state, RSI, macro & event studies
               forecast.py       outlook, backtest, entry curve

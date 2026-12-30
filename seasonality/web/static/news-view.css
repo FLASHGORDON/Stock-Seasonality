@@ -186,3 +186,28 @@ table.mini .pos { color: var(--pos-text); } table.mini .neg { color: var(--neg-t
 .tag-broker { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--s7); }
 
 .story-text { margin: 8px 0; font-size: 15px; line-height: 1.6; max-width: 72ch; }
+
+/* Side by side, the two lists end together and their rows line up: one line each for the names */
+@media (min-width: 1081px) { .iv-two .card { display: flex; flex-direction: column; } .iv-two .nv-more { margin-top: auto; } .iv-two .iv-list { margin-bottom: 10px; } .iv-two .iv-list small, .iv-two .iv-list li > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+/* Investors (investors-view.js): the ranking in one row, and the two lists of stocks */
+.iv-strip { min-width: 0; padding: 12px 18px; } .iv-strip .nv-head { flex-wrap: nowrap; } .iv-strip h2 { font-size: 15px; } .iv-strip h2 .nv-sub { margin-left: 6px; font-weight: 400; letter-spacing: 0; } .iv-strip .nv-head > p { flex: none; margin: 0; }
+.iv-row { display: flex; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; } .iv-row::-webkit-scrollbar { display: none; }
+.iv-row li { flex: 0 0 168px; }
+.iv-row button { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 7px; align-items: baseline; width: 100%; padding: 8px 10px; border: 0; border-radius: 9px; background: var(--chip); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.4; text-align: left; cursor: pointer; } .iv-row button:hover { background: var(--chip-2); }
+.iv-row button > b { overflow: hidden; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; } .iv-row small { grid-column: 2; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; } .iv-row .iv-score { grid-column: 2; font-size: 12px; } .iv-row .iv-score b { width: auto; min-width: 15px; }
+.iv-move { display: flex; flex: none; gap: 4px; } .iv-move button { width: 26px; height: 26px; padding: 0; border: 0; border-radius: 7px; background: var(--chip); color: var(--ink); font: inherit; font-size: 16px; line-height: 1; cursor: pointer; } .iv-move button:disabled { opacity: 0.35; cursor: default; }
+.iv-card { container-type: inline-size; } .iv-card h2 { margin: 0; }
+.iv-list { margin: 8px 0 0; padding: 0; list-style: none; }
+.iv-list li { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto 72px; gap: 2px 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.4; }
+.iv-n { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.iv-list small { display: block; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; } .iv-list small b { font-weight: 600; color: var(--ink-2); }
+.iv-name { padding: 0; border: 0; background: none; color: var(--ink); font: inherit; font-weight: 650; text-align: left; cursor: pointer; } .iv-co { color: var(--ink-2); }
+.iv-who { padding: 0; border: 0; background: none; color: var(--ink-2); font: inherit; cursor: pointer; } .iv-name:hover, .iv-who:hover { color: var(--accent); }
+.iv-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; } .iv-num b { font-weight: 600; }
+.iv-score { display: flex; align-items: center; gap: 7px; } .iv-score b { width: 21px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.iv-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--chip); overflow: hidden; } .iv-bar i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+@container (max-width: 380px) { .iv-list li { grid-template-columns: 16px minmax(0, 1fr) auto; gap: 1px 6px; } .iv-score { grid-column: 2 / -1; } }
+.iv-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; } .iv-two .card { margin: 0; } @media (max-width: 1080px) { .iv-two { grid-template-columns: minmax(0, 1fr); } }
+.iv-how { margin: 0 2px 12px; font-size: 12.5px; line-height: 1.5; color: var(--muted); } .iv-how summary { cursor: pointer; } .iv-how p { max-width: 85ch; margin: 6px 0; }
+.iv-back { margin: 0 0 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+#inv-form .hint { flex: 1 0 100%; max-width: none; margin: 0; }
