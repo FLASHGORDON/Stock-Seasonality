@@ -16,7 +16,7 @@ const DESK_WAIT = 90 * 1000;   // answer from what's been read by then
 // broker actions for one stock. deskOff says why; "" while the model is there.
 let deskOff = "";
 const HINT = {
-  desk: "A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and stock lists are set aside. Filings answers come from the company's own SEC filings of the last year. The model can misread either, so open the source before acting on it.",
+  desk: "A model on this computer reads each story and keeps what happened, with its source. Opinion, predictions and stock lists are set aside. Filings answers come from the company's own SEC filings of the last year. With live notes on, what was said on Bloomberg in the last 24 hours is used too. The model can misread either, so open the source before acting on it.",
   plain: "Yahoo Finance headlines, and the company's SEC filings of the last year when it files with the SEC (red flags such as restatements or delisting notices are marked). UK stocks also get BBC, City AM and This is Money stories.",
 };
 async function newsMode() {
@@ -201,7 +201,7 @@ async function searchNews(q) {
     if (run !== newsRun) return;
     const d = await api(`/api/newsdesk/find?q=${encodeURIComponent(q)}&on=${encodeURIComponent(newsState.sym || "")}`);
     if (run !== newsRun) return;
-    if (d.question) return askNews(d.question, d.symbols, t0);
+    if (d.question) return askNews(d.question, d.symbols, t0, "", d.tv);
     if (d.symbols.length) return loadNews(d.symbols[0].ticker, d.symbols[0].name, t0);
     failed(d.alternatives.length
       ? `<div class="card confirm-card"><h3>Which one?</h3><div class="alt-list">${altButtons(d.alternatives)}</div></div>`
@@ -215,7 +215,7 @@ const since = (t0) => Math.round(performance.now() - t0) / 1000;      // for Set
 const postAsk = (body) => api("/api/newsdesk/ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const chipsHtml = (syms, skip) => syms.filter((s) => s !== skip).slice(0, 5).map((s) => ` <button type="button" class="chip" data-newsym="${esc(s)}">${esc(s)}</button>`).join("");
 const whenHtml = (iso) => (iso ? esc(new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleString([], iso.length === 10 ? { dateStyle: "medium" } : { dateStyle: "medium", timeStyle: "short" })) : "");
-const sourceLink = (s, text) => (s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(text)}</a>` : `<span title="${esc(s.title)}">${esc(text)}</span>`);
+const sourceLink = (s, text) => (s.kind === "live" ? `<button type="button" class="ln-link" data-tv="${esc(s.text)}" aria-expanded="false" title="Show what was said">${esc(text)}, ${esc(new Date(s.published).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }))}</button>` : s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(text)}</a>` : `<span title="${esc(s.title)}">${esc(text)}</span>`);
 
 function pointsHtml(a, from = "news") {
   const by = new Map(a.sources.map((s) => [s.n, s]));
@@ -343,12 +343,12 @@ async function askMore(question) {
   try {
     if (!(await newsMode())) throw new Error(deskOff);
     const d = await api(`/api/newsdesk/find?chat=${chat.id}&turn=${chat.turn}&q=${encodeURIComponent(question)}&on=${encodeURIComponent(chat.on.join(","))}`);
-    if (run === newsRun) await askNews(question, d.symbols, t0, d.means || question);
+    if (run === newsRun) await askNews(question, d.symbols, t0, d.means || question, d.tv);
   } catch (e) { if (run === newsRun) { askStatus("", false, [esc(e.message)]); askBar(true); } }
 }
 
 /** A question: the filings and the news are asked separately, and each gets a part of the card only once it has something to say. The stock it's about is on the page around it. */
-async function askNews(question, symbols, t0 = performance.now(), more = "") {      // more: a follow-up, as a full question
+async function askNews(question, symbols, t0 = performance.now(), more = "", tv = false) {      // more: a follow-up, as a full question; tv: only what was said on Bloomberg
   const run = nextRun(), syms = symbols.map((s) => s.ticker), first = symbols[0], current = () => run === newsRun, { signal } = (asking = new AbortController());
   if (!more) {
     if (first) companyPane(first.ticker, first.name); else splitNews(false);
@@ -364,12 +364,13 @@ async function askNews(question, symbols, t0 = performance.now(), more = "") {  
   if (more && more !== question) grow(`<p>Read as: ${esc(more)}</p>`, $(".ask-about", mine));
   const ask = { question, chat: id, turn, ...(more ? { means: more } : {}) };
 
-  const doing = { filings: "Looking in the SEC filings…", news: "Looking in the news…" }, parts = {}, notes = [];
+  const doing = { filings: "Looking in the SEC filings…", news: tv ? "Looking in what was said on Bloomberg…" : "Looking in the news…" }, parts = {}, notes = [];
+  if (tv) delete doing.filings;
   let noFilings = false;
   const draw = () => {
     const busy = Object.values(doing).filter(Boolean);
     if (busy.length) return askStatus(busy.length === 2 && Object.keys(parts).length === 0 ? "Looking in the filings and the news…" : busy[0], true);
-    askStatus(Object.keys(parts).length ? "" : notes.length ? "No answer found in what could be checked." : more ? "Nothing new on that in the SEC filings or the stored news." : first && noFilings ? "The stored news doesn't answer that." : "Neither the SEC filings nor the stored news answer that.", false, notes);
+    askStatus(Object.keys(parts).length ? "" : notes.length ? "No answer found in what could be checked." : tv ? "That wasn't in what Bloomberg said in the last 24 hours while live notes were on." : more ? "Nothing new on that in the SEC filings or the stored news." : first && noFilings ? "The stored news doesn't answer that." : "Neither the SEC filings nor the stored news answer that.", false, notes);
   };
   const say = (from, text) => { doing[from] = text; draw(); };
   const tell = (from, title) => (p, sources) => {
@@ -392,23 +393,32 @@ async function askNews(question, symbols, t0 = performance.now(), more = "") {  
   };
   const news = async () => {
     let left = 0;
-    for (const s of syms) {
+    for (const s of tv ? [] : syms) {
       const d = await readUp(s, run, (d) => { const n = d.counts.waiting; if (d.status.ok && n) say("news", `Reading ${n} new ${n === 1 ? "story" : "stories"} (about ${Math.max(10, Math.ceil(n * 9 / 10) * 10)} seconds)…`); });
       if (!d) return;
       if (!d.status.ok) throw new Error(d.status.note || "The news reader isn't available.");
       left += d.counts.waiting;
     }
     if (left) notes.push(`${left} ${left === 1 ? "story is" : "stories are"} still being read; ask again in a minute to include ${left === 1 ? "it" : "them"}.`);
-    say("news", "Looking for an answer in the news…");
-    await streamAsk({ ...ask, symbols: syms, scope: "news", waited: since(t0) }, signal, tell("news", "From the news"));
+    say("news", tv ? "Looking for an answer in what was said on Bloomberg…" : "Looking for an answer in the news…");
+    await streamAsk({ ...ask, symbols: syms, scope: "news", waited: since(t0) }, signal, tell("news", tv ? "Said on Bloomberg" : "From the news"));
   };
   draw();
-  await Promise.all([["filings", filings], ["news", news]].map(async ([from, look]) => {
+  await Promise.all([...(tv ? [] : [["filings", filings]]), ["news", news]].map(async ([from, look]) => {
     try { await look(); } catch (e) { if (current()) notes.push(`${parts[from] ? `The rest from the ${from} didn't arrive` : `Couldn't check the ${from}`}: ${esc(e.message)}`); }
     if (current()) say(from, "");
   }));
   if (current()) askBar(true);
 }
+// A source from live TV has no page to open: it shows the words under the sentence.
+$("#news-answer").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tv]"), at = b?.closest("li");
+  if (!b) return;
+  const shown = b.getAttribute("aria-expanded") === "true", old = $(".tv-said", at)?.closest(".unfold");
+  $$("[data-tv]", at).forEach((x) => x.setAttribute("aria-expanded", "false"));
+  if (old) { old.classList.remove("in"); setTimeout(() => old.remove(), 700); $(".tv-said", old).classList.remove("tv-said"); }
+  if (!shown) { b.setAttribute("aria-expanded", "true"); grow(`<p class="ln-said tv-said">${esc(b.dataset.tv)}</p>`, at); }
+});
 
 async function loadNews(sym, name, t0 = performance.now()) {
   const out = $("#news-out"), run = nextRun();

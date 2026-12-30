@@ -463,6 +463,13 @@ def investors():
     return jsonify(out)
 
 
+@app.get("/api/investors/analysis")
+def investors_analysis():
+    """The big investors ranked, the stocks they hold most and those they bought lately (seasonality/sec/investors.py, once a day)."""
+    from seasonality.sec import investors as IV
+    return jsonify(clean(IV.get().view()))
+
+
 @app.get("/api/investors/<cik>")
 def investor(cik: str):
     from seasonality.sec import edgar as SD
@@ -761,7 +768,8 @@ def newsdesk_stock(symbol: str):
 def newsdesk_find():
     """What the search box was asked: {"question", "symbols", "alternatives"}. ?on=NVDA is the stock on screen, meant by
     "why did it fall?". ?chat=<its id>&turn=2: a follow-up, always a question, in a conversation
-    about ?on=NVDA,AMD. "means" is then the question in full."""
+    about ?on=NVDA,AMD. "means" is then the question in full. "tv": it asks what was said on Bloomberg, so there's no need to look in filings."""
+    from seasonality.livenotes import find as LF
     from seasonality.newsdesk import answer as NA
     from seasonality.newsdesk import llm, reader
     q, on = request.args.get("q", "").strip()[:NA.MAX_QUESTION], request.args.get("on", "").strip().upper()
@@ -779,7 +787,7 @@ def newsdesk_find():
             means = NA.full_question(q, history, found, names)
         except llm.LLMError as e:
             abort(422, str(e))
-        return jsonify({"question": q, "means": means, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": []})
+        return jsonify({"question": q, "means": means, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": [], "tv": _is_local() and LF.about_tv(means)})
     if not NA.is_question(q):
         match = U.lookup(q) if " " not in q or U.alias(q) else None
         alts = [] if match else U.search(q)
@@ -787,17 +795,17 @@ def newsdesk_find():
         if alts and (len(alts) == 1 or (("." not in alts[0].ticker or U.is_uk(alts[0].ticker)) and q.lower() in alts[0].name.lower())):
             match, alts = alts[0], []
         return jsonify({"question": None, "symbols": [vars(match)] if match else [], "alternatives": [vars(c) for c in alts]})
-    found = NA.find_symbols(q, reader.listed())
-    if not found:
+    found, tv = NA.find_symbols(q, reader.listed()), _is_local() and LF.about_tv(q)
+    if not found and not tv:            # "what did Bloomberg say about Cuba?" is about no company
         try:
             name = NA.name_in(q)
         except llm.LLMError:
             name = ""
         found = [c.ticker for c in U.search(name)[:1]] if name else []
-    if not found and N.valid_symbol(on):
+    if not found and not tv and N.valid_symbol(on):
         found = [on]
     names = reader.listed()
-    return jsonify({"question": q, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": []})
+    return jsonify({"question": q, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": [], "tv": tv})
 
 
 class _Gone(Exception):
@@ -877,11 +885,12 @@ def newsdesk_ask():
         from seasonality.filings import runner as FR
         for s in symbols if FR.enabled() else []:
             FR.get().want(s)
+    tv = _is_local()                    # transcripts stay on this computer
     if question and body.get("stream") is True:
-        return Response(_told(lambda on_point: ND.get().answer(symbols, question, waited, scope, on_point, chat, turn, means)),
+        return Response(_told(lambda on_point: ND.get().answer(symbols, question, waited, scope, on_point, chat, turn, means, tv)),
                         mimetype="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     try:
-        out = (ND.get().answer(symbols, question, waited, scope, None, chat, turn, means) if question
+        out = (ND.get().answer(symbols, question, waited, scope, None, chat, turn, means, tv) if question
                else ND.get().brief(symbols[0], str(body.get("name") or "")[:80], waited, scope))
     except llm.LLMError as e:
         abort(422, str(e))
@@ -1125,6 +1134,39 @@ def live_remove(item_id: str):
     return jsonify({"removed": item_id})
 
 
+@app.get("/api/live/notes")
+def live_notes():
+    """Notes on what was said on Bloomberg in the last 24 hours (seasonality/livenotes), and whether that's turned on."""
+    from seasonality.livenotes import runner as LR
+    return jsonify(LR.get().view())
+
+
+@app.post("/api/live/notes")
+def live_notes_turn():
+    """{"on": true or false}. Only from this computer."""
+    from seasonality.livenotes import runner as LR
+    _local_only()
+    body = _json_body()
+    if not isinstance(body, dict) or not isinstance(body.get("on"), bool):
+        abort(400, 'Send {"on": true} or false')
+    try:
+        LR.get().turn(body["on"])
+    except ValueError as e:
+        abort(422, str(e))
+    return jsonify(LR.get().view())
+
+
+@app.get("/api/live/said/<int:window_id>")
+def live_said(window_id: int):
+    """The transcript a note was written from. Only on this computer."""
+    from seasonality.livenotes import runner as LR
+    _local_only()
+    said = LR.get().store.said(window_id)
+    if said is None:
+        abort(404, "That was erased: transcripts are kept for 24 hours.")
+    return jsonify(said)
+
+
 @app.get("/widget")
 def widget():
     """Compact panel for the macOS desktop widget (Übersicht) or any small browser window."""
@@ -1136,11 +1178,15 @@ def settings_page():
     return app.send_static_file("settings.html")
 
 
+def _is_local() -> bool:
+    host = (request.host or "").rsplit(":", 1)[0].strip("[]").lower()
+    return request.remote_addr in ("127.0.0.1", "::1") and host in ("127.0.0.1", "localhost", "::1")
+
+
 def _local_only() -> None:
     """API keys can only be viewed or changed from the Mac running the server, even when it serves the LAN.
     The Host check stops a page on another site from reaching us through DNS rebinding."""
-    host = (request.host or "").rsplit(":", 1)[0].strip("[]").lower()
-    if request.remote_addr not in ("127.0.0.1", "::1") or host not in ("127.0.0.1", "localhost", "::1"):
+    if not _is_local():
         abort(403, "Settings can only be changed on the Mac running Stock Seasonality, at http://127.0.0.1.")
 
 
@@ -1398,17 +1444,21 @@ def start_background() -> None:
     """Work the server does on its own between requests: the background analyst (seasonality/analyst), the intraday
     predictor, which locks each tracked stock's forecast before the open and scores it after the close, the trading
     agents (seasonality/agents), which each decide once per trading day, the news desk (seasonality/newsdesk), which
-    has the local model read new stories, and the reader of SEC filings (seasonality/filings)."""
+    has the local model read new stories, the reader of SEC filings (seasonality/filings), the daily analysis of big investors' filings (seasonality/sec/investors.py), and the notes from live TV, when turned on (seasonality/livenotes)."""
     from seasonality.agents import runner as AG
     from seasonality.analyst import runner as AN
     from seasonality.filings import runner as FR
+    from seasonality.livenotes import runner as LR
     from seasonality.newsdesk import runner as ND
     from seasonality.predictor import tracker as PR
+    from seasonality.sec import investors as IV
     AN.start()
     PR.start()
     AG.start()
     ND.start()
     FR.start()
+    IV.start()
+    LR.start()
     threading.Thread(target=_warm_up, name="warm-up", daemon=True).start()
 
 

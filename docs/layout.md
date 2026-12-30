@@ -48,6 +48,7 @@ seasonality/
               activity.py       hot stocks: most-active/gainers/losers ranked by relative volume
               ticks.py          prices as they trade, from Yahoo's stream, for what's on the Today page
   sec/        edgar.py          SEC EDGAR for the app: fundamentals + 8-K red flags, 13F holdings (disk-cached)
+              investors.py      once a day: big investors ranked, what they hold most and bought lately
               edgar13f.py, facts.py, *.json   readers vendored from the trader-skill pack (MIT, see LICENSE)
   analysis/   seasonal.py       seasonality, yearly view, trend state, RSI, macro & event studies
               forecast.py       outlook, backtest, entry curve
@@ -57,6 +58,9 @@ seasonality/
               pdf.py            PDF reports + summary text
   strategies/ picks.py          stock picks ranking, style backtest, paper buys
               hedge.py          Overnight: leveraged-ETF one-night picks, backtest, T212 ETP mapping
+  livenotes/  capture.py, notes.py  live TV: the stream's sound to text, then a headline and points
+              find.py              what was said that bears on a question, for the news answers
+              store.py, runner.py   cache/live_notes.db, erased after 24 hours; the background loop
   broker/     trading212.py     Trading 212 Practice (demo) API client
               risk.py           order limits checked before every buy
   web/        app.py            Flask API + server (main.py serve)

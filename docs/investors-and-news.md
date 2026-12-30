@@ -2,9 +2,30 @@
 
 # Investors and news
 
+## Investors: who they are and what they buy
+
+The **Investors** tab (dashboard and widget) opens on an analysis of 38 large investors' SEC filings, worked out once a day
+(`seasonality/sec/investors.py`, kept in `cache/investors.json`):
+
+- **Biggest investors**, in one row that scrolls sideways, ranked by a score from 0 to 100: the average of an investor's place by the US stocks it manages and its place by years in business
+- **Most invested**: the stocks they hold, each ranked by the scores of its holders times the share of their portfolio it takes (up to 10%)
+- **Recently bought**: the same with what they put into a stock since the quarter before (up to 5% of the portfolio). A holding must have grown by 5% or more
+
+Click an investor for its full portfolio, or a stock to check it with your picks rules.
+
+**How recent.** Holdings come from 13F filings, sent once a quarter and up to 45 days late, so most of the analysis changes around mid-February, May, August and
+November. What can change daily: purchases by an investor that owns over 10% of a company (Form 4, within two business days), shown as *bought again*. Smaller purchases
+between quarters aren't public.
+
+**What it corrects for:** stock splits, companies that changed their CUSIP, an investor's stake in its own company, options (left out) and funds (left out). An investor
+whose last filing is over a quarter older than the others' isn't counted. Index-fund firms such as BlackRock and Vanguard aren't in the list: they buy whatever is in the index.
+
+Who counts is in `seasonality/sec/filers.json`; `since` is the first year in business. To add an investor, copy a row and set its CIK. One whose name at SEC doesn't
+match is skipped. The first analysis takes a few minutes; after that the saved one shows at once, also after a restart. It needs your SEC contact in Settings.
+
 ## Investors: copy a fund (13F)
 
-The **Investors** tab (and the widget's Investors tab) uses the trader-skill pack's *copycat* reader. Search a fund or a
+The search box on the **Investors** tab (and the widget's) uses the trader-skill pack's *copycat* reader. Search a fund or a
 person (Berkshire, Buffett, Pershing Square, Ackman, Bridgewater, ARK, Scion…). Famous names come from a bundled list,
 and anything else is searched on SEC EDGAR. Pick the filer to see its latest **13F-HR**:
 - the US-listed stocks it held at the end of the last quarter, as a share of the filing, with share classes combined
@@ -146,6 +167,35 @@ multi-turn** compares questions asked alone with the first, second, third and la
 The checker is the same local model that wrote the answer, so mark some facts yourself: your verdict replaces its own, and
 the page shows how often it agreed with you. It checks what the source says, not whether the source is right. To improve
 the answers, change the model (Settings → General) or the prompt in `answer.py`, then compare the rows under **Compare models and prompts**.
+
+### Live from Bloomberg
+
+Notes on what is said on Bloomberg's free YouTube stream: a headline and two or three points per story, at most two stories for every five minutes. They're in
+the dashboard's News tab beside **What happened**, and in the widget's **Live** tab. **What was said** shows the transcript a note came from.
+
+It's off until you press **Turn on**, and needs two more packages (in the app's folder, then restart the app):
+
+```bash
+uv sync --inexact --group live-notes
+```
+
+- **How:** every five minutes the app fetches the last five minutes of the stream, sound only, and turns it into text with a speech model on this computer
+  (Whisper `base.en`, a 145 MB download the first time). The news model writes the notes. Nothing is sent anywhere. After a sleep it catches up, by an hour at most.
+- **What's checked:** the words a point rests on must be in the transcript, and so must its figures and names. That doesn't catch a misunderstanding: old news
+  retold on air can read as new, a guest's view as a fact, and names are misheard. Read what was said, or watch, before acting on a note.
+- **What's kept:** the sound never reaches the disk. Transcripts and notes are erased 24 hours after they were said, whether it's on or off. While
+  the app is closed nothing can be erased; it's done as soon as it starts, and older notes are never shown.
+- **What it costs:** about half a minute of work in every five, day and night while the computer is awake, so turn it off when you don't need it.
+- **YouTube's terms** don't allow reading its streams with a program without permission. It's your choice to turn this on; keep the
+  transcripts to yourself. If YouTube asks for a sign-in or refuses, the app says so and waits.
+
+**In answers.** A question in the search box also looks through the last 24 hours of transcript, on the dashboard and in the widget. Ask what *Bloomberg* said
+("what did Bloomberg say about oil?") and only that is used. Answers are written from the transcript, not from the notes. A source such as *Bloomberg TV, 4:21 PM*
+opens the words themselves: read them, because a misheard word can turn a sentence into its opposite. When the 24 hours are up, sentences that rest on TV are
+erased from **Settings → Metrics** too; their timing and verdicts stay. Other devices on your network don't get answers from TV.
+
+To try the capture alone: `uv run --group live-notes python -m seasonality.livenotes.capture`. For better spelling at three times the work, set
+`LIVE_NOTES_SPEECH=small.en` in `.env`. (`seasonality/livenotes/`, `/api/live/notes`)
 
 **What brokers are saying.** Searching a stock in the News tab (dashboard or widget) also shows the Wall Street side of
 the conversation, from Yahoo Finance's analyst data (`seasonality/market/brokers.py`, `/api/brokers/<symbol>`):

@@ -2,21 +2,22 @@
 // The Investors tab (13F holdings from SEC EDGAR, via trader-copycat's reader), and what only the dashboard's News tab has: news-page.js is the
 // rest of it. Uses app.js's helpers ($, api, esc, table...).
 
-const INVESTOR_QUICK = ["Berkshire", "Pershing Square", "Bridgewater", "ARK", "Scion", "Duquesne", "Appaloosa", "Baupost"];
 const inv = { results: null, holdings: null, scores: null };
 
+const loadLiveNotes = liveNotes($("#news-live"), () => !$("#news-mode").hidden && !document.hidden);
+const loadInvestors = investorsView($("#inv-analysis"), () => !$("#investors-mode").hidden && !document.hidden, { fund: (cik) => { loadInvestor(cik); window.scrollTo({ top: 0, behavior: "smooth" }); }, stock: (t) => showPick(t) });
+/** One fund's page takes the place of the analysis, until it's closed. */
+function fundOpen(on) {
+  $("#inv-analysis").hidden = on;
+  if (!on) $("#inv-holdings").innerHTML = $("#inv-results").innerHTML = "";
+}
 window.onModeShown = (mode) => {
-  if (mode === "investors" && !$("#inv-known").innerHTML) renderInvestorQuick();
+  if (mode === "investors") loadInvestors();
   if (mode === "news" && !newsState.sym) renderNewsQuick();
-  if (mode === "news") { loadNewsletters(); newsMode().catch(() => {}); newsStock($("#news-split").classList.contains("on") ? newsState.sym : null, newsState.name || ""); }
+  if (mode === "news") { loadLiveNotes(); loadNewsletters(); newsMode().catch(() => {}); newsStock($("#news-split").classList.contains("on") ? newsState.sym : null, newsState.name || ""); }
 };
 
 // ---------------------------------------------------------------- investors
-function renderInvestorQuick() {
-  $("#inv-known").innerHTML = `<span class="small">Well-known:</span>` +
-    INVESTOR_QUICK.map((q) => `<button type="button" class="chip" data-invq="${esc(q)}">${esc(q)}</button>`).join("");
-}
-
 async function searchInvestors(q) {
   const el = $("#inv-results");
   loading(el, `Looking for “${q}” among SEC 13F filers…`);
@@ -33,6 +34,7 @@ async function searchInvestors(q) {
 
 async function loadInvestor(cik) {
   const el = $("#inv-holdings");
+  fundOpen(true);
   $("#inv-results").innerHTML = "";
   inv.scores = null;
   loading(el, "Reading the latest 13F-HR from SEC EDGAR… about 5 seconds the first time.");
@@ -41,6 +43,7 @@ async function loadInvestor(cik) {
     renderInvestor();
   } catch (e) {
     errorBox(el, e.message);
+    $("#inv-analysis").hidden = false;
     if (/settings|name and email/i.test(e.message)) el.insertAdjacentHTML("beforeend", `<p class="small"><a href="/settings">Open Settings</a> to add your SEC contact.</p>`);
   }
 }
@@ -68,7 +71,7 @@ function renderInvestor() {
         : `<button type="button" class="secondary sm" data-addpick="${esc(p.ticker)}" title="Add to my list: ranked with the picks every time">＋ My list</button>`, num: false } : ""];
   });
   const c = h.changes;
-  el.innerHTML = `<div class="card">
+  el.innerHTML = `<button type="button" class="link iv-back" id="inv-back">← All investors</button><div class="card">
     <div class="result-head"><div><h2>${esc(m.filer)} <span class="sub">CIK ${esc(m.cik.replace(/^0+/, ""))}</span></h2>
       <div class="sub">Holdings as of <b>${fmtDate(m.period, YMD)}</b> (${ageDays} days ago), filed ${fmtDate(m.filed, YMD)} ·
         ${h.positions_count} positions worth ${big(h.total)} · <a href="${esc(m.info_table_url)}" target="_blank" rel="noopener">13F ${esc(m.accession)} ↗</a></div></div>
@@ -104,9 +107,9 @@ function showPick(ticker) {
 
 $("#inv-form").addEventListener("submit", (e) => { e.preventDefault(); const q = $("#inv-q").value.trim(); if (q) searchInvestors(q); });
 $("#investors-mode").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-invq], [data-cik], [data-pick], [data-addpick], #inv-score");
+  const b = e.target.closest("[data-cik], [data-pick], [data-addpick], #inv-score, #inv-back");
   if (!b) return;
-  if (b.dataset.invq) { $("#inv-q").value = b.dataset.invq; searchInvestors(b.dataset.invq); }
+  if (b.id === "inv-back") fundOpen(false);
   else if (b.dataset.cik) loadInvestor(b.dataset.cik);
   else if (b.dataset.pick) showPick(b.dataset.pick);
   else if (b.dataset.addpick) {

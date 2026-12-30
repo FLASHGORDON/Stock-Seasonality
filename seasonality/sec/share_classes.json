@@ -1,8 +1,8 @@
 {
-  "note": "CUSIP to ticker for companies with more than one listed share class, where a name match cannot tell the classes apart. Each row was checked against OpenFIGI (api.openfigi.com/v3/mapping, exchCode US) on 2026-10-13. Tickers use a dot for the class, the way brokers like Alpaca take them (BRK.B).",
+  "note": "CUSIP to ticker for companies with more than one listed share class, where a name match cannot tell the classes apart. Each row was checked against OpenFIGI (api.openfigi.com/v3/mapping, exchCode US) on 2026-10-13. GE is here because SEC lists it as General Electric and filers write GE Aerospace. Tickers use a dot for the class, the way brokers like Alpaca take them (BRK.B).",
   "verified": "2026-10-13",
   "cusips": {
-    "02079K305": "GOOGL",
+    "369604301": "GE", "02079K305": "GOOGL",
     "02079K107": "GOOG",
     "084670108": "BRK.A",
     "084670702": "BRK.B",

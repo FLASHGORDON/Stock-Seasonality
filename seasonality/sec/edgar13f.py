@@ -285,6 +285,13 @@ def value_multiplier(filed):
 
 # ---------------------------------------------------------------- parsing
 
+def in_thousands(rows):
+    """Some filers still report thousands of dollars, as before 2023: half of their
+    stocks would then cost less than a dollar a share."""
+    prices = sorted(r["value"] / r["shares"] for r in rows if is_stock(r) and r["shares"] and r["value"])
+    return len(prices) > 2 and prices[len(prices) // 2] < 1
+
+
 def _local(tag):
     return tag.rsplit("}", 1)[-1]
 
@@ -771,6 +778,9 @@ def load_quarter(fetcher, cik, period=None, accession=None, before=None):
     table = info_table_name(index)
     mult = value_multiplier(chosen["filed"])
     rows = parse_info_table(fetcher.get(base + table), multiplier=mult)
+    if in_thousands(rows):
+        mult *= 1000
+        rows = [dict(r, value=r["value"] * 1000) for r in rows]
     meta = {"filer": sub.get("name"), "cik": cik10(cik), "period": chosen["period"],
             "filed": chosen["filed"], "accession": chosen["accession"], "form": chosen["form"],
             "info_table_url": base + table, "notes": []}
