@@ -1,4 +1,5 @@
 """Settings → Metrics: timing and fact checks of the news answers (offline: the model's replies are given)."""
+import os
 import pytest
 
 from seasonality.newsdesk import answer as A
@@ -340,6 +341,14 @@ def test_choosing_a_model(ollama, desk, replies, monkeypatch):
     monkeypatch.setattr(ST, "_from_file", set())
     monkeypatch.setenv("NEWS_MODEL", "from-shell")
     assert llm.model() == "from-shell" and c.post(url, json={"model": "small:2b"}).status_code == 409
+
+
+def test_a_model_saved_within_one_tick_of_the_clock_is_seen(ollama):
+    """Windows gives two quick writes the same time."""
+    for name in ("small:2b", "other:2b"):
+        ollama.write_text(f"NEWS_MODEL={name}\n")
+        os.utime(ollama, (1_000_000_000, 1_000_000_000))
+        assert llm.model() == name
 
 
 def test_models_when_ollama_is_closed(ollama, monkeypatch):
