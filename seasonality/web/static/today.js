@@ -190,10 +190,10 @@ const paint = {
     if (c.$price) {                              // the price now, at the end of the line and named in the margin
       const { x: px, y: py } = c.getDatasetMeta(0).data.at(-1), [price, change] = c.$price, y0 = Math.min(Math.max(py, a.top + 8), a.bottom - 14);
       ctx.strokeStyle = css("--line-2"); ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(a.right + 6, py); ctx.stroke();
-      ctx.fillStyle = css("--ink");
-      if (c.$live) Object.assign($("#pulse").style, { left: `${px}px`, top: `${py}px` });       // the page's own dot, which can move without redrawing the chart
-      else { ctx.beginPath(); ctx.arc(px, py, 4, 0, 7); ctx.fill(); }
-      ctx.textBaseline = "middle"; ctx.font = `650 14px ${font}`; ctx.fillText(price, a.right + 12, y0 - 1);
+      const color = ctx.fillStyle = c.data.datasets[0].borderColor;      // the dot is the line's green or red
+      if (c.$live) Object.assign($("#pulse").style, { left: `${px}px`, top: `${py}px`, color });       // the page's own dot, which can move without redrawing the chart
+      else { ctx.beginPath(); ctx.arc(px, py, 3, 0, 7); ctx.fill(); }
+      ctx.fillStyle = css("--ink"); ctx.textBaseline = "middle"; ctx.font = `650 14px ${font}`; ctx.fillText(price, a.right + 12, y0 - 1);
       ctx.fillStyle = css(change >= 0 ? "--pos-text" : "--neg-text"); ctx.font = `600 11.5px ${font}`; ctx.fillText(pct(change, true, 2), a.right + 12, y0 + 15);
     }
     if (on) { const px = on.element.x; ctx.strokeStyle = css("--dash"); ctx.beginPath(); ctx.moveTo(px, a.top); ctx.lineTo(px, a.bottom); ctx.stroke(); }
@@ -216,7 +216,7 @@ function nearLine(d) {
 function drawNear() {
   const d = nearData(), day = today.near === "1d";
   readChart(null);
-  if (!d?.points?.length || $("#today-mode").hidden) return;
+  if (!d?.points?.length || $("#today-mode").hidden) return void ($("#pulse").hidden = true);
   const { pts, last, base, color } = nearLine(d), small = $("#chart").parentElement.clientWidth < 520;
   const zone = d.timezone || undefined, dayOf = (k) => d.points[k][0].slice(0, 10), start = Date.parse(d.open), end = Date.parse(d.close);
   const x = day ? { type: "linear", min: start, max: end, afterBuildTicks: (s) => { s.ticks = sessionTicks(start, end, small ? 4 : 7).map((value) => ({ value })); }, ticks: { autoSkip: false, callback: (v) => clockTime(v, zone) } }
@@ -281,14 +281,8 @@ function tickChart() {
   c.$price = [quotePrice(quoteNow(), last), (last / base - 1) * 100];
   c.$near.pts = pts;
   c.$live = isLive(d);
-  const dot = $("#pulse");
-  dot.hidden = !c.$live;
+  $("#pulse").hidden = !c.$live;
   c.update("none");
-  if (!c.$live || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  dot.style.animation = "none";       // one beat for each new price, instead of a steady one
-  dot.animate([{ transform: "scale(0.8)" }, { transform: "scale(1.7)", offset: 0.35 }, { transform: "scale(0.8)" }], { duration: 850, easing: "ease-in-out" });
-  clearTimeout(today.steady);
-  today.steady = setTimeout(() => { dot.style.animation = ""; }, 5000);
 }
 const nearData = () => (today.close && today.close.sym === today.sym && today.close.rng === today.near ? today.close.data : null);
 /** The chosen one's quote, with its currency even when it isn't on either list. */
@@ -315,8 +309,8 @@ async function loadNear() {
 }
 function drawChart() {
   today.line?.destroy(); today.line = null;
+  if (today.near) return drawNear();      // it shows or hides the dot itself: hiding it here would restart its glow at every refresh
   $("#pulse").hidden = true;
-  if (today.near) return drawNear();
   const s = today.season;
   if (!s || s.error || $("#today-mode").hidden) return;
   const o = outlook(), far = back(spanNow()), dates = s.recent.dates.slice(-far - 1), real = s.recent.values.slice(-far - 1), now = real.length - 1, last = real[now];

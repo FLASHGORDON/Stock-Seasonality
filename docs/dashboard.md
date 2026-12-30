@@ -34,9 +34,9 @@ It opens on **Today**, which looks and works like the desktop widget at full siz
   today's price. The line is the middle year, the dark band holds the middle half of years, and the pale band leaves out
   only the best and worst tenth. Choose how far back it goes, from 1 month to 4 years; the blue part
   looks as far ahead, up to 6 months. Or click a year's bar to draw that year. **1D** is the latest session from its open to its close, in the
-  exchange's own time, with the price now and the previous close as a dashed line; it refreshes every 30 seconds, and the dot at the end of the line grows and shrinks while the market trades.
+  exchange's own time, with the price now and the previous close as a dashed line; it refreshes every 30 seconds, and the dot at the end of the line, in the line's green or red, glows while the market trades.
   In between, the price by the name, the list and the end of the 1D and 1W lines follow Yahoo's free stream, about once a second for a busy
-  stock, and the dot beats with each new price. Most indexes and futures aren't in the stream and keep the slower refresh. **1W** is the last
+  stock, and the dot moves with each new price. Most indexes and futures aren't in the stream and keep the slower refresh. **1W** is the last
   five sessions. Neither has a blue part, and the facts beside them look a month ahead.
 - **The facts (right):** how often it was higher, next to how often *any* stretch of that length was. If the two are
   close, the date isn't telling you much. Also the best and worst year, and the usual dip on the way. For a company that files with
