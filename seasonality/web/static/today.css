@@ -72,10 +72,12 @@
 #read b { color: var(--ink); }
 .plot-box { position: relative; flex: 1; min-height: 300px; }
 .plot-box p { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
-/* The price now, on 1D and 1W while the market trades: it breathes, so you can see that it's being kept up to date */
-#pulse { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ink) 22%, transparent); pointer-events: none; animation: pulse 0.9s ease-in-out infinite alternate; }
+/* The price now, on 1D and 1W while the market trades, in the line's colour. Only the halo moves, by itself: a new price places the dot
+   and leaves the animation alone. */
+#pulse { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: currentColor; pointer-events: none; }
+#pulse::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: currentColor; opacity: 0.3; will-change: transform, opacity; animation: pulse 1.1s ease-in-out infinite alternate; }
 #pulse[hidden] { display: none; }
-@keyframes pulse { from { transform: scale(0.75); } to { transform: scale(1.6); } }
+@keyframes pulse { from { transform: scale(0.6); opacity: 0.45; } to { transform: scale(1.15); opacity: 0.18; } }
 .wait .plot-box::before { content: ""; position: absolute; inset: 0; border-radius: 12px; background: var(--chip); animation: breathe 1.4s ease-in-out infinite alternate; }
 #year-bars:empty { display: none; }
 #year-bars { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -149,7 +151,7 @@
 .bone { height: 30px; margin: 8px 10px; border-radius: 8px; background: var(--chip); animation: breathe 1.4s ease-in-out infinite alternate; }
 .bone.tall { height: 120px; margin: 12px 0; }
 @keyframes breathe { to { opacity: 0.4; } }
-@media (prefers-reduced-motion: reduce) { #pulse, .bone, .wait .plot-box::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #pulse::after, .bone, .wait .plot-box::before { animation: none; } }
 
 @media (max-width: 1320px) {
   .cal.heatmap { border-spacing: 2px; }
