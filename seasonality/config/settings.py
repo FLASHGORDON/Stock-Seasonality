@@ -97,19 +97,12 @@ def _write(updates: dict[str, str]) -> None:
 
 
 # ---------------------------------------------------------------- the news desk's model
-_model: tuple[tuple, str] | None = None       # (the file's path and time when read, what it said)
-
-
 def news_model() -> tuple[str, bool]:
-    """(NEWS_MODEL or "", is it set in the shell?). Read from the file whenever that changes, so a model chosen in the
-    dashboard also reaches the desktop app, which is another process."""
-    global _model
+    """(NEWS_MODEL or "", is it set in the shell?). Read from the file every time (it's a few lines), so a model chosen
+    in the dashboard also reaches the desktop app, which is another process. Its modified time can't tell: on Windows two quick saves share one."""
     if os.environ.get("NEWS_MODEL", "").strip() and "NEWS_MODEL" not in _from_file:
         return os.environ["NEWS_MODEL"].strip(), True
-    stamp = (ENV_FILE, ENV_FILE.stat().st_mtime_ns if ENV_FILE.exists() else 0)
-    if _model is None or _model[0] != stamp:
-        _model = (stamp, _read().get("NEWS_MODEL", ""))
-    return _model[1], False
+    return _read().get("NEWS_MODEL", ""), False
 
 
 def save_news_model(name: str) -> None:
