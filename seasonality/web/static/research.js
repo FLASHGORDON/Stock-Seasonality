@@ -382,6 +382,7 @@ function openAnswer(question, status) {
   box.firstElementChild.innerHTML = `<section class="card asked${open ? " swap" : ""}" aria-label="Answer"><div class="ask-head"><h2>${esc(question)}</h2><button type="button" class="ask-close" data-unask aria-label="Close the answer">×</button></div>
     <div id="ask-about"></div><div id="ask-found" aria-live="polite"></div><div id="ask-status" role="status"></div></section>`;
   askStatus(status, true);
+  nv.byHand = false;
   crossFade(() => { box.offsetHeight; box.classList.add("in"); }, false);
 }
 function closeAnswer() { crossFade(() => $("#news-answer").classList.remove("in"), false); }
