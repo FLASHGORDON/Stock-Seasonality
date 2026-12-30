@@ -186,6 +186,20 @@ const paint = {
         ctx.fillStyle = css("--muted"); ctx.font = `500 11px ${font}`; ctx.fillText(e.k, a.right + 12, e.y + 9);
       }
     }
+    const marks = [];
+    for (const [i, rows] of [...chartRatings(c)].sort((p, q) => p[0] - q[0])) for (const r of rows) {      // raised under the line, the rest over it; close together, one mark with their number
+      const [mark, color] = ratingMark(r), px = x.getPixelForValue(i), near = marks.findLast((m) => m.color === color && px - m.x < 15);
+      if (near) near.ids.push(r.id); else marks.push({ mark, color, x: px, y: y.getPixelForValue(c.$read.real[i]) + (color === "pos" ? 16 : -16), ids: [r.id] });
+    }
+    for (const m of marks) {
+      if (m.color !== "pos" && m.color !== "neg" && marks.some((o) => o.color === "neg" && Math.abs(o.x - m.x) < 15)) m.y -= 28;      // clear of a cut beside it, and its number
+      m.y = Math.min(Math.max(m.y, a.top + 20), a.bottom - 20);
+      if (m.ids.includes(todayFeed.sel)) { ctx.fillStyle = css("--sel"); ctx.beginPath(); ctx.arc(m.x, m.y, 11, 0, 7); ctx.fill(); }
+      ctx.fillStyle = css(`--${m.color}`); ctx.font = `12px ${font}`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(m.mark, m.x, m.y);
+      if (m.ids.length > 1) { ctx.fillStyle = css("--ink-2"); ctx.font = `600 10.5px ${font}`; ctx.fillText(m.ids.length, m.x, m.y + (m.color === "pos" ? 12 : -12)); }
+      ctx.textAlign = "left";
+    }
+    c.$marks = marks;
     const on = c.getActiveElements()[0];
     if (c.$price) {                              // the price now, at the end of the line and named in the margin
       const { x: px, y: py } = c.getDatasetMeta(0).data.at(-1), [price, change] = c.$price, y0 = Math.min(Math.max(py, a.top + 8), a.bottom - 14);
@@ -337,6 +351,12 @@ function drawChart() {
   c.update();
   readChart(null);
 }
+/** "▼ UBS, Citigroup +1", for the day under the pointer. */
+function ratingsSaid(rows = []) {
+  if (!rows.length) return "";
+  const [mark, color] = ratingMark(rows[0]);
+  return ` · <span class="nv-${color}">${mark}</span> ${esc(rows.slice(0, 2).map((r) => r.firm || r.publisher).join(", "))}${rows.length > 2 ? ` +${rows.length - 2}` : ""}`;
+}
 /** The line above the chart: what's under the pointer, or how to read the picture when nothing is. */
 function readChart(i) {
   const r = today.line?.$read, el = $("#read"), q = quoteNow(), n = today.line?.$near;
@@ -349,7 +369,7 @@ function readChart(i) {
   if (!r) return void (el.textContent = "");
   const day = (k) => fmtDate(r.labels[k], { month: "short", day: "numeric", year: "numeric" });
   if (!isNum(i)) el.innerHTML = r.year >= 0 ? `<b>${today.year}</b> ended ${move(r.o.ends[r.year], 1)}` : r.o ? `Blue: the next ${AHEAD[ahead()].replace(/^1 /, "")} in past years` : `Too new to have past years`;
-  else if (i <= r.now) el.innerHTML = `<b>${quotePrice(q, r.real[i])}</b> ${move((r.real[i] / r.real[0] - 1) * 100)} · ${day(i)}`;
+  else if (i <= r.now) el.innerHTML = `<b>${quotePrice(q, r.real[i])}</b> ${move((r.real[i] / r.real[0] - 1) * 100)} · ${day(i)}${ratingsSaid(chartRatings(today.line).get(i))}`;
   else {
     const k = i - r.now, v = r.year >= 0 ? r.o.paths[r.year][k] : r.o.p50[k];
     el.innerHTML = `${r.year >= 0 ? today.year : "Middle"} <b>${quotePrice(q, r.last * (1 + v / 100))}</b> ${move(v, 1)} · higher in ${r.o.steps[k].filter((x) => x > 0).length} of ${r.o.n} years · ${day(i)}`;
@@ -444,6 +464,26 @@ function renderHeadlines(d) {
     <small>${esc([n.publisher, n.symbols?.slice(0, 2).join(", ")].filter(Boolean).join(" · "))}</small></li>`).join("")}</ul>` : none("No headlines right now.");
 }
 
+// ---------------------------------------------------------------- what happened to the chosen one (news-view.js), and its ratings on the chart
+const todayFeed = newsFeed($("#today-news"), { compact: true, onData: () => today.line?.draw(), onPick: () => today.line?.draw() });
+/** The rating changes to mark on this chart, by the day's place on it. A year or more is too narrow to tell them apart. */
+function chartRatings(c) {
+  const by = new Map(), r = c?.$read;
+  if (!r || spanNow() > 2 || todayFeed.sym !== today.sym) return by;
+  for (const x of todayFeed.ratings()) {
+    const day = tradingDay(x.published, today.sym), i = r.labels.findIndex((d) => d >= day), at = i < 0 || i > r.now ? r.now : i;      // out before the next session: on the latest one
+    if ((x.kind !== "reiterate" || x.id === todayFeed.sel) && day >= r.labels[0]) by.set(at, [...(by.get(at) || []), x]);
+  }
+  return by;
+}
+$("#chart").addEventListener("click", (e) => {
+  const hit = (today.line?.$marks || []).map((m) => [Math.hypot(m.x - e.offsetX, m.y - e.offsetY), m]).sort((a, b) => a[0] - b[0])[0];
+  if (!hit || hit[0] > 14) return;
+  const ids = hit[1].ids, k = ids.indexOf(todayFeed.sel);
+  todayFeed.pick(k >= 0 && k < ids.length - 1 ? ids[k + 1] : k < 0 ? ids[0] : ids[k]);      // several that day: one after the other, then none
+});
+$("#chart").addEventListener("mousemove", (e) => { e.target.style.cursor = (today.line?.$marks || []).some((m) => Math.hypot(m.x - e.offsetX, m.y - e.offsetY) <= 14) ? "pointer" : ""; });
+
 // ---------------------------------------------------------------- loading
 function redraw() { renderMain(); drawChart(); }
 async function show(sym, name) {
@@ -453,10 +493,10 @@ async function show(sym, name) {
   save("heroSym", sym);
   if (today.seen[sym]) save("heroSeen", JSON.stringify({ [sym]: { symbol: sym, name: today.seen[sym].name } }));
   renderList(); redraw();
-  if (!$("#today-mode").hidden) newsTree((t) => t.show(sym));
+  if (!$("#today-mode").hidden) todayFeed.show(sym);
   loadNear(); loadTicks();
   api(`/api/filings/${encodeURIComponent(sym)}`).then((f) => { if (still()) { today.filed = f; renderMain(); } }, () => { /* the page works without them */ });
-  try { await fast(`/api/season?symbol=${encodeURIComponent(sym)}`, (s) => { today.season = s; redraw(); renderCalendar(); }, still); }
+  try { await fast(`/api/season?symbol=${encodeURIComponent(sym)}`, (s) => { today.season = s; redraw(); renderCalendar(); todayFeed.setPrices(s.recent); }, still); }
   catch (e) { if (still() && !today.season) { today.season = { error: e.message }; redraw(); renderCalendar(); } }
 }
 /** Board prices, for the tape on the other pages and the list on this one: every minute in market hours, else every 10. */
@@ -486,8 +526,8 @@ async function startToday() {
   api(`/api/news?limit=12&symbols=${syms.map(encodeURIComponent).join(",")}`).then(renderHeadlines).catch(fail("#headlines"));
 }
 function showToday() {
-  hostTree("today");                             // research.js: the news tree, for the chosen market
   if (!today.started) return startToday();
+  todayFeed.show(today.sym);
   renderList(); redraw(); loadNear(); loadTicks();
   if (today.board && myPicks().some((t) => !today.board.mine.some((q) => q.symbol === t))) loadBoard();      // one was added on another page
 }
@@ -576,7 +616,7 @@ $("#today-mode").addEventListener("click", (e) => {
   if (d.mine === "add") return openAdd();
   if (d.mine === "shut") return shutAdd();
   if (d.mine) return editMine(d.mine, d.of);
-  if (d.newsym && b.id === "tree-brief") { showMode("news"); window.scrollTo({ top: 0 }); $("#news-q").value = d.newsym; return loadNews(d.newsym, nameOf(d.newsym)); }
+  if ("newspage" in d) { showMode("news"); window.scrollTo({ top: 0 }); $("#news-q").value = today.sym; return loadNews(today.sym, nameOf(today.sym)); }
   if (d.newsym) return show(d.newsym);
   if (d.sym) { const beside = b.closest(".side"); show(d.sym, d.name); if (!beside) $("#main").scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }
   else if (d.list) { today.list = d.list; today.edit = false; shutAdd(); renderList(); $("#markets").scrollTop = 0; }

@@ -1,8 +1,10 @@
 """Browser dashboard: a Flask JSON API over the analysis pipeline plus a static frontend."""
 from __future__ import annotations
 
+import json
 import math
 import mimetypes
+import queue
 import re
 import socket
 import sys
@@ -721,26 +723,27 @@ def newsdesk_status():
     return jsonify(ND.get().status())
 
 
-TREE_DEFAULT = ["NVDA", "AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]     # until you have stocks of your own
+TIMELINE_DEFAULT = ["NVDA", "AAPL", "MSFT", "GOOG", "AMZN", "TSLA"]     # until you have stocks of your own
 
 
-@app.get("/api/newsdesk/tree")
-def newsdesk_tree():
-    """The News tab's 3D tree: the last ?days=14 of stories per company, newest first. Your own stocks, plus ?symbols=;
-    with ?only=1 just those (the Today page's chosen one). ?aside=1 adds the stories the model set aside, ?ratings=1 the latest broker ratings."""
+@app.get("/api/newsdesk/timeline")
+def newsdesk_timeline():
+    """The "What happened" list: the last ?days=14 of stories per company, newest first. Your own stocks, plus ?symbols=;
+    with ?only=1 just those (a chosen stock). ?aside=1 adds the stories the model set aside, ?ratings=1 the latest broker
+    ratings: with only=1 all of the last 90 days."""
     from seasonality.newsdesk import runner as ND
     try:
-        days = min(max(int(request.args.get("days", ND.TREE_DAYS)), 1), ND.TREE_DAYS)
+        days = min(max(int(request.args.get("days", ND.TIMELINE_DAYS)), 1), ND.TIMELINE_DAYS)
     except ValueError:
         abort(400, "days must be a number")
     markets = {s: name for s, name, _ in TD.BOARD}
     asked = request.args.get("symbols", "").split(",")
     only = request.args.get("only") == "1"
-    symbols = _symbols_arg(asked if only else [*(P.my_tickers() or TREE_DEFAULT), *asked])
+    symbols = _symbols_arg(asked if only else [*(P.my_tickers() or TIMELINE_DEFAULT), *asked])
     if not symbols:
         abort(400, "Pass ?symbols=AAPL with only=1")
-    out = ND.get().tree(symbols, days, request.args.get("aside") == "1",
-                        (ND.RATINGS * 2 if only else ND.RATINGS) if request.args.get("ratings") == "1" else 0)
+    out = ND.get().timeline(symbols, days, request.args.get("aside") == "1",
+                            (None if only else ND.RATINGS) if request.args.get("ratings") == "1" else 0)
     for c in out["companies"]:
         c["name"] = markets.get(c["ticker"], c["name"])
         c["market"] = ND.is_market(c["ticker"])
@@ -783,10 +786,53 @@ def newsdesk_find():
     return jsonify({"question": q, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": []})
 
 
+class _Gone(Exception):
+    """The page that asked has left, or asked something else."""
+
+
+def _told(work):
+    """Lines of JSON from work(on_point), which runs beside this. When the page goes away, the model is stopped too."""
+    from seasonality.newsdesk import llm
+    lines, gone = queue.Queue(), threading.Event()
+
+    def on_point(point, sources):
+        if gone.is_set():
+            raise _Gone
+        if point:
+            lines.put({"point": point, "sources": sources})
+
+    def run():
+        try:
+            lines.put({"done": work(on_point)})
+        except _Gone:
+            pass
+        except llm.LLMError as e:
+            lines.put({"error": str(e)})
+        except Exception:
+            app.logger.exception("Streaming an answer failed")
+            lines.put({"error": "Something went wrong while writing the answer."})
+
+    threading.Thread(target=run, name="answer", daemon=True).start()
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                yield "\n"              # fails when nobody is listening any more
+                continue
+            yield json.dumps(clean(line)) + "\n"
+            if "point" not in line:
+                return
+    finally:
+        gone.set()
+
+
 @app.post("/api/newsdesk/ask")
 def newsdesk_ask():
     """{"symbols": [...], "question": "..."} -> points with their sources. No question: the brief on that one stock.
-    No symbols: a question about everything stored. "scope": "news" or "filings" for only that kind of source."""
+    No symbols: a question about everything stored. "scope": "news" or "filings" for only that kind of source.
+    "stream": true answers a question a sentence at a time, each once it has passed the check, as lines of JSON:
+    {"point", "sources"}..., then {"done": the whole answer} or {"error"}. Empty lines mean it's still working."""
     from seasonality.newsdesk import answer as NA
     from seasonality.newsdesk import llm
     from seasonality.newsdesk import runner as ND
@@ -808,6 +854,9 @@ def newsdesk_ask():
         from seasonality.filings import runner as FR
         for s in symbols if FR.enabled() else []:
             FR.get().want(s)
+    if question and body.get("stream") is True:
+        return Response(_told(lambda on_point: ND.get().answer(symbols, question, waited, scope, on_point)),
+                        mimetype="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     try:
         out = (ND.get().answer(symbols, question, waited, scope) if question
                else ND.get().brief(symbols[0], str(body.get("name") or "")[:80], waited, scope))

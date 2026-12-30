@@ -1,5 +1,6 @@
 """The news desk: what the reader keeps, the number check, broker digests, storage, answers and the API (offline: the
 model's answers are given)."""
+import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -336,8 +337,8 @@ def test_status_says_when_there_is_no_model(desk, monkeypatch):
     assert "turned off" in c.get("/api/newsdesk/status").get_json()["note"]
 
 
-# ---------------------------------------------------------------- the 3D tree
-def test_tree_links_companies_by_story_newest_first(desk, monkeypatch):
+# ---------------------------------------------------------------- what happened: the timeline
+def test_timeline_links_companies_by_story_newest_first(desk, monkeypatch):
     from seasonality.web import app as W
     monkeypatch.setattr(runner, "_desk", desk)
     monkeypatch.setattr(W.P, "my_tickers", lambda: ["NVDA", "AMD"])
@@ -346,15 +347,15 @@ def test_tree_links_companies_by_story_newest_first(desk, monkeypatch):
         con.execute("UPDATE stories SET state = 'kept', kind = 'deal', finding = title, facts = '[]'")
         con.execute("INSERT INTO story_tickers SELECT ticker, 'about', story_id FROM story_tickers WHERE role = 'feed'")
     c = W.app.test_client()
-    d = c.get("/api/newsdesk/tree").get_json()
+    d = c.get("/api/newsdesk/timeline").get_json()
     assert [(i["id"], i["tickers"]) for i in d["items"]] == [("new", ["NVDA", "AMD"]), ("old", ["NVDA"])]
     assert [x["ticker"] for x in d["companies"]] == ["NVDA", "AMD"] and d["days"] == 14
-    assert [i["id"] for i in c.get("/api/newsdesk/tree?days=7").get_json()["items"]] == ["new"]
-    assert [x["ticker"] for x in c.get("/api/newsdesk/tree?symbols=AAPL,NVDA").get_json()["companies"]] == ["NVDA", "AMD", "AAPL"]
-    assert c.get("/api/newsdesk/tree?days=x").status_code == 400
+    assert [i["id"] for i in c.get("/api/newsdesk/timeline?days=7").get_json()["items"]] == ["new"]
+    assert [x["ticker"] for x in c.get("/api/newsdesk/timeline?symbols=AAPL,NVDA").get_json()["companies"]] == ["NVDA", "AMD", "AAPL"]
+    assert c.get("/api/newsdesk/timeline?days=x").status_code == 400
 
 
-def test_tree_markets_show_what_was_listed_under_them(desk, monkeypatch):
+def test_timeline_markets_show_what_was_listed_under_them(desk, monkeypatch):
     from seasonality.web import app as W
     monkeypatch.setattr(runner, "_desk", desk)
     monkeypatch.setattr(W.P, "my_tickers", lambda: ["NVDA", "GC=F"])
@@ -363,32 +364,32 @@ def test_tree_markets_show_what_was_listed_under_them(desk, monkeypatch):
         con.execute("UPDATE stories SET state = 'kept', finding = title, facts = '[]'")
         con.execute("INSERT INTO story_tickers VALUES ('NVDA', 'about', 'c')")
     c = W.app.test_client()
-    d = c.get("/api/newsdesk/tree?only=1&symbols=^GSPC").get_json()
+    d = c.get("/api/newsdesk/timeline?only=1&symbols=^GSPC").get_json()
     assert [(i["id"], i["tickers"]) for i in d["items"]] == [("m", ["^GSPC"])]
     assert [(x["ticker"], x["name"], x["market"]) for x in d["companies"]] == [("^GSPC", "S&P 500", True)]
-    assert [i["id"] for i in c.get("/api/newsdesk/tree?only=1&symbols=NVDA").get_json()["items"]] == ["c"]      # only what's about it
-    assert [x["ticker"] for x in c.get("/api/newsdesk/tree").get_json()["companies"]] == ["NVDA", "GC=F"]
-    assert c.get("/api/newsdesk/tree?only=1").status_code == 400
+    assert [i["id"] for i in c.get("/api/newsdesk/timeline?only=1&symbols=NVDA").get_json()["items"]] == ["c"]      # only what's about it
+    assert [x["ticker"] for x in c.get("/api/newsdesk/timeline").get_json()["companies"]] == ["NVDA", "GC=F"]
+    assert c.get("/api/newsdesk/timeline?only=1").status_code == 400
 
 
-def test_tree_set_aside_and_cut(desk, monkeypatch):
-    monkeypatch.setattr(runner, "TREE_STORIES", 2)
+def test_timeline_set_aside_and_cut(desk, monkeypatch):
+    monkeypatch.setattr(runner, "TIMELINE_STORIES", 2)
     desk.store.add([item(f"s{h}", hours=h) for h in (1, 2, 3)])
     with desk.store.connect() as con:
         con.execute("UPDATE stories SET state = 'kept', finding = title, facts = '[]' WHERE id != 's1'")
         con.execute("UPDATE stories SET state = 'skipped', reason = 'opinion' WHERE id = 's1'")
         con.execute("INSERT INTO story_tickers SELECT ticker, 'about', story_id FROM story_tickers WHERE role = 'feed'")
-    d = desk.tree(["NVDA"])
+    d = desk.timeline(["NVDA"])
     assert [i["id"] for i in d["items"]] == ["s2", "s3"] and not d["cut"]
-    d = desk.tree(["NVDA"], aside=True)
+    d = desk.timeline(["NVDA"], aside=True)
     assert [i["id"] for i in d["items"]] == ["s1", "s2"] and d["cut"] == ["NVDA"]
     assert d["items"][0]["aside"] and d["items"][0]["facts"] == ["Set aside: opinion"]
 
 
-def test_tree_without_the_model_shows_headlines(desk, monkeypatch):
+def test_timeline_without_the_model_shows_headlines(desk, monkeypatch):
     monkeypatch.setattr(llm, "status", lambda: {"ok": False, "model": "test", "note": "Ollama isn't running."})
     monkeypatch.setattr(runner.N, "ticker_news", lambda s: [item("both", ("NVDA", "AMD")), item("old", (s,), hours=20 * 24)])
-    d = desk.tree(["NVDA", "AMD"])
+    d = desk.timeline(["NVDA", "AMD"])
     assert [(i["id"], i["tickers"]) for i in d["items"]] == [("both", ["NVDA", "AMD"])] and not d["status"]["ok"]
 
 
@@ -434,7 +435,7 @@ def test_stopping_the_command_puts_the_story_back(desk, monkeypatch):
     assert desk.store.claim()["id"] == "s1"
 
 
-def test_tree_adds_the_latest_broker_ratings_below_the_stories(desk, monkeypatch):
+def test_timeline_adds_the_broker_ratings(desk, monkeypatch):
     from seasonality.web import app as W
     monkeypatch.setattr(runner, "_desk", desk)
     desk.store.add([item("s", hours=2)])
@@ -445,8 +446,80 @@ def test_tree_adds_the_latest_broker_ratings_below_the_stories(desk, monkeypatch
              "tone": "bad" if n == 1 else "good", "url": None, "publisher": f"Firm {n}"} for n in range(20)]
     asked = []
     monkeypatch.setattr(D.B, "feed_items", lambda s, days=14: asked.append((s, days)) or rows)
-    get = lambda q: W.app.test_client().get(f"/api/newsdesk/tree?only=1&{q}").get_json()["items"]
+    get = lambda q: W.app.test_client().get(f"/api/newsdesk/timeline?only=1&{q}").get_json()["items"]
     items = get("ratings=1&symbols=NVDA,^GSPC")
-    assert asked == [("NVDA", 90)] and [i["id"] for i in items] == ["s"] + [f"b{n}" for n in range(1, 13)]      # not the repeated rating
-    assert (items[1]["effect"], items[1]["matters"], items[2]["effect"]) == ("bad", "high", "good")
+    assert asked == [("NVDA", 90)] and [i["id"] for i in items] == ["s"] + [f"b{n}" for n in range(20)]      # one stock: all of them
+    assert (items[2]["effect"], items[2]["matters"], items[3]["effect"], items[2]["firm"]) == ("bad", "high", "good", "Firm 1")
+    assert {"to_grade", "target", "prior_target"} <= items[2].keys()
+    monkeypatch.setattr(W.P, "my_tickers", lambda: ["NVDA"])
+    several = W.app.test_client().get("/api/newsdesk/timeline?ratings=1").get_json()["items"]
+    assert [i["id"] for i in several] == ["s"] + [f"b{n}" for n in range(1, 7)]      # the newest few, and not the repeated rating
     assert [i["id"] for i in get("symbols=NVDA")] == ["s"]
+
+
+# ---------------------------------------------------------------- an answer, a sentence at a time
+def test_streamed_points_are_checked_before_they_are_shown():
+    raw = json.dumps({"answered": True, "points": [{"text": "Debt was $32.4 billion, \"net\" [1].", "sources": [1]}, {"text": "It has $99 billion.", "sources": [1]},
+                                                   {"text": "It issued notes.", "sources": [1]}]})
+    assert A._so_far(raw[:12]) == (False, []) and A._so_far(raw[:raw.index("It has")]) == (True, json.loads(raw)["points"][:1])
+    assert A._so_far(raw) == (True, json.loads(raw)["points"]) and A._so_far('{"answered": false, "points": []}') == (False, [])
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_write_hands_over_each_point_once(monkeypatch, answered):
+    out = {"answered": answered, "points": [{"text": "Debt was $32.4 billion.", "sources": [1]}, {"text": "It has $99 billion.", "sources": [1]}, {"text": "It issued notes.", "sources": [1]}]}
+    raw, when_told = json.dumps(out), []
+
+    def ask(*a, on_text=None, **k):
+        for n in range(1, len(raw) + 1):
+            on_text(raw[:n])
+            when_told.append(len([p for p in told if p]))
+        return out
+    monkeypatch.setattr(llm, "ask", ask)
+    told, srcs = [], [{"n": 1, "kind": "filing", "title": "10-Q", "publisher": "SEC filing", "url": None, "published": "2026-11-20", "text": "Debt was $32.4 billion. It issued notes."}]
+    got = A.write(srcs, "NVDA", "How much debt?", on_point=lambda p, s: told.append(p and (p["text"], s[0]["title"])))
+    shown = [p for p in told if p]
+    assert shown == ([("Debt was $32.4 billion.", "10-Q"), ("It issued notes.", "10-Q")] if answered else [])      # $99 billion isn't in the source
+    assert [p["text"] for p in got["points"]] == ["Debt was $32.4 billion.", "It issued notes."] and got["dropped"] == 1 and got["answered"] is answered
+    assert not answered or 1 in when_told       # the first came before the last was written
+
+
+def test_ask_streams_and_stops_the_model(monkeypatch):
+    lines = [{"message": {"content": c}} for c in ('{"a":', " 1}")] + [{"message": {"content": ""}, "done": True, "eval_count": 7, "load_duration": 0}]
+
+    class Reply:
+        status_code, closed = 200, False
+        __enter__ = lambda self: self
+        def __exit__(self, *a): Reply.closed = True
+        iter_lines = lambda self: iter([json.dumps(x).encode() for x in lines])
+    monkeypatch.setattr(llm.requests, "post", lambda *a, **k: Reply())
+    seen, stats = [], {}
+    assert llm.ask("s", "u", {}, stats=stats, on_text=seen.append) == {"a": 1} and seen == ["", '{"a":', '{"a": 1}', '{"a": 1}'] and stats["tokens"] == 7
+
+    def leave(text):
+        if text or queued:
+            raise KeyError("gone")
+    for queued in (False, True):        # gone while it writes: the reply is closed. Gone before its turn: the model isn't asked
+        Reply.closed = False
+        with pytest.raises(KeyError):
+            llm.ask("s", "u", {}, on_text=leave)
+        assert Reply.closed is not queued and not llm._gate.busy
+    lines.pop()
+    with pytest.raises(llm.LLMError, match="cut off"):
+        llm.ask("s", "u", {}, on_text=seen.append)
+
+
+def test_ask_endpoint_streams_lines(desk, monkeypatch):
+    from seasonality.web import app as W
+    monkeypatch.setattr(runner, "_desk", desk)
+    point, src = {"text": "It issued notes.", "sources": [1]}, [{"n": 1, "title": "10-Q"}]
+
+    def answer(symbols, question, waited, scope, on_point):
+        on_point(point, src)
+        if question == "fail":
+            raise llm.LLMError("Ollama isn't running")
+        return {"answered": True, "points": [point], "sources": src, "dropped": 0}
+    monkeypatch.setattr(desk, "answer", answer)
+    ask = lambda q: [json.loads(x) for x in W.app.test_client().post("/api/newsdesk/ask", json={"symbols": ["NVDA"], "question": q, "stream": True}).get_data(as_text=True).splitlines() if x]
+    assert ask("debt?") == [{"point": point, "sources": src}, {"done": {"answered": True, "points": [point], "sources": src, "dropped": 0}}]
+    assert ask("fail")[-1] == {"error": "Ollama isn't running"}

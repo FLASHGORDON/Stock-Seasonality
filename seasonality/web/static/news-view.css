@@ -1,0 +1,120 @@
+/* What happened (news-view.js): the list of ratings and news, on News and Today, and a stock's price and broker targets beside it. */
+.nv-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.nv-head > :first-child { flex: 1 1 180px; min-width: 0; }
+.nv-head h2 { margin: 0; }
+.nv-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.nv-head .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: 9px; background: var(--chip); }
+.nv-head .seg button { padding: 4px 12px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.nv-head .seg button[aria-pressed="true"] { background: var(--chip-2); color: var(--ink); }
+.nv-aside { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); cursor: pointer; }
+.nv-aside input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); }
+.nv-chips { display: flex; align-items: flex-start; gap: 6px; margin-top: 10px; }
+.nv-chips > div { display: flex; gap: 6px; min-width: 0; } .nv-chips.wide > div { flex-wrap: wrap; } .nv-chips .chip { flex: none; }
+.nv-rest { background: none; color: var(--accent); }
+.nv-chips .chip[aria-pressed="true"] { background: var(--sel); color: var(--ink); }
+.nv-pos { color: var(--pos-text); fill: var(--pos); } .nv-neg { color: var(--neg-text); fill: var(--neg); } .nv-accent { color: var(--accent); fill: var(--accent); } .nv-muted { color: var(--muted); fill: var(--muted); }
+
+#news-feed, #today-news { display: flex; flex-direction: column; }
+.nv-list { flex: 1 1 0; min-height: 0; margin: 8px -8px 0; overflow-y: auto; overscroll-behavior: contain; transition: opacity 0.2s; }
+.busy .nv-list { opacity: 0.35; }
+.nv-list ul { margin: 0; padding: 0; list-style: none; }
+.nv-day { position: sticky; top: 0; z-index: 1; padding: 8px 8px 5px; background: var(--surface); color: var(--muted); font-size: 12.5px; font-weight: 600; border-radius: 6px; }
+.nv-item { border-bottom: 1px solid var(--line); }
+.nv-item.on { background: var(--sel); border-radius: 8px; }
+.nv-row { display: flex; gap: 9px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font-size: 13.5px; line-height: 1.4; text-align: left; cursor: pointer; }
+.nv-row:hover { background: var(--chip); }
+.nv-row > i { flex: 0 0 12px; font-size: 11px; font-style: normal; line-height: 19px; text-align: center; }
+.nv-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.nv-row b { font-weight: 600; }
+.nv-row em { margin-right: 3px; font-style: normal; font-weight: 650; color: var(--accent); }
+.nv-row small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.nv-since { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nv-item.aside .nv-row { color: var(--muted); }
+.nv-open { padding: 0 10px 8px 28px; }
+.nv-open .desk-list { margin: 0; } .nv-open .desk-item { border: 0; padding: 2px 0 6px; font-size: 13px; }
+.nv-open .desk-item > div:first-child { display: none; }      /* the summary again */
+.nv-open .story-text { margin: 7px 0; font-size: 13.5px; line-height: 1.5; }
+.nv-none { margin: 0; padding: 20px 8px; color: var(--muted); font-size: 13.5px; }
+.nv-more { display: block; margin: 10px auto; }
+
+/* The News page. All your stocks: the list. One stock: its summary, then price and brokers, then the list. */
+#news-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
+#news-split .card { margin: 0; }
+#news-split.on { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+#news-top { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 36px; padding: 14px 18px; }
+#news-top[hidden] { display: none; }
+#news-top h1 { margin: 0; font-size: 23px; line-height: 1.2; letter-spacing: -0.02em; }
+.nv-fact b { display: block; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.nv-fact span { font-size: 12.5px; color: var(--muted); }
+.nv-do { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+#news-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+#news-main { display: flex; flex-direction: column; min-width: 0; }
+#news-feed { flex: 1 0 auto; min-height: 520px; padding: 16px 18px 10px; }
+#news-split:not(.on) > #news-side { display: none; }
+#news-split:not(.on) #news-feed { flex: none; height: clamp(440px, 100vh - 264px, 980px); }
+#nv-chart { position: relative; margin-top: 8px; min-height: 250px; }
+#nv-chart svg { display: block; width: 100%; }
+#nv-chart line { stroke: var(--line); } #nv-chart path { fill: none; stroke: var(--ink-2); stroke-width: 2; stroke-linejoin: round; }
+#nv-chart text { font-size: 12px; } #nv-chart text:not([class]) { fill: var(--muted); }
+.nv-mark { cursor: pointer; } .nv-mark text { font-size: 14px !important; text-anchor: middle; } .nv-mark circle { fill: transparent; }
+.nv-mark circle.on, .nv-mark:hover circle { fill: var(--sel); }
+.nv-tip { position: absolute; z-index: 3; max-width: 290px; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); font-size: 12.5px; pointer-events: none; }
+.nv-now-key { display: inline-block; height: 11px; vertical-align: -1px; border-left: 2px dashed var(--accent); }
+#nv-ladder { max-height: 400px; margin-top: 6px; overflow-y: auto; }
+.nv-firm { display: grid; grid-template-columns: minmax(84px, 150px) minmax(0, 1fr) 118px; gap: 0 12px; align-items: center; width: 100%; height: 25px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: 13px; text-align: left; cursor: pointer; }
+.nv-firm:hover, .nv-firm.on { background: var(--sel); }
+.nv-firm > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nv-firm > span:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nv-firm small { color: var(--muted); font-size: 12px; }
+.nv-track { position: relative; height: 100%; }
+.nv-track > * { position: absolute; top: 50%; }
+.nv-track u { height: 2px; margin-top: -1px; background: var(--line-2); }
+.nv-track s { width: 8px; height: 8px; margin: -4px; border: 1.5px solid var(--muted); border-radius: 50%; background: var(--surface); }
+.nv-track i { width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: var(--muted); }
+.nv-track i.pos { background: var(--pos); } .nv-track i.neg { background: var(--neg); }
+.nv-track em { top: 0; bottom: 0; border-left: 2px dashed var(--accent); }
+#nv-brokers { padding: 12px 18px; }
+.nv-brokers summary { cursor: pointer; font-size: 13.5px; font-weight: 600; }
+#news-form { scroll-margin-top: 78px; }
+#news-hint { margin: 0 6px 12px; }
+
+/* Today: the list alone, in the card beside the month table */
+#today-news .nv-head > :first-child { flex-basis: 100px; }
+
+@media (max-width: 1080px) {
+  #news-split, #news-split.on { grid-template-columns: minmax(0, 1fr); }
+  #news-split #news-feed, #news-split:not(.on) #news-feed { height: 640px; }
+  .on > #news-main { display: contents; } .on #news-answer { order: -1; } .on #news-side { order: 1; } .on #news-feed { order: 2; }      /* the answer first, then the price, then the list */
+  .on #news-answer:not(.in) { margin-bottom: -12px; }      /* closed, it takes no gap */
+  .nv-do { margin-left: 0; }
+}
+@media (max-width: 760px) { .nv-firm { grid-template-columns: 92px minmax(0, 1fr) 106px; gap: 0 8px; } }
+/* The search box in one low row, so both panes fit in the window under it */
+@media (min-width: 1081px) {
+  [data-view="news"] #band { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }       /* the tab already says News */
+  #news-form { gap: 8px 12px; margin-bottom: 12px; padding: 12px 18px; }
+  #news-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+/* Things that open by growing, so what's under them slides */
+.unfold { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.6s cubic-bezier(0.45, 0.05, 0.25, 1), opacity 0.5s ease, margin 0.6s ease; }
+.unfold > div { min-height: 0; overflow: hidden; }
+.unfold.in { grid-template-rows: 1fr; opacity: 1; }
+#news-answer:not(.in) { visibility: hidden; transition-property: grid-template-rows, opacity, margin, visibility; }
+/* A question's answer, over What happened */
+#news-main > .unfold > div > .asked { margin-bottom: 12px; }
+#news-split .asked { padding: 16px 18px; } .asked.swap { animation: nv-in 0.4s ease; }
+.ask-head { display: flex; align-items: flex-start; gap: 12px; } .ask-head h2 { flex: 1; margin: 0; font-size: 18px; line-height: 1.3; }
+.ask-close { width: 26px; height: 26px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font-size: 18px; line-height: 1; cursor: pointer; } .ask-close:hover { background: var(--chip); }
+#ask-about { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+.asked .chip[aria-pressed="true"] { background: var(--sel); color: var(--ink); }
+.asked h3 { margin: 14px 0 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
+.ask-points { margin: 0; padding-left: 18px; font-size: 14.5px; line-height: 1.55; } .ask-points li { margin-bottom: 6px; }
+.ask-points .cites { font-size: 12px; animation: nv-in 0.6s ease 0.9s backwards; } .word { animation: nv-in 0.45s ease backwards; }
+#ask-status p { margin: 12px 0 0; font-size: 13.5px; color: var(--ink-2); } #ask-status .small { font-size: 12.5px; }
+.ask-wait { display: flex; align-items: center; gap: 9px; } .ask-wait i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: ask-wait 1.2s ease-in-out infinite alternate; }
+@keyframes ask-wait { from { opacity: 0.25; } }
+@keyframes nv-in { from { opacity: 0; } }
+/* A stock's cards fade in */
+#news-top:not([hidden]), #news-side > .card:not([hidden]) { animation: nv-in 0.6s ease; }
+.panes > :only-child { grid-column: 1 / -1; }
+@media (prefers-reduced-motion: reduce) { .unfold { transition: none; } .word, .cites, .asked, .ask-wait i, #news-top, #news-side > .card { animation: none !important; } }

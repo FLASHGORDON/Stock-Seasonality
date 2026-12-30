@@ -42,7 +42,7 @@ It opens on **Today**, which looks and works like the desktop widget at full siz
   close, the date isn't telling you much. Also the best and worst year, and the usual dip on the way. For a company that files with
   the SEC, its latest quarter is below: revenue and earnings per share against a year earlier, operating margin and diluted EPS.
 
-On a window at least 1,181 px wide and about 860 px tall (960 to 990 for a company, which has more to show), the chart, the month table and the news tree fit on one screen, with
+On a window at least 1,181 px wide and about 860 px tall (960 to 990 for a company, which has more to show), the chart, the month table and What happened fit on one screen, with
 the list beside them. Under 1,420 px wide the list is one line per market; point at a row for its month-ahead odds.
 
 Below it: average returns by month for the chosen market and each US sector (indexes are price only, without dividends),
