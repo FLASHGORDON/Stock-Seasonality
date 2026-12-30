@@ -265,11 +265,15 @@ class Desk:
     def brief(self, symbol: str, name: str = "", waited: float = 0, scope: str = "all") -> dict:
         return self._measured("brief", [symbol], "", waited, lambda stats: A.brief(self.store, symbol, name or symbol, stats, scope))
 
-    def answer(self, symbols: list[str], question: str, waited: float = 0, scope: str = "all", on_point=None) -> dict:
+    def answer(self, symbols: list[str], question: str, waited: float = 0, scope: str = "all", on_point=None,
+               chat: str | None = None, turn: int = 1, means: str | None = None) -> dict:
+        """`chat` ties the questions of one conversation together, and `turn` counts them from 1; the earlier ones come from the metrics.
+        `means` is a follow-up as a full question (answer.full_question): that is what's answered."""
+        history = self.metrics.chat(chat, turn) if chat and turn > 1 else []
         name, question = ", ".join(symbols) or "the stocks the reader follows", question[:A.MAX_QUESTION]
-        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, question, stats, scope, on_point))
+        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, means or question, stats, scope, on_point, history), chat, turn, means)
 
-    def _measured(self, kind: str, symbols: list[str], question: str, waited: float, write) -> dict:
+    def _measured(self, kind: str, symbols: list[str], question: str, waited: float, write, *chat) -> dict:
         """Write, and record it for Settings → Metrics. A brief reused as it was isn't the model's work, so it's not counted.
         `waited` is how long the page had been reading new stories before it asked."""
         stats, began, out, error = {}, time.monotonic(), None, None
@@ -282,7 +286,7 @@ class Desk:
         finally:
             if (out or error) and not stats.get("reused"):
                 try:
-                    self.metrics.record(kind, symbols, question, stats, waited, time.monotonic() - began, out, error)
+                    self.metrics.record(kind, symbols, question, stats, waited, time.monotonic() - began, out, error, *chat)
                     self.wake.set()
                 except Exception:       # never lose an answer over its bookkeeping
                     log.exception("Couldn't record the answer's metrics")

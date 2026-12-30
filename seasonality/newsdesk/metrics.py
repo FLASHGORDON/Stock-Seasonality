@@ -3,6 +3,8 @@
 Every brief and answer the model writes is recorded in cache/news.db with where its time went. Its sentences then wait for
 the background loop, which has judge.py check them one at a time when nobody is waiting for the model.
 
+The page asks the news and the filings separately, so a question is two rows in `answers`; the report puts them back together.
+
 Accuracy = true / (true + wrong + not in the source). "Unsure" facts are left out. Your own verdict replaces the checker's.
 """
 from __future__ import annotations
@@ -23,6 +25,8 @@ PARTS = ("reading_s", "sources_s", "queue_s", "load_s", "writing_s")
 CLAIM = 5 * 60
 MAX_TRIES = 3
 RECENT = 50
+TURNS = ("single", "1", "2", "3", "4")      # a question alone, or its place in a conversation (4: and later)
+TOGETHER = 3           # seconds: a news row and a filings row that started this close are one question
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS answers (
     id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, symbols TEXT NOT NULL, question TEXT NOT NULL,
@@ -44,9 +48,11 @@ CREATE INDEX IF NOT EXISTS facts_by_point ON answer_facts (point_id);
 """
 
 
-def prompt_version() -> str:
-    """Changes when the wording or limits of the answer prompt do, so before and after can be compared."""
+def prompt_version(follow_up: bool = False) -> str:
+    """Changes when the wording or limits of the answer prompt do, so before and after can be compared. Follow-ups have a prompt of their own."""
     parts = [A.SYSTEM, A.BRIEF, A.FILINGS_BRIEF, A.ANSWER, A.SCHEMA, A.MAX_ITEMS, A.MAX_FILINGS, A.DAYS, A.STOCK_DAYS]
+    if follow_up:
+        parts += [A.REWRITE, A.HISTORY, A.CARRIED]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:6]
 
 
@@ -55,23 +61,40 @@ class Metrics:
         self.store = store
         with store.lock, store.connect() as con:
             con.executescript(SCHEMA)
+            have = {c["name"] for c in con.execute("PRAGMA table_info(answers)")}
+            for name, kind in (("chat", "TEXT"), ("turn", "INTEGER NOT NULL DEFAULT 1"), ("means", "TEXT")):      # caches from before conversations
+                if name not in have:
+                    con.execute(f"ALTER TABLE answers ADD COLUMN {name} {kind}")
+            con.execute("CREATE INDEX IF NOT EXISTS answers_by_chat ON answers (chat)")
 
     # ---------------------------------------------------------------- recording
     def record(self, kind: str, symbols: list[str], question: str, stats: dict, reading: float, elapsed: float,
-               out: dict | None = None, error: str | None = None) -> int:
+               out: dict | None = None, error: str | None = None, chat: str | None = None, turn: int = 1, means: str | None = None) -> int:
         """One brief or answer. `reading` is how long the page first waited for new stories to be read, `elapsed` the
-        server's own time, and `stats` what answer.py and llm.py measured on the way."""
+        server's own time, and `stats` what answer.py and llm.py measured on the way. `means`: a follow-up as a full question."""
         out = out or {"answered": False, "points": [], "dropped": 0}
         by_n = {s["n"]: s for s in stats.get("sources") or []}
         with self.store.lock, self.store.connect() as con:
             row = con.execute(
                 "INSERT INTO answers (ts, kind, symbols, question, model, prompt, answered, dropped, error, reading_s, sources_s, "
-                "queue_s, load_s, writing_s, total_s, tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (time.time(), kind, ",".join(symbols), question, stats.get("model") or llm.model(), prompt_version(), out["answered"], out["dropped"], error,
-                 reading, *(stats.get(p) for p in PARTS[1:]), reading + elapsed, stats.get("tokens"))).lastrowid
+                "queue_s, load_s, writing_s, total_s, tokens, chat, turn, means) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (time.time(), kind, ",".join(symbols), question, stats.get("model") or llm.model(), prompt_version(turn > 1), out["answered"], out["dropped"], error,
+                 reading, *(stats.get(p) for p in PARTS[1:]), reading + elapsed, stats.get("tokens"), chat, turn, means)).lastrowid
             con.executemany("INSERT INTO answer_points (answer_id, text, sources) VALUES (?, ?, ?)",
                             [(row, p["text"], json.dumps([by_n[n] for n in p["sources"]])) for p in out["points"]])
         return row
+
+    def chat(self, chat: str, before: int) -> list[dict]:
+        """A conversation's questions before this turn, with what was shown for them, oldest first: [{"question", "symbols", "points": [{"text", "sources": [with their text]}]}]."""
+        out = {}
+        with self.store.connect() as con:
+            for r in con.execute("SELECT a.turn, coalesce(a.means, a.question) question, a.symbols, p.text, p.sources FROM answers a LEFT JOIN answer_points p ON p.answer_id = a.id AND a.answered "
+                                 "WHERE a.chat = ? AND a.turn < ? ORDER BY a.turn, a.id, p.id", (chat, before)):
+                q = out.setdefault(r["turn"], {"question": r["question"], "symbols": [], "points": []})
+                q["symbols"] = list(dict.fromkeys([*q["symbols"], *filter(None, r["symbols"].split(","))]))
+                if r["text"]:
+                    q["points"].append({"text": r["text"], "sources": json.loads(r["sources"])})
+        return list(out.values())
 
     # ---------------------------------------------------------------- checking
     def check_next(self) -> bool:
@@ -104,8 +127,9 @@ class Metrics:
             return bool(con.execute("UPDATE answer_facts SET yours = ? WHERE id = ?", (yours, fact_id)).rowcount)
 
     # ---------------------------------------------------------------- the Metrics page
-    def report(self, days: int | None = 30, kind: str | None = None) -> dict:
-        """Everything the page shows, for the last `days` (None: all) and one kind of answer (None: both)."""
+    def report(self, days: int | None = 30, kind: str | None = None, turn: str | None = None) -> dict:
+        """Everything the page shows, for the last `days` (None: all), one kind of answer (None: both), and one of TURNS or "multi", every
+        question of a conversation (None: any). The table by turn is there whichever turn is picked, to compare."""
         with self.store.connect() as con:
             rows = [dict(r) for r in con.execute("SELECT * FROM answers WHERE ts > ? AND (? IS NULL OR kind = ?) ORDER BY ts DESC, id DESC",
                                                  (time.time() - days * 86400 if days else 0, kind, kind))]
@@ -117,11 +141,16 @@ class Metrics:
         for r in rows:
             r["points"] = points.get(r["id"], [])
             for p in r["points"]:
-                p["facts"] = facts.get(p["id"], [])
-                p["sources"] = [{k: s.get(k) for k in ("title", "publisher", "url")} for s in json.loads(p["sources"])]
-            r["score"] = _score([r])
+                p["facts"] = sorted(facts.get(p["id"], []), key=_worst)
+                srcs = json.loads(p["sources"])
+                p["from"] = "filings" if srcs and all(s.get("kind") == "filing" for s in srcs) else "news"
+                p["sources"] = [{k: s.get(k) for k in ("title", "publisher", "url")} for s in srcs]
+        asked = _questions(rows)
+        by_turn = {t: [r for r in asked if r["place"] == t] for t in TURNS}
+        chats = {r["chat"] for r in asked if r["turns"] > 1}
+        rows = [r for r in asked if turn is None or r["place"] == turn or turn == "multi" and r["turns"] > 1]
         by_day, versions = {}, {}
-        for r in reversed(rows):        # oldest first
+        for r in sorted(rows, key=lambda r: r["ts"]):
             by_day.setdefault(datetime.fromtimestamp(r["ts"]).date().isoformat(), []).append(r)
             versions.setdefault((r["model"], r["prompt"]), []).append(r)
         every = [f for r in rows for p in r["points"] for f in p["facts"]]
@@ -136,10 +165,53 @@ class Metrics:
             "reviewed": sum(bool(f["yours"]) for f in every), "ruled": len(ruled),
             "agreed": sum((f["yours"] == "true") == (f["verdict"] == "true") for f in ruled),
             "daily": [{"day": d, **_group(rs)} for d, rs in by_day.items()],
-            "versions": [{"model": m, "prompt": p, "since": rs[0]["ts"], "current": (m, p) == (llm.model(), prompt_version()), **_group(rs)}
+            "versions": [{"model": m, "prompt": p, "since": rs[0]["ts"], "follow_up": p == prompt_version(True),
+                          "current": m == llm.model() and p in (prompt_version(), prompt_version(True)), **_group(rs)}
                          for (m, p), rs in reversed(versions.items())],
+            "turns": [{"turn": t, **_group(rs)} for t, rs in by_turn.items() if rs],
+            "chats": len(chats), "chat_questions": sum(r["turns"] > 1 for r in asked),
             "recent": rows[:RECENT],
         }
+
+
+def _worst(f: dict) -> int:
+    """Sorts facts by what needs a look: wrong, not in the source, unsure, true."""
+    return ("wrong", "missing", "unsure", "true").index(f["yours"] or f["verdict"])
+
+
+def _questions(rows: list[dict]) -> list[dict]:
+    """One row per question, or brief, from its news row and its filings row. A conversation's questions stay together, in the order they
+    were asked; the newest comes first."""
+    asked, alone = {}, {}
+    for r in rows:
+        if r["chat"]:
+            asked.setdefault((r["chat"], r["turn"]), []).append(r)
+            continue
+        start, same = r["ts"] - r["total_s"], (r["kind"], r["question"] or r["symbols"])       # no id: both waited since the same moment
+        near = alone.get(same)
+        if near and len(near) == 1 and abs(near[0]["ts"] - near[0]["total_s"] - start) < TOGETHER:
+            near.append(r)
+        else:
+            asked[r["id"]] = alone[same] = [r]
+    out, last, turns = [_merged(rs) for rs in asked.values()], {}, {}
+    for r in out:
+        r["chat"] = r["chat"] or f"alone{r['id']}"
+        last[r["chat"]] = max(last.get(r["chat"], 0), r["ts"])
+        turns[r["chat"]] = turns.get(r["chat"], 0) + 1
+    for r in out:
+        r["turns"] = turns[r["chat"]] if r["kind"] == "question" else 0
+        r["place"] = None if not r["turns"] else "single" if r["turns"] == 1 else str(min(r["turn"], 4))
+    return sorted(out, key=lambda r: (-last[r["chat"]], r["turn"]))
+
+
+def _merged(rows: list[dict]) -> dict:
+    """The two were asked at once, so the time is the slower one's. It failed only if neither answered."""
+    main = max(rows, key=lambda r: (_timed(r), r["total_s"]))
+    error, answered = next((r["error"] for r in rows if r["error"]), None), any(r["answered"] for r in rows)
+    out = {**main, "id": min(r["id"] for r in rows), "ts": max(r["ts"] for r in rows), "symbols": max((r["symbols"] for r in rows), key=len),
+           "answered": answered, "error": None if answered else error, "part_error": error if answered else None, "dropped": sum(r["dropped"] for r in rows),
+           "points": sorted((p for r in rows for p in r["points"]), key=lambda p: min(map(_worst, p["facts"]), default=9))}
+    return {**out, "score": _score([out])}
 
 
 def _timed(r: dict) -> bool:
@@ -159,5 +231,5 @@ def _score(rows: list[dict]) -> dict:
 
 def _group(rows: list[dict]) -> dict:
     t = sorted(r["total_s"] for r in rows if _timed(r))
-    return {"answers": len(rows), "timed": len(t), "median_s": statistics.median(t) if t else None,
+    return {"answers": len(rows), "answered": sum(bool(r["answered"]) for r in rows), "timed": len(t), "median_s": statistics.median(t) if t else None,
             "slow_s": t[max(0, -(-len(t) * 9 // 10) - 1)] if t else None, "score": _score(rows)}      # 9 in 10 were at least this fast

@@ -760,12 +760,26 @@ def newsdesk_stock(symbol: str):
 @app.get("/api/newsdesk/find")
 def newsdesk_find():
     """What the search box was asked: {"question", "symbols", "alternatives"}. ?on=NVDA is the stock on screen, meant by
-    "why did it fall?"."""
+    "why did it fall?". ?chat=<its id>&turn=2: a follow-up, always a question, in a conversation
+    about ?on=NVDA,AMD. "means" is then the question in full."""
     from seasonality.newsdesk import answer as NA
     from seasonality.newsdesk import llm, reader
     q, on = request.args.get("q", "").strip()[:NA.MAX_QUESTION], request.args.get("on", "").strip().upper()
     if not q:
         abort(400, "Type a stock or a question")
+    if chat := request.args.get("chat"):
+        from seasonality.newsdesk import runner as ND
+        try:
+            history = ND.get().metrics.chat(chat, int(request.args.get("turn", 2)))
+        except ValueError:
+            abort(400, "turn must be a number")
+        names, about = reader.listed(), [s for s in on.split(",") if N.valid_symbol(s)][:3]
+        found = NA.follow_up(q, about, names)
+        try:
+            means = NA.full_question(q, history, found, names)
+        except llm.LLMError as e:
+            abort(422, str(e))
+        return jsonify({"question": q, "means": means, "symbols": [{"ticker": t, "name": names.get(t, "")} for t in found], "alternatives": []})
     if not NA.is_question(q):
         match = U.lookup(q) if " " not in q or U.alias(q) else None
         alts = [] if match else U.search(q)
@@ -832,7 +846,8 @@ def newsdesk_ask():
     """{"symbols": [...], "question": "..."} -> points with their sources. No question: the brief on that one stock.
     No symbols: a question about everything stored. "scope": "news" or "filings" for only that kind of source.
     "stream": true answers a question a sentence at a time, each once it has passed the check, as lines of JSON:
-    {"point", "sources"}..., then {"done": the whole answer} or {"error"}. Empty lines mean it's still working."""
+    {"point", "sources"}..., then {"done": the whole answer} or {"error"}. Empty lines mean it's still working.
+    "chat": the page's id for a conversation, "turn": this question's place in it, "means": a follow-up in full, from /find."""
     from seasonality.newsdesk import answer as NA
     from seasonality.newsdesk import llm
     from seasonality.newsdesk import runner as ND
@@ -848,6 +863,14 @@ def newsdesk_ask():
     scope = body.get("scope", "all")    # the page's two panes ask separately: "filings" and "news"
     if scope not in NA.SCOPES:
         abort(400, f"scope must be one of: {', '.join(NA.SCOPES)}")
+    chat, turn = body.get("chat"), body.get("turn", 1)
+    if chat is not None and not (isinstance(chat, str) and re.fullmatch(r"[0-9a-f]{16,64}", chat)):
+        abort(400, "chat must be 16 to 64 hexadecimal digits")
+    if isinstance(turn, bool) or not isinstance(turn, int) or not 1 <= turn <= 1000 or turn > 1 and not chat:
+        abort(400, "turn counts a chat's questions from 1")
+    means = body.get("means") or None
+    if means is not None and (not isinstance(means, str) or len(means) > 2 * NA.MAX_QUESTION):
+        abort(400, "means must be a question")
     if not ND.enabled():
         abort(422, "The news desk is turned off (NEWSDESK=off).")
     if scope == "all" and question:     # the widget doesn't open the filings itself; have them read for the next question
@@ -855,10 +878,10 @@ def newsdesk_ask():
         for s in symbols if FR.enabled() else []:
             FR.get().want(s)
     if question and body.get("stream") is True:
-        return Response(_told(lambda on_point: ND.get().answer(symbols, question, waited, scope, on_point)),
+        return Response(_told(lambda on_point: ND.get().answer(symbols, question, waited, scope, on_point, chat, turn, means)),
                         mimetype="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
     try:
-        out = (ND.get().answer(symbols, question, waited, scope) if question
+        out = (ND.get().answer(symbols, question, waited, scope, None, chat, turn, means) if question
                else ND.get().brief(symbols[0], str(body.get("name") or "")[:80], waited, scope))
     except llm.LLMError as e:
         abort(422, str(e))
@@ -1186,19 +1209,21 @@ def news_models_post():
 
 @app.get("/api/metrics")
 def metrics_get():
-    """How the news answers are doing. ?days=30 (0 for all), ?kind=question or brief. This computer only: it lists what
+    """How the news answers are doing. ?days=30 (0 for all), ?kind=question or brief, ?turn=single, multi, or a
+    question's place in its conversation: 1, 2, 3, 4 (and later). This computer only: it lists what
     you asked."""
     from seasonality.newsdesk import runner as ND
     _local_only()
-    kind = request.args.get("kind") or None
+    from seasonality.newsdesk.metrics import TURNS
+    kind, turn = request.args.get("kind") or None, request.args.get("turn") or None
     try:
         days = int(request.args.get("days", 30))
     except ValueError:
         abort(400, "days must be a number")
-    if days < 0 or kind not in (None, "question", "brief"):
-        abort(400, "days can't be negative, and kind is question or brief")
+    if days < 0 or kind not in (None, "question", "brief") or turn not in (None, "multi", *TURNS):
+        abort(400, "days can't be negative, kind is question or brief, and turn is single, multi, 1, 2, 3 or 4")
     d = ND.get()
-    return jsonify(clean({"status": d.status(), **d.metrics.report(days or None, kind)}))
+    return jsonify(clean({"status": d.status(), **d.metrics.report(days or None, kind, turn)}))
 
 
 @app.post("/api/metrics/fact/<int:fact_id>")

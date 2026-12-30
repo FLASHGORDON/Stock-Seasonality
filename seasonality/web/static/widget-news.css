@@ -1,0 +1,55 @@
+/* The shared News page (news-view.css) at the desktop widget's size, with the widget's own colors. What the dashboard's style.css gives it there. */
+#news-mode {
+  --surface: #1c1c1f; --line-2: rgba(255, 255, 255, 0.24); --chip-2: rgba(255, 255, 255, 0.16); --sel: rgba(91, 156, 240, 0.24); --surface-2: var(--chip); --border: var(--line); --grid: var(--line);
+  --axis: var(--line-2); --s1: var(--accent); --s7: #b8a5ff; --good: var(--pos); --critical: var(--neg); --pos-text: var(--pos); --neg-text: var(--neg); --warning: var(--warn);
+}
+#news-form { margin: 0 0 8px; padding: 2px 0 0; } #news-form label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#news-form .primary[aria-busy] { opacity: 0.6; }
+#news-mode section, #news-mode .card { margin: 0; padding: 0; border: 0; }
+#news-mode h1 { font-size: 16px; } #news-mode h2 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 650; letter-spacing: 0; text-transform: none; }
+#news-mode h3 { margin: 8px 0 4px; font-size: 12px; } #news-mode h4 { margin: 0 0 4px; font-size: 11.5px; }
+#news-mode a { color: var(--accent); }
+.small, #news-mode .hint, #news-mode .legend-note { color: var(--ink-2); font-size: 11px; } #news-mode .hint { margin: 10px 0 4px; color: var(--muted); }
+#news-mode .secondary { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border: 0; border-radius: 7px; background: var(--chip-2); color: var(--ink); font: 600 11px system-ui; text-decoration: none; cursor: pointer; }
+#news-mode .chip { border: 0; padding: 2px 8px; border-radius: 99px; font: 500 11px/1.5 system-ui; cursor: pointer; } #news-mode .chip:hover, #news-mode .secondary:hover { filter: brightness(1.2); }
+#news-mode .row { display: block; margin: 4px 0 0; padding: 0; } #news-mode .result-head { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+#news-mode .badge.good { color: var(--pos); } #news-mode .badge.bad { color: var(--neg); }
+#news-mode .alt { display: block; width: 100%; margin: 4px 0; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--chip); color: var(--ink); font: 12px system-ui; text-align: left; cursor: pointer; }
+.spinner.inline { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border: 2px solid var(--line-2); border-top-color: var(--accent); border-radius: 50%; vertical-align: -1px; animation: news-spin 0.8s linear infinite; }
+@keyframes news-spin { to { transform: rotate(360deg); } }
+#news-group { height: 24px; border: 0; border-radius: 7px; background: var(--chip); color: var(--ink-2); font: 600 11px system-ui; } .on #news-group { display: none; }
+
+#news-mode .nv-sub, #news-mode .nv-fact span { font-size: 11px; } #news-mode .nv-fact b { font-size: 13px; }
+#news-mode .nv-head { gap: 6px 8px; } #news-mode .nv-head > :first-child { flex: 1 1 calc(100% - 118px); } #news-mode .nv-head > :nth-child(n + 2) { order: 1; } #news-mode #news-group { order: 0; align-self: flex-start; }
+#news-mode .seg { padding: 2px; border-radius: 7px; } #news-mode .seg button { padding: 2px 9px; border-radius: 5px; font-size: 11px; }
+#news-mode .nv-aside { font-size: 11px; } #news-mode .nv-aside input { width: 12px; height: 12px; }
+#news-mode .nv-chips { margin-top: 6px; }
+#news-mode .nv-day { padding: 10px 4px 4px; font-size: 11.5px; } #news-mode .nv-none { padding: 10px 4px; font-size: 12px; }
+#news-mode .nv-row { gap: 5px; padding: 5px 4px; font-size: 12px; font-family: inherit; } #news-mode .nv-row small, #news-mode .nv-firm small { font-size: 10.5px; }
+#news-mode .nv-row > i { flex-basis: 11px; font-size: 9.5px; line-height: 17px; }
+#news-mode .nv-open { padding: 0 4px 6px 20px; } #news-mode .nv-open .desk-item, #news-mode .desk-item, #news-mode .desk-facts, #news-mode .desk-skipped, #news-mode .desk-status { font-size: 12px; } #news-mode .desk-facts { padding-left: 15px; }
+#news-mode .story-text, #news-mode .filing-text p { font-size: 13px; line-height: 1.5; } #news-mode .filing-text { padding: 2px 9px; }
+#news-mode .nv-firm { grid-template-columns: 82px minmax(0, 1fr) 92px; gap: 0 8px; height: 22px; padding: 0 2px; font-size: 11.5px; font-family: inherit; }
+#news-mode #nv-chart { min-height: 180px; margin-top: 4px; } #news-mode #nv-chart text { font-size: 10.5px; } #news-mode .nv-tip { font-size: 11.5px; }
+#news-mode .nv-brokers summary { font-size: 12px; } #news-mode .brokers { margin-top: 6px; padding-top: 6px; } #news-mode .broker-grid { gap: 10px; grid-template-columns: minmax(0, 1fr); }
+#news-mode .takeaways, #news-mode .bullets { margin: 6px 0; padding-left: 15px; } #news-mode .cons-row { grid-template-columns: 78px 1fr 52px; font-size: 11px; } #news-mode table.mini { font-size: 11px; }
+#news-mode .desk-points { font-size: 12.5px; line-height: 1.45; } #news-mode .cites { font-size: 10.5px; }
+#news-mode .asked { padding: 9px 11px; border-radius: 10px; background: var(--chip); } #news-mode .ask-head h2 { font-size: 13.5px; } #news-mode .ask-close { width: 20px; height: 20px; font-size: 15px; }
+#news-mode .ask-about { font-size: 11px; } #news-mode .asked h3 { margin: 8px 0 3px; font-size: 11px; } #news-mode .ask-points { padding-left: 15px; font-size: 12.5px; line-height: 1.45; }
+#news-mode .ask-status p { margin-top: 7px; font-size: 12px; } #news-mode .ask-status .small { font-size: 11px; }
+#news-mode .ask-turn + .ask-turn { margin-top: 10px; padding-top: 9px; } #news-mode .ask-turn { scroll-margin-top: 6px; } #news-mode .ask-turn > h2 { font-size: 13px; } #news-mode .ask-more { gap: 6px; padding: 10px 2px 2px; } #news-mode .ask-more input { height: 26px; padding: 0 8px; border: 1px solid var(--line); border-radius: 7px; background: rgba(255, 255, 255, 0.06); color: var(--ink); font: inherit; font-size: 12px; } #news-mode .ask-more button { padding: 0 12px; }
+
+/* One column: the answer, the stock, its chart, what happened, what each broker thinks, then the briefs. The whole tab scrolls, not the list in it. */
+@media (max-width: 1080px) {
+  #news-mode #news-split { display: flex; flex-direction: column; gap: 10px; margin-bottom: 10px; }
+  #news-mode #news-split > *, #news-mode #news-side > * { min-width: 0; }
+  .on > #news-side, .on > #news-main { display: contents !important; }
+  #news-mode .on #news-feed { order: 1; } #news-mode #nv-worth { order: 2; } #news-mode #nv-brokers { order: 3; }
+  #news-mode #news-split #news-feed { flex: none; height: auto; min-height: 0; }
+  #news-mode .on #news-answer:not(.in) { margin-bottom: -10px; }
+  #news-mode .nv-list { flex: none; margin: 4px -4px 0; overflow: visible; }
+  #news-mode #news-top { gap: 6px 16px; } #news-mode #news-top > :first-child { flex-basis: 100%; }
+  #news-mode #nv-ladder { max-height: none !important; }
+  .on ~ #news-out .card, #news-letters .card, #news-mode .on #news-feed, #nv-worth, #news-mode #nv-brokers { padding-top: 9px !important; border-top: 1px solid var(--line) !important; }
+  #news-mode .panes { gap: 10px; }
+}

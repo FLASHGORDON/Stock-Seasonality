@@ -44,13 +44,18 @@ one-line story (`deepseek-r1:1.5b`) is refused.
 
 Every sentence links to its source.
 
-**Asking a question** (dashboard) finds the stock it's about, looks in its SEC filings and its news separately, and opens the answer above
+**Asking a question** (dashboard and widget) finds the stock it's about, looks in its SEC filings and its news separately, and opens the answer above
 **What happened**, on the stock's page. It arrives a sentence at a time, each one once its figures have been checked against its sources. **From
-the filings** and **From the news** appear only if they have an answer; if neither does, it says so. × closes the answer and keeps the stock. A long answer also opens the
+the filings** and **From the news** appear only if they have an answer; if neither does, it says so. × closes the answer and keeps the stock. On the dashboard a long answer also opens the
 broker details on the left, so both columns end together; open or close them yourself and they stay that way until the next question. For a question about
-several stocks, click a name to change which one is shown. The widget gives one answer from both.
+several stocks, click a name to change which one is shown.
 
-**The page** (dashboard) has **What happened**: broker ratings and news for all your stocks in one list, newest first. Each story is the
+**Asking more** (dashboard and widget): the bar under an answer takes a follow-up, such as `what about AMD?` or `when is it due?`. The model first writes it out as
+a full question, shown as **Read as**, so you can see whether it understood. Words nobody used aren't accepted in it. The answer then comes from that question's
+own sources plus the ones cited earlier for the same stock, and leaves out what was already said. A follow-up about another stock opens its page. The
+box at the top, or ×, starts over. Earlier questions are kept only for Settings → **Metrics**; a closed conversation can't be reopened.
+
+**The page** (dashboard and widget) has **What happened**: broker ratings and news for all your stocks in one list, newest first. Each story is the
 model's one-line summary, not the publisher's headline. Click a company at the top to see only its rows. Click a story to open it in place: the
 facts the model took from it, then the article itself, up to 400 words, with a link to the rest. Click a rating to open its stock.
 
@@ -135,6 +140,9 @@ rest are kept for next time.
   the original article (or the stored notes, when the page can't be read or the source is broker or SEC data). A fact is
   true, wrong, or not in the source. If the passage it quotes isn't there, the fact is "unsure" and isn't counted.
 
+A question is one entry, with its news and its filings together; its time is the slower one's. Facts that aren't true come first. **Single-turn and
+multi-turn** compares questions asked alone with the first, second, third and later questions of a conversation, and a filter shows only one of those.
+
 The checker is the same local model that wrote the answer, so mark some facts yourself: your verdict replaces its own, and
 the page shows how often it agreed with you. It checks what the source says, not whether the source is right. To improve
 the answers, change the model (Settings → General) or the prompt in `answer.py`, then compare the rows under **Compare models and prompts**.
@@ -152,7 +160,7 @@ the conversation, from Yahoo Finance's analyst data (`seasonality/market/brokers
 - **takeaways** in plain English, with a mood (warming, cooling, mixed). Where the signals disagree, it says so: for example,
   firms cutting targets after a fall without downgrading, or raising targets without upgrading.
 
-The widget's **Brokers** filter shows the one-line roll-ups and the rating changes found in stories. These are the
+These are the
 firms' public rating and target calls, delayed. The research notes behind them and earnings-call transcripts are paid
 products and aren't included. Currencies, futures and indexes have no analyst coverage.
 
@@ -160,9 +168,7 @@ products and aren't included. Currencies, futures and indexes have no analyst co
 he says what he's buying, selling and shorting. The app reads its public RSS feed every 30 minutes
 (`seasonality/market/newsletters.py`, `/api/newsletters`):
 
-- **Widget:** the last 30 days of posts are read by the model and mixed into the News feed, tagged **Burry**, and the
-  **Burry** filter shows only those.
-- **Dashboard:** the News tab has a card with his eight latest posts.
+- **Dashboard and widget:** the News tab has a card with his eight latest posts.
 - **Ticker tags:** posts are tagged with the tickers they name, e.g. "Crowdstrike (CRWD)" or "$NVDA", including ones in
   the free opening the feed carries. Each tag is checked against the SEC's list of US-listed companies, so an acronym
   isn't mistaken for a stock. Click a tag to search that stock.

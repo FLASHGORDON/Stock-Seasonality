@@ -86,14 +86,20 @@ Search a fund, see its 13F holdings and changes, and score them with your rules.
 
 <img src="images/widget-news.png" alt="News tab: the feed" width="360"> <img src="images/widget-news-brief.png" alt="News tab: the brief on NVIDIA" width="360">
 
-What happened to the stocks on the other tabs, [read by a local model](investors-and-news.md) with links to the
-sources, plus a box that takes a stock or a question. Brokers and Michael Burry's posts each have their own filter.
+The dashboard's News page, in the widget: what happened to the stocks on the other tabs,
+[read by a local model](investors-and-news.md) with links to the sources, plus a box that takes a stock or a question.
 
-- **Left, the feed:** one line per event, not the headline. ▲ or ▼ means a broker raised or cut a rating or price target;
-  everything else gets a plain dot. The blue publisher name opens the source; **read ▾** shows the story here.
-- **Right, a search:** type a stock (`NVDA`) for a brief, or a question (`why is Nvidia falling?`) for an answer. Each
-  point ends with its source. Any ticker on Yahoo Finance works, not only your picks. A stock's first search can take a
-  minute or two while its stories are read.
+- **What happened:** ratings and news in one list, newest first, one summary line each. ▲ or ▼ means a broker raised or cut
+  a rating or price target. Show only ratings or only news, click a company to see its rows, or pick a list: Activity,
+  Overnight, Picks or UK. Click a story to open it in place.
+- **A stock** (`NVDA`): its price targets and ratings in short, the price with every rating change marked on it, what
+  happened, what each broker thinks it's worth, then its filings and news. Any ticker on Yahoo Finance works, not only
+  your picks. A stock's first search can take a minute or two while its stories are read.
+- **A question** (`why is Nvidia falling?`): the answer appears at the top a sentence at a time, each with its source, above
+  that stock's page. Ask more in the bar under it. × closes the answer and keeps the stock.
+- **Michael Burry's posts** are at the end of the tab.
+
+The sections are stacked in one column. Links open in your browser.
 
 ### Ideas
 

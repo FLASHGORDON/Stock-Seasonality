@@ -1,9 +1,9 @@
 "use strict";
 // What happened: broker ratings and news for a stock, or for every stock you follow, in one dated list. On the News page a chosen stock
 // also gets its price with the ratings marked on it, and what each broker thinks it's worth. Today has the list alone, and marks the ratings
-// on its own chart. Loaded before research.js; uses its helpers and app.js's and today.js's when it runs (itemHtml, toggleArticle, quotePrice...).
+// on its own chart. The desktop widget's News tab has it too. Loaded before news-page.js, whose helpers it uses when it runs (itemHtml, toggleArticle...).
 
-const NV_PAGE = 100, NV_CHIPS = 7, NV_REFRESH = 5 * 60 * 1000, NV_WAITING = 30 * 1000;
+const NV_PAGE = newsHost.page, NV_CHIPS = 7, NV_REFRESH = 5 * 60 * 1000, NV_WAITING = 30 * 1000;
 const isRating = (i) => i.type === "broker";       // from the brokers' data; a story about a rating is a story
 /** [mark, its color, what it says]. The mark's shape says it too, so color isn't needed to read it. */
 const ratingMark = (r) => (/^(upgrade|target_up)$/.test(r.kind) ? ["▲", "pos"] : /^(downgrade|target_down)$/.test(r.kind) ? ["▼", "neg"] : r.kind === "initiation" ? ["●", "accent"] : ["–", "muted"]);
@@ -118,8 +118,10 @@ function newsFeed(el, { compact = false, onData = () => {}, onPick = () => {} } 
     const run = ++st.run, sym = st.sym;
     clearTimeout(st.timer);
     let wait = NV_REFRESH;
+    const which = sym ? `&only=1&symbols=${encodeURIComponent(sym)}` : newsHost.symbols ? newsHost.symbols() : "";      // null: none yet
+    if (which === null) { el.classList.remove("busy"); Object.assign(st, { data: null, html: "" }); sub.textContent = ""; list.innerHTML = `<p class="nv-none">No stocks there yet.</p>`; return; }
     try {
-      const d = await api(`/api/newsdesk/timeline?ratings=1${st.aside ? "&aside=1" : ""}${sym ? `&only=1&symbols=${encodeURIComponent(sym)}` : ""}`);
+      const d = await api(`/api/newsdesk/timeline?ratings=1${st.aside ? "&aside=1" : ""}${which}`);
       if (run !== st.run) return;
       if (d.waiting) wait = NV_WAITING;
       st.data = d;
@@ -150,9 +152,9 @@ function newsFeed(el, { compact = false, onData = () => {}, onPick = () => {} } 
   const feed = {
     get sym() { return st.sym; }, get sel() { return st.sel; },
     ratings: () => items().filter(isRating),
-    /** This stock, or null for all of yours. */
-    show(sym) {
-      if (st.data && st.sym === sym) return load();
+    /** This stock, or null for all of yours. fresh: other stocks than before, though it's still "all". */
+    show(sym, fresh = false) {
+      if (st.data && st.sym === sym && !fresh) return load();
       Object.assign(st, { sym, data: null, prices: null, only: null, sel: null, open: null, most: NV_PAGE, html: "" });
       el.classList.add("busy");
       load();
@@ -169,7 +171,8 @@ function newsFeed(el, { compact = false, onData = () => {}, onPick = () => {} } 
       }
       draw();
       const row = st.sel && rowOf(id);
-      if (row) { const a = row.getBoundingClientRect(), b = list.getBoundingClientRect(); if (a.top < b.top + 34 || a.bottom > b.bottom) list.scrollTop += a.top - b.top - 60; }
+      if (row && getComputedStyle(list).overflowY === "visible") row.scrollIntoView({ block: "center", behavior: "smooth" });
+      else if (row) { const a = row.getBoundingClientRect(), b = list.getBoundingClientRect(); if (a.top < b.top + 34 || a.bottom > b.bottom) list.scrollTop += a.top - b.top - 60; }
       onPick(st.sel);
     },
   };
@@ -178,7 +181,7 @@ function newsFeed(el, { compact = false, onData = () => {}, onPick = () => {} } 
 
 // ---------------------------------------------------------------- a stock on the News page: the price with its ratings, and the brokers' targets
 const nv = { sym: null, name: "", season: null, brokers: null, days: 45 };
-const nvFeed = newsFeed($("#news-feed"), { onData: (d) => { if (nv.sym) { nv.name ||= d.companies[0]?.name || ""; stockDraw(); } }, onPick: () => { nvChart(); nvLadder(); } });
+const nvFeed = newsFeed($("#news-feed"), { onData: (d) => { newsHost.onFeed?.(d, nvFeed.sym); if (nv.sym) { nv.name ||= d.companies[0]?.name || ""; stockDraw(); } }, onPick: () => { nvChart(); nvLadder(); } });
 const nvPrice = (v) => quotePrice({ symbol: nv.sym, currency: nv.season?.currency ?? nv.brokers?.currency }, v);
 const nvTarget = (v) => nvPrice(v).replace(/\.00$/, "");      // brokers name whole numbers, mostly
 /** Not pence against pounds, which would squash the picture. */
@@ -242,7 +245,7 @@ function nvTop() {
 function nvChart() {
   const box = $("#nv-chart"), s = nv.season;
   if (!box || !s?.recent?.values.length || !box.clientWidth) return;
-  const svg = $("svg", box), tip = $(".nv-tip", box), W = box.clientWidth, H = 250, L = 4, R = 66, T = 14, B = 26, days = s.recent.dates.slice(-nv.days), v = s.recent.values.slice(-nv.days), n = v.length;
+  const svg = $("svg", box), tip = $(".nv-tip", box), W = box.clientWidth, H = newsHost.chart, L = 4, R = 66, T = 14, B = 26, days = s.recent.dates.slice(-nv.days), v = s.recent.values.slice(-nv.days), n = v.length;
   $("p", box).hidden = true;
   const min = Math.min(...v), max = Math.max(...v), pad = (max - min || max * 0.02) * 0.16, lo = min - pad, hi = max + pad, x = (i) => L + (i * (W - L - R)) / Math.max(1, n - 1), y = (p) => T + ((hi - p) * (H - T - B)) / (hi - lo);
   const rough = (hi - lo) / 5, mag = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= rough);
@@ -270,7 +273,7 @@ function nvChart() {
   const mark = document.activeElement?.closest?.(".nv-mark"), held = mark && (mark.dataset.rate === nvFeed.sel || !mark.dataset.next ? mark.dataset.rate : nvFeed.sel);
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
   svg.innerHTML = h;
-  if (held) $(`[data-rate="${CSS.escape(held)}"]`, svg)?.focus();
+  if (held) $(`[data-rate="${CSS.escape(held)}"]`, svg)?.focus({ preventScroll: true });
   svg.onpointermove = (e) => {
     const at = svg.getBoundingClientRect(), px = e.clientX - at.left, i = Math.max(0, Math.min(n - 1, Math.round(((px - L) / (W - L - R)) * (n - 1)))), id = e.target.closest(".nv-mark")?.dataset.rate, r = id && shown.find((q) => q.id === id);
     const since = r && movedSince(r.published, nv.sym, s.recent);
