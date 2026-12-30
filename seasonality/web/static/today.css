@@ -66,8 +66,9 @@
 .big .dir { margin-right: 5px; font-size: 11px; vertical-align: 2px; }
 .main-body { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 252px; gap: 28px; margin-top: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
 .plot { display: flex; flex-direction: column; min-width: 0; }
-.plot-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
-#read { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; }
+/* Room for two lines always, and never more: the text changes with the pointer, and the chart under it must not move */
+.plot-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; margin-bottom: 14px; } .plot-top .seg { flex: none; }
+#read { font-size: 13px; color: var(--ink-2); font-variant-numeric: tabular-nums; text-align: right; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 #read b { color: var(--ink); }
 .plot-box { position: relative; flex: 1; min-height: 300px; }
 .plot-box p { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
@@ -184,7 +185,7 @@
   #verdict > dl { margin: 18px 0; }
   .big b { font-size: 28px; }
   .plot-top { flex-wrap: wrap; gap: 8px; }
-  #read { text-align: left; min-height: 38px; }
+  #read { flex: 0 0 100%; text-align: left; height: 38px; }
   .plot-box { flex: none; height: 270px; }
   .bars small { font-size: 9.5px; }
 }

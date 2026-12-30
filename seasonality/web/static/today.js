@@ -554,7 +554,7 @@ function drawSuggest() {
   const el = $("#site-sug"), input = $("#site-q");
   el.hidden = !search.hits.length;
   input.setAttribute("aria-expanded", !el.hidden);
-  el.innerHTML = search.hits.map((x, i) => `<div role="option" id="sug-${i}" class="${i === search.at ? "on" : ""}" aria-selected="${i === search.at}" data-ticker="${esc(x.ticker)}"><b>${esc(x.ticker)}</b><span>${esc(x.name)}</span><span class="small">${esc(x.sector || "")}</span></div>`).join("");
+  el.innerHTML = search.hits.map((x, i) => `<div role="option" id="sug-${i}" class="${i === search.at ? "on" : ""}" aria-selected="${i === search.at}" data-ticker="${esc(x.ticker)}"><b>${esc(x.ticker)}</b><span>${esc(x.name)}</span><span class="small">${esc(x.sector || x.quote_type || "")}</span></div>`).join("");
   if (search.at >= 0) input.setAttribute("aria-activedescendant", `sug-${search.at}`); else input.removeAttribute("aria-activedescendant");
 }
 function closeSuggest() { search.hits = []; search.at = -1; drawSuggest(); }
@@ -568,12 +568,27 @@ function openStock(ticker) {
 }
 
 /** From the header search: on this page a stock opens in the main panel, elsewhere in Analyze. */
-function pickStock(ticker) {
+function pickStock(ticker, name) {
   if ($("#today-mode").hidden) return openStock(ticker);
   const known = search.all?.find((x) => x.ticker === ticker);
   closeSuggest();
   $("#site-q").value = ""; $("#site-q").blur();
-  show(ticker, known?.name);
+  show(ticker, name || known?.name);
+  $("#main").scrollIntoView({ block: "nearest" });
+}
+/** Typed and entered on this page, and not one we know by heart: ask Yahoo. A clear match opens; otherwise the reader chooses. */
+async function findStock(q) {
+  const input = $("#site-q"), typed = input.value, still = () => input.value === typed, say = (text) => { closeSuggest(); $("#site-sug").innerHTML = `<p>${esc(text)}</p>`; $("#site-sug").hidden = false; };
+  say("Looking it up…");
+  try {
+    const { match, alternatives } = await api(`/api/lookup?q=${encodeURIComponent(q)}`);
+    if (!still()) return;
+    const [first] = alternatives, clear = match || (first && !/[.=]/.test(first.ticker) && first.name.toLowerCase().startsWith(q.toLowerCase()) ? first : null);
+    if (clear) return pickStock(clear.ticker, clear.name);
+    if (!first) return say(`Nothing found for “${q}”`);
+    Object.assign(search, { hits: alternatives.slice(0, 7), at: -1 });
+    drawSuggest();
+  } catch (e) { if (still()) say(e.message); }
 }
 
 $("#site-q").addEventListener("input", suggest);
@@ -587,13 +602,14 @@ $("#site-q").addEventListener("keydown", (e) => {
     drawSuggest();
   }
 });
-$("#site-sug").addEventListener("mousedown", (e) => { const o = e.target.closest("[data-ticker]"); if (o) { e.preventDefault(); pickStock(o.dataset.ticker); } });
+$("#site-sug").addEventListener("mousedown", (e) => { const o = e.target.closest("[data-ticker]"); if (o) { e.preventDefault(); pickStock(o.dataset.ticker, search.hits.find((x) => x.ticker === o.dataset.ticker)?.name); } });
 $("#site-search").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("#site-q").value.trim();
   if (!q) return;
   const hit = search.hits[search.at] || search.all?.find((x) => x.ticker.toLowerCase() === q.toLowerCase());
-  if (hit) return pickStock(hit.ticker);
+  if (hit) return pickStock(hit.ticker, hit.name);
+  if (!$("#today-mode").hidden) return findStock(q);
   closeSuggest();
   $("#site-q").value = ""; $("#site-q").blur();
   showMode("analyze");

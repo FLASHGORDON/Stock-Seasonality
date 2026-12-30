@@ -42,7 +42,7 @@ The desktop widget's Picks tab has the same style switch and *Compare styles*.
 **Search a stock** (the box under *Find picks*) takes a ticker or company name and scores just that stock with the same
 checks, in a few seconds. It also takes currencies and commodities in plain words: `GBP to INR`, `gbpinr` or `GBP/INR`
 (→ `GBPINR=X`), `gold` (→ `GC=F`), `silver`, `oil`, `brent`, `natural gas`, `copper`, `bitcoin`, or any Yahoo symbol. It tells you whether it's Favorable to buy now, why (each check), and where it would rank in the
-current picks. **Add to my list** saves it (up to 20 tickers) in `cache/my_picks.json`, so the dashboard and the desktop
+current picks. **Add to my list** saves it (up to 50 tickers) in `cache/my_picks.json`, so the dashboard and the desktop
 widget share one list: it's included, marked ★, every time the picks are ranked. Remove it with the × on its chip.
 The widget's **Picks** tab has the same search box. The result shows under *Search result · not saved yet* with its
 verdict (click it for the checks); **＋** saves it under *Your stocks*, and **×** on a saved stock removes it. The widget

@@ -83,6 +83,7 @@ site-shell { display: contents; }
 .site-search input:focus ~ kbd { display: none; }
 .suggest { position: absolute; inset: calc(100% + 6px) 0 auto; padding: 4px; background: var(--surface); border: 1px solid var(--line-2); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28); color: var(--ink); }
 .suggest div { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+.suggest p { margin: 0; padding: 8px 10px; }
 .suggest div:hover, .suggest .on { background: var(--surface-2); }
 .suggest b { min-width: 64px; }
 .suggest span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
