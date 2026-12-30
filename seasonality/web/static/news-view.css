@@ -18,8 +18,8 @@
 .nv-list { flex: 1 1 0; min-height: 0; margin: 8px -8px 0; overflow-y: auto; overscroll-behavior: contain; transition: opacity 0.2s; }
 .busy .nv-list { opacity: 0.35; }
 .nv-list ul { margin: 0; padding: 0; list-style: none; }
-.nv-day { position: sticky; top: 0; z-index: 1; padding: 8px 8px 5px; background: var(--surface); color: var(--muted); font-size: 12.5px; font-weight: 600; border-radius: 6px; }
-.nv-item { border-bottom: 1px solid var(--line); }
+.nv-day { padding: 14px 8px 6px; border-bottom: 1px solid var(--line-2); color: var(--ink-2); font-size: 13px; font-weight: 400; }
+.nv-item { border-bottom: 1px solid var(--line); } .nv-item:has(+ .nv-day) { border-bottom: 0; }      /* the day's own line is enough */
 .nv-item.on { background: var(--sel); border-radius: 8px; }
 .nv-row { display: flex; gap: 9px; width: 100%; padding: 8px; border: 0; border-radius: 8px; background: none; color: var(--ink); font-size: 13.5px; line-height: 1.4; text-align: left; cursor: pointer; }
 .nv-row:hover { background: var(--chip); }
