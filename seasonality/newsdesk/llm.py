@@ -132,10 +132,29 @@ def choose(name: str) -> None:
     _status = None
 
 
+def _reply(r, on_text) -> dict:
+    """A streamed reply, put back together as if it had come at once. on_text(everything so far) runs after each piece."""
+    if r.status_code != 200:
+        return {}
+    said, last = "", {}
+    for line in r.iter_lines():
+        if not line:
+            continue
+        last = json.loads(line)
+        if last.get("error"):
+            raise LLMError(f"Ollama: {last['error']}"[:300])
+        said += (last.get("message") or {}).get("content") or ""
+        on_text(said)
+    if not last.get("done"):
+        raise LLMError("the model's answer was cut off")
+    return {**last, "message": {"content": said}}
+
+
 def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: bool = False, stats: dict | None = None,
-        name: str | None = None) -> dict:
+        name: str | None = None, on_text=None) -> dict:
     """The model's answer as a dict in the given JSON schema. `stats` is filled with where the time went: queue_s waiting for
-    another call, load_s loading the model, writing_s reading the prompt and writing, and the tokens written."""
+    another call, load_s loading the model, writing_s reading the prompt and writing, and the tokens written. on_text(raw JSON so
+    far) is called while it writes; an exception from it stops the model."""
     global _status
     using = name or model()
     asked = time.monotonic()
@@ -144,15 +163,24 @@ def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: boo
     _gate.enter(urgent)
     began = time.monotonic()
     try:
-        r = requests.post(f"{host()}/api/chat", timeout=TIMEOUT, json={
-            "model": using, "stream": False, "think": False, "format": schema, "keep_alive": KEEP_ALIVE,
+        if on_text:
+            on_text("")         # given up on while it waited its turn? Then the model isn't started
+        r = requests.post(f"{host()}/api/chat", timeout=TIMEOUT, **({"stream": True} if on_text else {}), json={
+            "model": using, "stream": bool(on_text), "think": False, "format": schema, "keep_alive": KEEP_ALIVE,
             "options": {"temperature": 0, "num_ctx": CONTEXT, "num_predict": max_tokens},
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+        if on_text:
+            with r:         # closing it early is what makes Ollama stop
+                if r.status_code != 200:
+                    r.content   # read why, before it closes
+                streamed = _reply(r, on_text)
     except requests.ConnectionError:
         _status = None
         raise LLMError("Ollama isn't running", down=True) from None
     except requests.RequestException as e:
         raise LLMError(f"Ollama didn't answer: {type(e).__name__}") from None
+    except ValueError:
+        raise LLMError("the model's answer was cut off or wasn't valid JSON") from None
     finally:
         ended = time.monotonic()
         _gate.leave()
@@ -164,7 +192,7 @@ def ask(system: str, user: str, schema: dict, max_tokens: int = 700, urgent: boo
             why = None
         raise LLMError(f"Ollama: {why or f'HTTP {r.status_code}'}"[:300], down=r.status_code == 404)
     try:
-        body = r.json()
+        body = streamed if on_text else r.json()
         if stats is not None:
             load = (body.get("load_duration") or 0) / 1e9      # Ollama counts in nanoseconds
             stats.update(queue_s=began - asked, load_s=load, writing_s=max(0.0, ended - began - load), tokens=body.get("eval_count"))

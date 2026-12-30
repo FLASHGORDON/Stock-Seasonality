@@ -6,7 +6,7 @@
   <title>Stock Seasonality</title>
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/today.css">
-  <link rel="stylesheet" href="/static/news-tree.css">
+  <link rel="stylesheet" href="/static/news-view.css">
   <script src="/static/shell.js"></script>
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
@@ -40,7 +40,7 @@
         </div>
       </section>
       <section class="glass cal-box"><h2>Average return by month, up to 20 years</h2><div id="sectors"><div class="bone tall"></div></div></section>
-      <div id="today-tree"></div>
+      <section class="glass" id="today-news" aria-label="What happened"></section>
       <div class="lists">
       <section class="glass col"><div class="col-head"><h2>Moving</h2><div class="seg" id="dirs" role="group" aria-label="Direction"><button type="button" data-dir="up">Up</button><button type="button" data-dir="down">Down</button></div></div><div id="movers"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="hot">All hot stocks</button></section>
       <section class="glass col"><div class="col-head"><h2>Favorable now</h2><span class="quiet">chance up, 20 days</span></div><div id="today-picks"><div class="bone"></div><div class="bone"></div><div class="bone"></div></div><button type="button" class="go" data-goto="picks">All picks</button></section>
@@ -222,13 +222,19 @@
         <button class="primary" type="submit">Search</button>
         <div id="news-quick" class="quick"></div>
       </form>
-      <div id="news-out"></div>
-      <div id="news-split">
-        <aside class="card latest" id="news-company" aria-label="Latest news and filings"></aside>
-        <section class="card" id="news-tree" aria-label="News tree"></section>
+      <div id="news-below">
+        <div id="news-out"></div>
+        <div id="news-split">
+          <section class="card" id="news-top" aria-label="The stock" hidden></section>
+          <div id="news-side"></div>
+          <div id="news-main">
+            <div class="unfold" id="news-answer"><div></div></div>
+            <section class="card" id="news-feed" aria-label="What happened"></section>
+          </div>
+        </div>
+        <p class="hint" id="news-hint"></p>
+        <div id="news-letters"></div>
       </div>
-      <p class="hint" id="news-hint"></p>
-      <div id="news-letters"></div>
     </section>
   </main>
 
@@ -236,6 +242,7 @@
     Educational analysis only, not investment advice. Data: Yahoo Finance (may be delayed), FRED. Trading via the Trading 212 Practice (paper) API.
   </footer>
   <script src="/static/app.js"></script>
+  <script src="/static/news-view.js"></script>
   <script src="/static/research.js"></script>
   <script src="/static/today.js"></script>
 </body>

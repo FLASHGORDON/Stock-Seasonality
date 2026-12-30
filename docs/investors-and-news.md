@@ -42,45 +42,41 @@ one-line story (`deepseek-r1:1.5b`) is refused.
 - `how much debt does Nvidia have?`, `why is Nvidia falling?`: an answer from that stock's filings, and one from its stored news. With a stock open, "why did it fall?" means that one
 - `what should I know today?`: an answer from the stored news on every stock you follow
 
-Every sentence links to its source. If the stored news doesn't answer the question, it says so.
+Every sentence links to its source.
 
-**Two panes** (dashboard): **Filings** answers only from the company's SEC filings, **News** only from the stories. The widget gives
-one answer from both.
+**Asking a question** (dashboard) finds the stock it's about, looks in its SEC filings and its news separately, and opens the answer above
+**What happened**, on the stock's page. It arrives a sentence at a time, each one once its figures have been checked against its sources. **From
+the filings** and **From the news** appear only if they have an answer; if neither does, it says so. × closes the answer and keeps the stock. For a question about
+several stocks, click a name to change which one is shown. The widget gives one answer from both.
 
-**The page** (dashboard) has the latest news and the latest filings on the left and the news tree on the right. Point at a story and the tree lights
-its company; click it and the tree turns there and opens the story. Click it again, or press Escape, to go back.
-**Enlarge** gives the tree the whole window, where a plain scroll zooms; **Shrink** or Escape puts it back.
+**The page** (dashboard) has **What happened**: broker ratings and news for all your stocks in one list, newest first. Each story is the
+model's one-line summary, not the publisher's headline. Click a company at the top to see only its rows. Click a story to open it in place: the
+facts the model took from it, then the article itself, up to 400 words, with a link to the rest. Click a rating to open its stock.
 
-**Searching a stock** (dashboard) splits the page: what brokers are saying on the left, the news tree zoomed
-to that stock on the right, and the Filings and News panes underneath. Choosing another company in the tree
-changes the whole page to it. **Close** goes back to the latest news. On a narrow window the two are stacked.
+**Searching a stock** (dashboard) shows, from the top:
 
-**The news tree** (dashboard, on the Today and News pages) draws the last two weeks in 3D as one tree hanging from the top, made of nerve fibers. It
-forks into the companies on your list, and each company into days and stories, the newest nearest the company. Every story
-is a few strands that run all the way from the top, so a limb is as thick as the news it carries.
+- **The summary:** price targets cut and raised in the last 30 days, how many analysts say buy now and three months ago, and the
+  average target against the price.
+- **Price, with rating changes:** the last 1 to 3 months. ▲ is a raised target or an upgrade, ▼ a cut or a downgrade, ● new coverage, on the
+  day it came out. A crowded day is one mark with a number; click again for the next one.
+- **What each broker thinks it's worth:** every firm's latest target from the last 90 days, where it was before, and the price now.
+- **What happened:** the ratings and the news, by day. Show only one or the other, or one topic, such as regulation or earnings. The commonest
+  topics are shown; **+N more** has the rest. **Ratings** also lists brokers that only repeated what they said. "Since" is how far the price has moved since the last close before the rating; it
+  doesn't mean the rating caused it.
 
-- **Today** has a small one beside the average return by month: just the chosen market or stock, close up, with its
-  headlines next to it. It follows whatever you choose on the page. **Brief** opens that stock on the News page.
-- An index, currency, commodity or coin has the stories Yahoo lists under it. A company has only those about it.
-- Click a company to fly to it. All its headlines stand in columns beside it, each with a line to its story.
-- Point at a story to light its strands. Click it and it opens in place: what happened, then the article itself, up to
-  400 words, with a link to the rest. On the News page the story takes two thirds of the
-  pane, with the tree beside it; on Today the card widens over the month table until you close the story. Escape goes back a step.
-- Drag to turn the tree. Pinch, Ctrl/Cmd and scroll, or **+** and **−** zoom; a plain scroll moves the page.
-- Color is age, from cyan (new) to violet (old). Green and red mean a broker raised or cut a rating or target. Bigger ends
-  matter more, the frayed ends past a story are its facts, and light runs along the newest stories.
-- A story about two companies is on both, and a thread joins them. Sharing a limb means nothing more:
-  two stories there share a day, and companies fork wherever there is room.
-- **Stories set aside** adds what the model didn't keep, in gray. A company has at
-  most 40 stories.
-- Below the stories hang each company's latest **broker ratings**: upgrades, downgrades, target changes and new coverage
-  from the last 90 days, 6 per company (12 on Today). They go back further than the stories because Yahoo publishes them
-  weeks late, so check the date. On the News page, untick **Broker ratings** to see only stories.
-- Searching a stock adds it until you reload the page.
+Click a rating in any of the three and the others show it too. Under them are the buy and sell counts with the earnings estimates, and the
+Filings and News panes. **Close** goes back to all your stocks. On a narrow window everything is stacked.
+
+**On Today** the same list, for the chosen market or stock, is beside the average return by month, and the ratings are marked on the
+chart from 1M to 6M. **Open in News** opens that stock's page.
+
+- The list has two weeks of stories and 90 days of ratings (the newest 6 per company when it's about all your stocks). The line under its
+  heading says how far back the stories go. Yahoo publishes ratings late, so check the date.
+- An index, currency, commodity or coin has the stories Yahoo lists under it, and no ratings. A company has only those about it.
+- **Stories set aside** (News page) adds what the model didn't keep, in gray.
 
 Stories are collected while the app runs, and Yahoo's feed only goes back a few days, so a stock you've just added takes
-two weeks to fill. Without the model, the stories are plain headlines. If your
-system asks for reduced motion, the tree stays still. (`/api/newsdesk/tree`)
+two weeks to fill. Without the model, the stories are plain headlines. (`/api/newsdesk/timeline`)
 
 **Filling in the last 7 days.** `uv run main.py news` downloads the week's news for everything on the Today page (Markets and
 all of Your stocks), then has the model read it, showing what's left. The same stories appear in the dashboard, running or not.

@@ -31,12 +31,12 @@ QUIET_DAYS = 120           # a searched stock with little fresh news gets its la
 QUIET_STORIES = 5          # ... until it has this many
 LETTER_DAYS = 30           # investors' newsletters are rare and stay interesting for longer
 RECENT = 8                 # kept items shown to the reader so it can spot a second report of the same event
-TREE_DAYS = 14             # how far back the 3D tree goes
-TREE_STORIES = 40          # branches on one company's tree
+TIMELINE_DAYS = 14         # how far back the "What happened" list goes
+TIMELINE_STORIES = 500     # ... and a limit per company that two weeks of news shouldn't reach
 WEEK_DEEP = 200            # stories asked of Yahoo per stock by `main.py news`; its feed holds no more
 WEEK_STORIES = 14          # ... and how many of them the model reads, shared out over the days
-RATING_DAYS = 90           # broker ratings on the tree go back further: Yahoo publishes them weeks late
-RATINGS = 6                # ... the newest per company, twice that when it has the tree to itself
+RATING_DAYS = 90           # broker ratings in the list go back further: Yahoo publishes them weeks late
+RATINGS = 6                # ... the newest per company, when the list is about several
 RETRY = 60                 # seconds before trying again when Ollama isn't there
 
 
@@ -210,51 +210,54 @@ class Desk:
                 "skipped": self.store.skipped(symbol, QUIET_DAYS), "counts": self.store.counts([symbol], QUIET_DAYS),
                 "brokers": D.summarize(symbol, B.feed_items(symbol))}
 
-    def tree(self, symbols: list[str], days: int = TREE_DAYS, aside: bool = False, ratings: int = 0) -> dict:
-        """The News tab's 3D tree: every company's stories, newest first. A story about two companies is one item with
-        both in "tickers", which is what links their trees. No story is about an index, a currency or gold the way it's
+    def timeline(self, symbols: list[str], days: int = TIMELINE_DAYS, aside: bool = False, ratings: int | None = 0) -> dict:
+        """The "What happened" list: every company's stories, newest first. A story about two companies is one item with
+        both in "tickers". No story is about an index, a currency or gold the way it's
         about a company, so those show what was listed under them. Without the model, the plain headlines.
-        `ratings` adds up to that many of each company's latest broker actions (type "broker"), from the last RATING_DAYS."""
+        `ratings` adds up to that many of each company's latest broker actions (type "broker"), from the last RATING_DAYS;
+        None adds them all, with the ones that only repeat a rating."""
         self._on_screen(symbols)
         status, found, cut = self.status(), {}, []
         if status["ok"]:
             for s in symbols:
                 role = "feed" if is_market(s) else "about"
-                rows = self.store.kept([s], days, TREE_STORIES + 1, role)
+                rows = self.store.kept([s], days, TIMELINE_STORIES + 1, role)
                 if aside:
                     rows += [{**r, "finding": r["title"], "facts": [f"Set aside: {r['reason']}"] if r["reason"] else [], "also": [],
-                              "aside": True} for r in self.store.aside(s, days, TREE_STORIES + 1, role)]
+                              "aside": True} for r in self.store.aside(s, days, TIMELINE_STORIES + 1, role)]
                     rows.sort(key=lambda r: when(r["published"]), reverse=True)
-                if len(rows) > TREE_STORIES:
+                if len(rows) > TIMELINE_STORIES:
                     cut.append(s)
-                for r in rows[:TREE_STORIES]:
+                for r in rows[:TIMELINE_STORIES]:
                     found.setdefault(r["id"], {**r, "tickers": []})["tickers"].append(s)
         else:
             since, per = time.time() - days * 86400, dict.fromkeys(symbols, 0)
-            for r in N.news_for(symbols, TREE_STORIES * len(symbols)):
-                on = [s for s in r["symbols"] if per.get(s, TREE_STORIES) < TREE_STORIES]
+            for r in N.news_for(symbols, TIMELINE_STORIES * len(symbols)):
+                on = [s for s in r["symbols"] if per.get(s, TIMELINE_STORIES) < TIMELINE_STORIES]
                 if when(r["published"]) > since and on:
                     for s in on:
                         per[s] += 1
                     found[r["id"]] = {**{k: r[k] for k in ("id", "title", "url", "publisher", "published")}, "finding": r["title"],
                                       "facts": [], "also": [], "effect": "neutral", "matters": None, "tickers": on}
-        for r in self._ratings([s for s in symbols if not is_market(s)], ratings) if ratings else []:
+        for r in self._ratings([s for s in symbols if not is_market(s)], ratings) if ratings != 0 else []:
             found[r["id"]] = r
         names = R.listed()
         return {"status": status, "days": days, "rating_days": RATING_DAYS, "companies": [{"ticker": s, "name": names.get(s, "")} for s in symbols],
-                "items": sorted(found.values(), key=lambda r: when(r["published"]), reverse=True), "cut": cut, "most": TREE_STORIES,
+                "items": sorted(found.values(), key=lambda r: when(r["published"]), reverse=True), "cut": cut, "most": TIMELINE_STORIES,
                 "waiting": self.store.counts(symbols, days)["waiting"] if status["ok"] else 0}
 
     @staticmethod
-    def _ratings(symbols: list[str], most: int) -> list[dict]:
-        """Rating changes, target changes and new coverage as tree items. A broker repeating itself isn't news."""
+    def _ratings(symbols: list[str], most: int | None) -> list[dict]:
+        """Rating changes, target changes and new coverage as list items. A broker repeating itself isn't news, so those only
+        come with everything (most=None), where they say what each broker thinks now."""
         from seasonality.market import brokers as B
         with ThreadPoolExecutor(8) as pool:
             feeds = pool.map(lambda s: B.feed_items(s, RATING_DAYS), symbols)
         out = []
         for s, actions in zip(symbols, feeds):
-            told = sorted((a for a in actions if a["kind"] != "reiterate"), key=lambda a: a["published"], reverse=True)
+            told = sorted((a for a in actions if most is None or a["kind"] != "reiterate"), key=lambda a: a["published"], reverse=True)
             out += [{**{k: a[k] for k in ("id", "type", "kind", "title", "url", "publisher", "published")}, "finding": a["title"], "facts": [], "also": [],
+                     **{k: a.get(k) for k in ("firm", "to_grade", "target", "prior_target")},
                      "effect": a["tone"] if a["tone"] in ("good", "bad") else "neutral",
                      "matters": "high" if a["kind"] in ("upgrade", "downgrade") else "medium", "tickers": [s]} for a in told[:most]]
         return out
@@ -262,9 +265,9 @@ class Desk:
     def brief(self, symbol: str, name: str = "", waited: float = 0, scope: str = "all") -> dict:
         return self._measured("brief", [symbol], "", waited, lambda stats: A.brief(self.store, symbol, name or symbol, stats, scope))
 
-    def answer(self, symbols: list[str], question: str, waited: float = 0, scope: str = "all") -> dict:
+    def answer(self, symbols: list[str], question: str, waited: float = 0, scope: str = "all", on_point=None) -> dict:
         name, question = ", ".join(symbols) or "the stocks the reader follows", question[:A.MAX_QUESTION]
-        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, question, stats, scope))
+        return self._measured("question", symbols, question, waited, lambda stats: A.answer(self.store, symbols, name, question, stats, scope, on_point))
 
     def _measured(self, kind: str, symbols: list[str], question: str, waited: float, write) -> dict:
         """Write, and record it for Settings → Metrics. A brief reused as it was isn't the model's work, so it's not counted.

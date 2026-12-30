@@ -122,15 +122,38 @@ def _recite(said: str, srcs: list[dict], context: str) -> list[int]:
     return []
 
 
-def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = None, brief: str = BRIEF) -> dict:
-    """{"answered", "points": [{"text", "sources": [n]}], "sources": [the cited ones], "dropped"}. `stats`: see llm.ask."""
+def _so_far(raw: str) -> tuple[bool, list]:
+    """An unfinished reply in SCHEMA's shape: whether it says it has the answer, and the points that are complete."""
+    said = re.search(r'"answered"\s*:\s*(true|false)', raw)
+    at, points = raw.find("[", raw.find('"points"')) + 1 if '"points"' in raw else 0, []
+    while at:
+        at += len(raw[at:]) - len(raw[at:].lstrip(" \r\n\t,"))
+        try:
+            p, at = json.JSONDecoder().raw_decode(raw, at)
+        except ValueError:
+            break
+        points.append(p)
+    return bool(said) and said[1] == "true", points
+
+
+def _cited(srcs: list[dict], used: set[int]) -> list[dict]:
+    return [{k: s[k] for k in ("n", "kind", "title", "publisher", "url", "published")} for s in srcs if s["n"] in used]
+
+
+def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = None, brief: str = BRIEF, on_point=None) -> dict:
+    """{"answered", "points": [{"text", "sources": [n]}], "sources": [the cited ones], "dropped"}. `stats`: see llm.ask.
+    on_point(point, its sources) hands over each point of an answer as soon as it's written and has passed the check."""
     if not srcs:
         return {"answered": False, "points": [], "sources": [], "dropped": 0}
     text = "\n".join(f"{s['n']}. ({(s['published'] or '')[:10]}, {s['publisher']}) {s['text']}" for s in srcs)
     task = ANSWER.format(name=name, question=question) if question else brief.format(name=name)
-    out = llm.ask(SYSTEM.format(today=date.today().isoformat()), f"Sources:\n{text}\n\n{task}", SCHEMA, 600, urgent=True, stats=stats)
-    by_n, points, dropped = {s["n"]: s for s in srcs}, [], 0
-    for p in out.get("points") or []:
+    by_n, points, dropped, seen = {s["n"]: s for s in srcs}, [], 0, 0
+
+    def check(p: dict) -> dict | None:
+        """The point as it can be shown, or None: its figures aren't in the sources, or it was said already."""
+        nonlocal dropped
+        if not isinstance(p, dict):
+            return None
         said = re.sub(r"\s*[\[(](?:sources? )?\d+(?:, ?\d+)*[\])]", "", " ".join(str(p.get("text") or "").split()), flags=re.I)
         cited = list(dict.fromkeys(n for n in p.get("sources") or [] if n in by_n))
         context = f"{question} {date.today().isoformat()}"
@@ -140,12 +163,30 @@ def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = 
         if said and cited and not unsupported(said, proof):
             if all(said != x["text"] for x in points):      # small models repeat themselves
                 points.append({"text": said, "sources": cited})
+                return points[-1]
         elif said:
             dropped += 1
             log.info("News desk: dropped an unsupported sentence: %s", said)
+        return None
+
+    def on_text(raw: str) -> None:
+        nonlocal seen
+        has, done = _so_far(raw)
+        for p in done[seen:] if has else []:
+            seen += 1
+            if ok := check(p):
+                on_point(ok, _cited(srcs, set(ok["sources"])))
+        if not has or len(done) == seen:
+            on_point(None, [])          # still writing: the place to stop it
+
+    out = llm.ask(SYSTEM.format(today=date.today().isoformat()), f"Sources:\n{text}\n\n{task}", SCHEMA, 600, urgent=True, stats=stats,
+                  **({"on_text": on_text} if on_point else {}))
+    for p in (out.get("points") or [])[seen:]:
+        if (ok := check(p)) and on_point and out.get("answered"):
+            on_point(ok, _cited(srcs, set(ok["sources"])))
     used = {n for p in points for n in p["sources"]}
     return {"answered": bool(out.get("answered")) and bool(points), "points": points, "dropped": dropped,
-            "sources": [{k: s[k] for k in ("n", "kind", "title", "publisher", "url", "published")} for s in srcs if s["n"] in used]}
+            "sources": _cited(srcs, used)}
 
 
 def trial(model: str) -> bool:
@@ -163,8 +204,8 @@ def _timed_sources(store, symbols: list[str], question: str, scope: str, stats: 
     return srcs
 
 
-def answer(store, symbols: list[str], name: str, question: str, stats: dict | None = None, scope: str = "all") -> dict:
-    return write(_timed_sources(store, symbols, question, scope, stats), name, question, stats)
+def answer(store, symbols: list[str], name: str, question: str, stats: dict | None = None, scope: str = "all", on_point=None) -> dict:
+    return write(_timed_sources(store, symbols, question, scope, stats), name, question, stats, on_point=on_point)
 
 
 def brief(store, symbol: str, name: str, stats: dict | None = None, scope: str = "all") -> dict:
