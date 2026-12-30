@@ -11,6 +11,7 @@
   const day = (iso) => new Date(`${iso}T12:00`).toLocaleDateString([], { month: "short", day: "numeric" });
   const when = (ts) => new Date(ts * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const VERDICT = { true: ["✓", "True", "pos"], wrong: ["✕", "Wrong", "neg"], missing: ["✕", "Not in source", "neg"], unsure: ["?", "Unsure", ""] };
+  const TURN = { single: "Single-turn questions", 1: "Conversations: turn 1", 2: "Turn 2", 3: "Turn 3", 4: "Turn 4 and later" };
   const PART = { reading_s: "Reading new stories first", sources_s: "Finding the sources", queue_s: "Waiting for the model to be free", load_s: "Loading the model", writing_s: "Writing the answer" };
   const box = $("#metrics"), body = $("#m-body"), charts = [];
   let data = null, shown = "", timer = 0, run = 0;
@@ -20,7 +21,7 @@
   function timeHtml(d) {
     const parts = Object.entries(d.parts || {}), most = Math.max(...parts.map(([, v]) => v), 0.001);
     return `<section class="card"><h2>Time taken to answer</h2>
-      <div class="tiles">${tile("Typical", secs(d.median_s), "half were faster")}${tile("Slow ones", secs(d.slow_s), "9 in 10 were at least this fast")}${tile("Timed", d.timed.toLocaleString(), "answers and briefs")}</div>
+      <div class="tiles">${tile("Typical", secs(d.median_s), "half were faster")}${tile("Slow ones", secs(d.slow_s), "9 in 10 were at least this fast")}${tile("Timed", d.timed.toLocaleString(), "questions and briefs")}</div>
       ${d.timed ? `<div class="chart-box short"><canvas id="m-time" role="img" aria-label="Typical seconds to answer, by day. The numbers are in the table by day below."></canvas></div>
       <h3 class="m-gap">Where the time goes, on average</h3>
       <div class="m-parts">${parts.map(([k, v]) => `<span>${PART[k]}</span><i><b style="width:${(100 * v / most).toFixed(1)}%"></b></i><span class="num">${secs(v)}</span>`).join("")}</div>` : ""}</section>`;
@@ -39,12 +40,18 @@
         ${d.ruled ? `<b>It agreed with you on ${d.agreed} of the ${many(d.ruled, "fact")} you marked.</b>` : ""}</p></section>`;
   }
 
+  /** Do answers get slower or less true as a conversation goes on? The same whichever turn is picked above. */
+  const turnsHtml = (d) => (!d.turns?.length ? "" : `<section class="card"><h2>Single-turn and multi-turn</h2>
+    <p class="hint">${d.chats ? `${many(d.chats, "conversation")}, ${(d.chat_questions / d.chats).toFixed(1)} questions each on average. If follow-ups are less often true than first questions, the model is losing the thread.` : "No conversations yet. Ask a follow-up under an answer in News, and its turns are compared here."}</p>
+    <div class="table-wrap"><table><thead><tr><th>Turn</th><th class="num">Questions</th><th class="num">Answered</th><th class="num">Typical time</th><th class="num">Facts true</th><th class="num">Facts checked</th></tr></thead>
+    <tbody>${d.turns.map((t) => `<tr><td>${TURN[t.turn]}</td><td class="num">${t.answers}</td><td class="num">${pct(t.answered / t.answers)}</td><td class="num">${secs(t.median_s)}</td><td class="num">${pct(t.score.accuracy)}</td><td class="num">${t.score.facts}</td></tr>`).join("")}</tbody></table></div></section>`);
+
   const versionsHtml = (d) => `<section class="card"><h2>Compare models and prompts</h2>
-    <p class="hint">A new row starts when you change the news model (under <a href="#general">General</a>) or the answer prompt changes, so you can see whether it helped. Compare rows only once each has a few dozen facts.</p>
-    <div class="table-wrap"><table><thead><tr><th>Model</th><th>Prompt</th><th>Since</th><th class="num">Answers</th><th class="num">Typical time</th><th class="num">Facts true</th><th class="num">Facts checked</th></tr></thead>
-    <tbody>${d.versions.map((v) => `<tr><td>${esc(v.model)}${v.current ? ` <span class="small">in use</span>` : ""}</td><td><code>${esc(v.prompt)}</code></td><td>${when(v.since)}</td><td class="num">${v.answers}</td>
+    <p class="hint">A new row starts when you change the news model (under <a href="#general">General</a>) or the answer prompt changes, and follow-ups have a prompt of their own, so you can see whether it helped. Compare rows only once each has a few dozen facts.</p>
+    <div class="table-wrap"><table><thead><tr><th>Model</th><th>Prompt</th><th>Since</th><th class="num">Questions</th><th class="num">Typical time</th><th class="num">Facts true</th><th class="num">Facts checked</th></tr></thead>
+    <tbody>${d.versions.map((v) => `<tr><td>${esc(v.model)}${v.current ? ` <span class="small">in use</span>` : ""}</td><td><code>${esc(v.prompt)}</code>${v.follow_up ? ` <span class="small">follow-ups</span>` : ""}</td><td>${when(v.since)}</td><td class="num">${v.answers}</td>
       <td class="num">${secs(v.median_s)}</td><td class="num">${pct(v.score.accuracy)}</td><td class="num">${v.score.facts}</td></tr>`).join("")}</tbody></table></div>
-    <details class="m-gap" data-keep="daily"><summary>By day, as a table</summary><div class="table-wrap"><table><thead><tr><th>Day</th><th class="num">Answers</th><th class="num">Typical time</th><th class="num">Facts true</th><th class="num">Facts checked</th></tr></thead>
+    <details class="m-gap" data-keep="daily"><summary>By day, as a table</summary><div class="table-wrap"><table><thead><tr><th>Day</th><th class="num">Questions</th><th class="num">Typical time</th><th class="num">Facts true</th><th class="num">Facts checked</th></tr></thead>
     <tbody>${[...d.daily].reverse().map((x) => `<tr><td>${day(x.day)}</td><td class="num">${x.answers}</td><td class="num">${secs(x.median_s)}</td><td class="num">${pct(x.score.accuracy)}</td><td class="num">${x.score.facts}</td></tr>`).join("")}</tbody></table></div></details></section>`;
 
   function factHtml(f) {
@@ -54,17 +61,17 @@
       <div class="small">${f.yours ? `Your verdict; the checker said “${VERDICT[f.verdict][1].toLowerCase()}”. ` : ""}${f.quote ? `Source: “${esc(f.quote)}”` : "No matching passage found."}${f.basis === "article" ? "" : f.basis === "notes" ? " · checked against the stored notes, not an article" : " · some sources checked from the stored notes"}</div></li>`;
   }
   const src = (s) => (/^https?:/.test(s.url || "") ? `<a href="${esc(s.url)}" target="_blank" rel="noopener" title="${esc(s.title)}">${esc(s.publisher || "source")}</a>` : `<span title="${esc(s.title)}">${esc(s.publisher || "source")}</span>`);
-  const pointHtml = (p) => `<div class="m-point"><p>${esc(p.text)} <span class="cites">${p.sources.map(src).join(" · ")}</span></p>
+  const pointHtml = (p) => `<div class="m-point"><p>${esc(p.text)} <span class="cites">${p.from === "filings" ? "Filings" : "News"}: ${p.sources.map(src).join(" · ")}</span></p>
     ${p.facts.length ? `<ul>${p.facts.map(factHtml).join("")}</ul>` : `<p class="small">${p.state === "failed" ? "Couldn't be checked." : "Waiting to be checked."}</p>`}</div>`;
   function answerHtml(a) {
-    const s = a.score, open = a.points.some((p) => p.state === "queued" || p.state === "checking");
-    const result = a.error ? "Failed" : !a.points.length ? "No answer" : s.facts ? `${s.true} of ${s.facts} true` : open ? "Not checked yet" : "Unsure";
-    return `<details class="m-answer" data-keep="a${a.id}"><summary><span class="m-q">${a.question ? esc(a.question) : `Brief on ${esc(a.symbols)}`}</span>
+    const s = a.score, bad = s.wrong + s.missing, open = a.points.some((p) => p.state === "queued" || p.state === "checking");
+    const result = a.error ? "Failed" : !a.points.length ? "No answer" : bad ? `<span class="neg">${bad} of ${s.facts} not true</span>` : s.facts ? `All ${s.facts} true` : open ? "Not checked yet" : "Unsure";
+    return `<details class="m-answer${a.turns > 1 && a.turn > 1 ? " follow" : ""}" data-keep="a${a.id}"><summary><span class="m-q">${a.turns > 1 ? `<span class="m-turn">Turn ${a.turn}</span>` : ""}${a.question ? esc(a.question) : `Brief on ${esc(a.symbols)}`}</span>
         <span class="small">${when(a.ts)}</span><span class="num">${a.writing_s == null ? "–" : secs(a.total_s)}</span><span class="num">${result}</span></summary>
-      ${a.error ? `<p class="small">${esc(a.error)}</p>` : a.answered ? "" : `<p class="small">The stored news didn't answer this.</p>`}${a.points.map(pointHtml).join("")}
+      ${a.means && a.means !== a.question ? `<p class="small">Read as: ${esc(a.means)}</p>` : ""}${a.error ? `<p class="small">${esc(a.error)}</p>` : a.answered ? "" : `<p class="small">Neither the filings nor the news answered this.</p>`}${a.part_error ? `<p class="small">One of the two sources failed: ${esc(a.part_error)}</p>` : ""}${a.points.map(pointHtml).join("")}
       ${a.writing_s == null ? "" : `<p class="small">${Object.keys(PART).filter((k) => a[k] >= 0.05).map((k) => `${PART[k]} ${secs(a[k])}`).join(" · ")}</p>`}</details>`;
   }
-  const answersHtml = (d) => `<section class="card"><h2>Answers</h2><p class="hint">${d.answers > d.recent.length ? `The latest ${d.recent.length}. ` : ""}${d.unanswered ? `${many(d.unanswered, "question")} the stored news couldn't answer. ` : ""}${d.failed ? `${d.failed} failed. ` : ""}Open one to see its facts and correct a verdict.</p>
+  const answersHtml = (d) => `<section class="card"><h2>Answers</h2><p class="hint">${d.answers > d.recent.length ? `The latest ${d.recent.length}. ` : ""}${d.unanswered ? `${many(d.unanswered, "question")} had no answer. ` : ""}${d.failed ? `${d.failed} failed. ` : ""}Each question is listed once, with its news and its filings together. Open one to see its facts, the ones that aren't true first, and correct a verdict.</p>
     ${d.recent.map(answerHtml).join("")}</section>`;
 
   /** One measure per chart, a column per day. */
@@ -89,12 +96,16 @@
     const open = new Set([...body.querySelectorAll("details[open]")].map((x) => x.dataset.keep));
     const focus = document.activeElement?.dataset?.fact && [document.activeElement.dataset.fact, document.activeElement.dataset.yours];
     charts.splice(0).forEach((c) => c.destroy());
+    if (!data.answers && $("#m-turn").value) {
+      body.innerHTML = `<section class="card"><h2>None of those yet</h2><p>No questions with this turn in this period. Ask a follow-up under an answer in <a href="/#/news">News</a>.</p></section>${turnsHtml(data)}`;
+      return;
+    }
     if (!data.answers) {
       body.innerHTML = `<section class="card"><h2>Nothing measured yet</h2><p>Ask something in <a href="/#/news">News</a>, such as “why is Nvidia falling?”. Its time shows here straight away, and its facts are checked over the next minute or two.</p>
         ${data.status.ok ? "" : `<p class="small">${esc(data.status.note)}</p>`}</section>`;
       return;
     }
-    body.innerHTML = `<div class="grid2">${timeHtml(data)}${truthHtml(data)}</div>${versionsHtml(data)}${answersHtml(data)}`;
+    body.innerHTML = `<div class="grid2">${timeHtml(data)}${truthHtml(data)}</div>${turnsHtml(data)}${versionsHtml(data)}${answersHtml(data)}`;
     body.querySelectorAll("details").forEach((x) => { x.open = open.has(x.dataset.keep); });
     if (focus) $(`[data-fact="${focus[0]}"][data-yours="${focus[1]}"]`, body)?.focus({ preventScroll: true });
     column("m-time", data, (x) => x.median_s, (v) => `${v} s`, undefined, (x) => [`Typical ${secs(x.median_s)}`, many(x.timed, "answer")]);
@@ -106,7 +117,7 @@
     clearTimeout(timer);
     const mine = ++run;
     try {
-      const r = await fetch(`/api/metrics?days=${$("#m-days").value}&kind=${$("#m-kind").value}`), text = await r.text();
+      const r = await fetch(`/api/metrics?days=${$("#m-days").value}&kind=${$("#m-kind").value}&turn=${$("#m-kind").value === "brief" ? "" : $("#m-turn").value}`), text = await r.text();
       if (mine !== run) return;
       if (!r.ok) { let why = ""; try { why = JSON.parse(text).error; } catch { /* not JSON */ } throw new Error(why || "Couldn't load the metrics."); }
       if (text !== shown) { data = JSON.parse(text); shown = text; draw(); }
@@ -127,7 +138,7 @@
     if (r?.ok) load();
     else b.closest("li").insertAdjacentHTML("beforeend", `<div class="small neg" role="alert">Couldn't save that.</div>`);
   });
-  for (const id of ["#m-days", "#m-kind"]) $(id).addEventListener("change", load);
+  for (const id of ["#m-days", "#m-kind", "#m-turn"]) $(id).addEventListener("change", () => { $("#m-turn").hidden = $("#m-kind").value === "brief"; load(); });      // briefs have no turns
   window.addEventListener("themechange", () => { if (data && !box.hidden) draw(); });
 
   function tab() {

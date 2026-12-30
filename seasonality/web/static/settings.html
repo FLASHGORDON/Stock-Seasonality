@@ -44,6 +44,8 @@
     .m-q { font-weight: 600; overflow-wrap: anywhere; }
     .m-q::before { content: "▸"; display: inline-block; width: 16px; color: var(--muted); }
     .m-answer[open] .m-q::before { content: "▾"; }
+    .m-answer.follow { margin-left: 24px; }
+    .m-turn { margin-right: 6px; font-weight: 400; color: var(--muted); }
     .m-point { margin: 0 0 14px 16px; }
     .m-point ul { list-style: none; margin: 0; padding: 0; }
     .m-point li { padding: 6px 0 6px 12px; border-left: 2px solid var(--line); }
@@ -66,6 +68,7 @@
       <div class="m-filters">
         <select id="m-days" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="0">All time</option></select>
         <select id="m-kind" aria-label="Kind of answer"><option value="">Questions and briefs</option><option value="question">Questions</option><option value="brief">Briefs on a stock</option></select>
+        <select id="m-turn" aria-label="Turn"><option value="">All turns</option><option value="single">Single-turn questions</option><option value="multi">Multi-turn conversations</option><option value="1">Turn 1 of a conversation</option><option value="2">Turn 2</option><option value="3">Turn 3</option><option value="4">Turn 4 and later</option></select>
       </div>
       <div id="m-body"><section class="card loading"><span class="spinner"></span>Loading…</section></div>
     </div>

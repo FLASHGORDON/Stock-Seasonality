@@ -99,13 +99,125 @@ def test_your_verdict_replaces_the_checkers(desk, replies):
     replies += [ANSWER, FACTS, checks(("will buy the chip designer Example Labs", "true"), ("", "missing"))]
     desk.answer(["NVDA"], "q?")
     desk.metrics.check_next()
-    a, b = desk.metrics.report()["recent"][0]["points"][0]["facts"]
+    b, a = desk.metrics.report()["recent"][0]["points"][0]["facts"]      # what isn't true comes first
+    assert (a["verdict"], b["verdict"]) == ("true", "missing")
     desk.metrics.overrule(b["id"], "true")
     desk.metrics.overrule(a["id"], "true")
     r = desk.metrics.report()
     assert (r["score"]["accuracy"], r["reviewed"], r["ruled"], r["agreed"]) == (1.0, 2, 2, 1)
     desk.metrics.overrule(b["id"], None)
     assert desk.metrics.report()["score"]["accuracy"] == 0.5 and not desk.metrics.overrule(999, "true")
+
+
+def ask(desk, replies, question="q?", *a, answer=ANSWER, scopes=("news", "filings")):
+    """One question as the page asks it: the news and the filings, at the same moment."""
+    for scope in scopes:
+        replies.append(answer)
+        desk.answer(["NVDA"], question, 0, scope, None, *a)
+
+
+def test_news_and_filings_are_one_question(desk, replies):
+    ask(desk, replies, "old?")                       # no chat id, as before conversations: matched by when they started
+    ask(desk, replies, "new?", "a" * 16, 1)
+    replies += [llm.LLMError("cut off")]
+    with pytest.raises(llm.LLMError):
+        desk.answer(["NVDA"], "half?", 0, "news", None, "b" * 16, 1)
+    ask(desk, replies, "half?", "b" * 16, 1, scopes=["filings"])
+    r = desk.metrics.report()
+    assert [(q["question"], len(q["points"])) for q in r["recent"]] == [("half?", 1), ("new?", 2), ("old?", 2)] and (r["answers"], r["failed"]) == (3, 0)
+    assert r["recent"][0]["part_error"] == "cut off" and r["dropped"] == 5
+
+
+def test_the_same_question_asked_again_later_is_another(desk, replies):
+    ask(desk, replies)
+    with desk.store.connect() as con:
+        con.execute("UPDATE answers SET ts = ts - 60")
+    ask(desk, replies)
+    assert desk.metrics.report()["answers"] == 2
+
+
+def test_turns_can_be_told_apart(desk, replies):
+    ask(desk, replies, "alone?", "a" * 16, 1)
+    for n in range(1, 6):
+        ask(desk, replies, f"q{n}?", "b" * 16, n)
+    ask(desk, replies, "alone too?", "c" * 16, 1)
+    r = desk.metrics.report()
+    assert [(t["turn"], t["answers"]) for t in r["turns"]] == [("single", 2), ("1", 1), ("2", 1), ("3", 1), ("4", 2)]
+    assert (r["chats"], r["chat_questions"]) == (1, 5) and [q["question"] for q in r["recent"]] == ["alone too?", "q1?", "q2?", "q3?", "q4?", "q5?", "alone?"]
+    for turn, n in (("single", 2), ("multi", 5), ("2", 1), ("4", 2)):
+        part = desk.metrics.report(turn=turn)
+        assert part["answers"] == n and part["turns"] == r["turns"]        # the table stays, to compare
+    assert [(v["follow_up"], v["answers"]) for v in r["versions"]] == [(True, 4), (False, 3)]
+
+
+def test_a_cache_from_before_conversations_still_opens(tmp_path):
+    from seasonality.newsdesk import metrics as M
+    store = Store(tmp_path / "news.db")
+    M.Metrics(store)
+    with store.connect() as con:
+        con.executescript("DROP INDEX answers_by_chat; ALTER TABLE answers DROP COLUMN means; ALTER TABLE answers DROP COLUMN chat; ALTER TABLE answers DROP COLUMN turn;")
+    assert M.Metrics(store).record("question", ["NVDA"], "q?", {}, 0, 1) and M.Metrics(store).report()["recent"][0]["place"] == "single"
+
+
+def test_a_follow_up_is_answered_as_a_full_question(desk, replies, monkeypatch):
+    asked = []
+    monkeypatch.setattr(A, "sources", lambda store, symbols, question, *a: asked.append(question) or [SOURCE])
+    ask(desk, replies, "what did Nvidia buy?", "a" * 16, 1)
+    ask(desk, replies, "what about AMD?", "a" * 16, 2, "What did AMD buy?", answer={"answered": True, "points": [{"text": POINT, "sources": [1]}]})
+    r = desk.metrics.report()
+    assert asked[2:] == ["What did AMD buy?"] * 2 and [q["question"] for q in r["recent"]] == ["what did Nvidia buy?", "what about AMD?"]
+    assert r["recent"][1]["means"] == "What did AMD buy?" and r["recent"][1]["points"] == [] and not r["recent"][1]["answered"]      # it only said the same again
+    assert [h["question"] for h in desk.metrics.chat("a" * 16, 3)] == ["what did Nvidia buy?", "What did AMD buy?"]
+
+
+HISTORY = [{"question": "how much debt does Nvidia have?", "symbols": ["NVDA"], "points": [{"text": "Nvidia has $32.4 billion of notes.", "sources": []}]}]
+
+
+@pytest.mark.parametrize("q, said, want", [
+    ("what about AMD?", None, "how much debt does AMD have?"),                  # the same question, another company: no model needed
+    ("and what is it at AMD?", "How much debt does AMD have?", "How much debt does AMD have?"),
+    ("how much could it cost?", "How much could it cost if Microsoft acquired Nvidia?", "how much debt does Nvidia have? how much could it cost?"),       # nobody said Microsoft
+    ("when is it due?", "When is the $99 billion of debt due?", "how much debt does Nvidia have? when is it due?"),
+    ("can they pay it?", "Can Nvidia pay the debt, given that it has $32.4 billion?", "Can Nvidia pay the debt?"),
+    ("why?", llm.LLMError("cut off"), "how much debt does Nvidia have? why?"),
+    ("what are the export risks?", None, "what are the export risks?"),         # complete already: the model isn't asked
+])
+def test_a_follow_up_in_full(replies, q, said, want):
+    replies += [] if said is None else [said if isinstance(said, Exception) else {"question": said}]
+    assert A.full_question(q, HISTORY, ["AMD"] if "AMD" in q else ["NVDA"], {"NVDA": "NVIDIA"}) == want and not replies
+
+
+def test_only_what_was_shown_is_part_of_the_conversation(desk, replies):
+    ask(desk, replies, "why did it fall?", "a" * 16, 1, answer={**ANSWER, "answered": False})
+    assert desk.metrics.chat("a" * 16, 2) == [{"question": "why did it fall?", "symbols": ["NVDA"], "points": []}]
+
+
+def test_what_was_said_before_is_not_said_again():
+    again = lambda a, b: A._again(A._gist(a), A._gist(b))
+    assert again("Nvidia has $32.4 billion in notes outstanding.", "Nvidia has $32.4 billion of senior notes outstanding as of October 25, 2026.")
+    assert not again("Nvidia had $8.5 billion in notes outstanding a year earlier.", "Nvidia has $32.4 billion of senior notes outstanding.")
+
+
+def test_a_follow_up_brings_the_sources_it_refers_to(monkeypatch):
+    filing = {**SOURCE, "n": 4, "kind": "filing", "text": "Debt was $32.4 billion."}
+    history = [{**HISTORY[0], "points": [{"text": "x", "sources": [SOURCE, filing]}]}]
+    limits = []
+    monkeypatch.setattr(A, "_filed", lambda symbols, question, *most: limits.append(most) or [{"kind": "filing", "text": "Notes are due in 2030."}])
+    got = A.sources(None, ["NVDA"], "When is Nvidia's debt due?", "filings", history)
+    assert [(s["n"], s["text"]) for s in got] == [(1, "Notes are due in 2030."), (2, "Debt was $32.4 billion.")]       # not the news story
+    assert limits[0][1] < A.RT.BUDGET and len(A.sources(None, ["AMD"], "How much debt does AMD have?", "filings", history)) == 1      # Nvidia's figures aren't AMD's
+
+
+def test_which_stock_a_follow_up_is_about(monkeypatch):
+    known, named = {"NVDA": "NVIDIA", "AMD": "AMD", "TSLA": "Tesla"}, []
+    monkeypatch.setattr(A, "name_in", lambda q: named.append(q) or "")
+    for q, on, want in (("why did that happen?", ["NVDA"], ["NVDA"]), ("what about AMD?", ["NVDA"], ["AMD"]), ("is that more than AMD?", ["NVDA"], ["NVDA", "AMD"]),
+                        ("and Nvidia alone?", ["NVDA", "AMD"], ["NVDA"]), ("and the debt?", ["NVDA"], ["NVDA"]), ("what happened next?", [], [])):
+        assert A.follow_up(q, on, known) == want, q
+    assert named == []                          # no wait for the model when nothing else could be named
+    monkeypatch.setattr(A, "name_in", lambda q: "Rivian")
+    monkeypatch.setattr(A.U, "search", lambda name: [type("C", (), {"ticker": "RIVN", "name": "Rivian Automotive"})])
+    assert A.follow_up("what about rivian?", ["NVDA"], known) == ["RIVN"]
 
 
 def test_reused_briefs_are_not_counted(desk, replies):
@@ -157,6 +269,15 @@ def test_api(desk, replies, monkeypatch):
     assert c.get("/api/metrics?days=0").get_json()["score"]["accuracy"] == 0.5
     assert c.post(f"/api/metrics/fact/{fact}", json={"yours": "maybe"}).status_code == 400
     assert c.post("/api/metrics/fact/999", json={"yours": None}).status_code == 404
+    chat = {"symbols": ["NVDA"], "question": "q?", "chat": "a" * 16, "turn": 1}
+    replies += [ANSWER, ANSWER]
+    assert c.post("/api/newsdesk/ask", json=chat).status_code == 200 and c.post("/api/newsdesk/ask", json={**chat, "turn": 2}).status_code == 200
+    assert c.get("/api/metrics?turn=multi").get_json()["answers"] == 2 and c.get("/api/metrics?turn=x").status_code == 400
+    for bad in ({"chat": "../x"}, {"chat": 5}, {"turn": 0}, {"turn": True}, {"turn": 2, "chat": None}):
+        assert c.post("/api/newsdesk/ask", json={**chat, **bad}).status_code == 400
+    replies += [{"question": "Why q?"}]
+    found = c.get("/api/newsdesk/find?chat=" + "a" * 16 + "&turn=3&on=NVDA,AMD&q=why is that?").get_json()
+    assert (found["question"], found["means"]) == ("why is that?", "Why q?") and [s["ticker"] for s in found["symbols"]] == ["NVDA", "AMD"]
     assert c.get("/api/metrics?days=x").status_code == 400 and c.get("/api/metrics?kind=x").status_code == 400
     assert c.get("/api/metrics", environ_base={"REMOTE_ADDR": "192.168.1.9"}).status_code == 403
 

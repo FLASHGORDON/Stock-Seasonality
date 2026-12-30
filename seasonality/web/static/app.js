@@ -71,6 +71,8 @@ async function fast(path, draw, wanted = () => true) {
 
 function loading(el, msg) { el.innerHTML = `<div class="card loading"><div class="spinner"></div>${esc(msg)}</div>`; }
 function errorBox(el, msg) { el.innerHTML = `<div class="card error">${esc(msg)}</div>`; }
+/** What the shared News page (news-view.js, news-page.js) does differently here than in the widget. */
+const newsHost = { page: 100, chart: 250, pick: (t) => showPick(t), analyze: (t) => { showMode("analyze"); $("#q").value = t; runAnalyze(t); } };
 
 // ---------------------------------------------------------------- charts
 function themeCharts() {

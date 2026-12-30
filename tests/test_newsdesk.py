@@ -514,7 +514,7 @@ def test_ask_endpoint_streams_lines(desk, monkeypatch):
     monkeypatch.setattr(runner, "_desk", desk)
     point, src = {"text": "It issued notes.", "sources": [1]}, [{"n": 1, "title": "10-Q"}]
 
-    def answer(symbols, question, waited, scope, on_point):
+    def answer(symbols, question, waited, scope, on_point, chat, turn, means):
         on_point(point, src)
         if question == "fail":
             raise llm.LLMError("Ollama isn't running")

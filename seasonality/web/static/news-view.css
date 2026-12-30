@@ -106,16 +106,66 @@
 #news-split .asked { padding: 16px 18px; } .asked.swap { animation: nv-in 0.4s ease; }
 .ask-head { display: flex; align-items: flex-start; gap: 12px; } .ask-head h2 { flex: 1; margin: 0; font-size: 18px; line-height: 1.3; }
 .ask-close { width: 26px; height: 26px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font-size: 18px; line-height: 1; cursor: pointer; } .ask-close:hover { background: var(--chip); }
-#ask-about { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+.ask-about:not(:empty) { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
 .asked .chip[aria-pressed="true"] { background: var(--sel); color: var(--ink); }
 .asked h3 { margin: 14px 0 6px; font-size: 12.5px; font-weight: 650; color: var(--muted); }
 .ask-points { margin: 0; padding-left: 18px; font-size: 14.5px; line-height: 1.55; } .ask-points li { margin-bottom: 6px; }
 .ask-points .cites { font-size: 12px; animation: nv-in 0.6s ease 0.9s backwards; } .word { animation: nv-in 0.45s ease backwards; }
-#ask-status p { margin: 12px 0 0; font-size: 13.5px; color: var(--ink-2); } #ask-status .small { font-size: 12.5px; }
+.ask-status p { margin: 12px 0 0; font-size: 13.5px; color: var(--ink-2); } .ask-status .small { font-size: 12.5px; }
+/* The conversation under it, and the bar to go on with */
+.ask-turn + .ask-turn { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); animation: nv-in 0.5s ease; } .ask-turn { scroll-margin-top: 90px; } .ask-turn > h2 { margin: 0; font-size: 16px; line-height: 1.35; }
+#news-mode:has(.ask-turn + .ask-turn) { overflow-anchor: none; }      /* or the browser holds what is under a growing answer still, and the question scrolls away */
+.ask-about p { margin: 2px 0 0; }
+.ask-more { display: flex; gap: 8px; padding: 16px 3px 3px; } .ask-more input { flex: 1; min-width: 0; } .ask-more button { flex: none; }
+@media (min-width: 1081px) { .ask-log.long { position: relative; max-height: max(340px, calc(100vh - 480px)); margin-right: -10px; padding-right: 10px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; transition: max-height 0.6s cubic-bezier(0.45, 0.05, 0.25, 1); } }
 .ask-wait { display: flex; align-items: center; gap: 9px; } .ask-wait i { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: ask-wait 1.2s ease-in-out infinite alternate; }
 @keyframes ask-wait { from { opacity: 0.25; } }
 @keyframes nv-in { from { opacity: 0; } }
 /* A stock's cards fade in */
 #news-top:not([hidden]), #news-side > .card:not([hidden]) { animation: nv-in 0.6s ease; }
 .panes > :only-child { grid-column: 1 / -1; }
-@media (prefers-reduced-motion: reduce) { .unfold { transition: none; } .word, .cites, .asked, .ask-wait i, #news-top, #news-side > .card { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) { .unfold, .ask-log { transition: none; } .word, .cites, .asked, .ask-turn, .ask-wait i, #news-top, #news-side > .card { animation: none !important; } }
+
+/* News desk (News tab): brief or answer with sources, then the stored items */
+.desk-status { font-size: 13px; color: var(--ink-2); margin: 10px 0; }
+.desk-status.warn { color: var(--warning); }
+.desk-points { margin: 12px 0; font-size: 15px; line-height: 1.55; max-width: 75ch; }
+.cites { font-size: 12px; color: var(--muted); white-space: normal; }
+.cites a, .desk-item .small a { color: var(--s1); }
+.desk-list { list-style: none; padding: 0; margin: 8px 0 0; }
+.desk-item { padding: 10px 0; border-top: 1px solid var(--border); max-width: 80ch; }
+.desk-item .arrow { display: inline-block; width: 1em; }
+.desk-item.good .arrow { color: var(--good); } .desk-item.bad .arrow { color: var(--critical); }
+.desk-facts { margin: 4px 0; padding-left: 32px; color: var(--ink-2); font-size: 13px; }
+.desk-skipped { margin-top: 12px; font-size: 13px; } .desk-skipped summary { cursor: pointer; color: var(--ink-2); }
+.desk-skipped li { margin: 4px 0; }
+/* A searched stock or a question: what its filings say, and what the news says */
+.panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; margin-bottom: 12px; }
+.panes > .card { margin: 0; }
+.tag-form { display: inline-block; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
+.insiders { max-width: 75ch; line-height: 1.55; }
+.filing-text { max-height: 420px; overflow: auto; margin: 8px 0; padding: 4px 14px; border-radius: 10px; background: var(--chip); }
+.filing-text h4 { margin: 12px 0 4px; font-size: 13px; }
+.filing-text p { margin: 0 0 10px; font-size: 13.5px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 1080px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+/* What brokers are saying (News tab) */
+.brokers { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.brokers .result-head { align-items: center; gap: 10px; justify-content: flex-start; }
+.brokers h3 { margin: 0; }
+.brokers h4 { font-size: 12px; margin: 0 0 6px; color: var(--ink-2); }
+.takeaways { margin: 10px 0; padding-left: 18px; }
+.takeaways li { margin-bottom: 4px; }
+.takeaways li.good::marker { color: var(--good); } .takeaways li.bad::marker { color: var(--critical); }
+.broker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 8px 0; }
+.cons-row { display: grid; grid-template-columns: 96px 1fr 64px; gap: 8px; align-items: center; font-size: 12px; margin-bottom: 4px; }
+.cons-bar { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--surface-2); }
+.cons-bar .buy { background: var(--good); } .cons-bar .hold { background: var(--axis); } .cons-bar .sell { background: var(--critical); }
+table.mini { border-collapse: collapse; font-size: 12px; width: 100%; font-variant-numeric: tabular-nums; }
+table.mini th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 6px 2px 0; }
+table.mini td { padding: 2px 6px 2px 0; border-top: 1px solid var(--border); }
+table.mini .pos { color: var(--pos-text); } table.mini .neg { color: var(--neg-text); }
+.broker-item .arrow { display: inline-block; width: 1em; }
+.broker-item.good .arrow { color: var(--good); } .broker-item.bad .arrow { color: var(--critical); }
+.tag-broker { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--s7); }
+
+.story-text { margin: 8px 0; font-size: 15px; line-height: 1.6; max-width: 72ch; }

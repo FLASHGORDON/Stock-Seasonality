@@ -61,8 +61,10 @@ seasonality/
               risk.py           order limits checked before every buy
   web/        app.py            Flask API + server (main.py serve)
               simple.py         Simple view (plain words), ask.py = Ask Claude, today.py = the Today page's numbers
-              static/           dashboard (index.html, app.js, today.js + today.css = Today, research.js = Investors + News,
+              static/           dashboard (index.html, app.js, today.js + today.css = Today, research.js = Investors,
                                 news-view.js + news-view.css = What happened (ratings and news),
+                                news-page.js = the rest of the News tab; the widget uses these three too,
+                                with widget-news.css for its size,
                                 shell.js = header + theme on every page), widget.html,
                                 ideas.html, predict.html, agents.html, settings.html (its Metrics tab: metrics.js); Chart.js vendored, work offline on the LAN
 macos/                          Übersicht widget + login server installer; build_app.sh + app/ = the Mac app
