@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parents[1]
 ICONS = Path(os.environ["SS_ICONS"])
-VERSION = os.environ.get("SS_VERSION", "0.1.0")
+VERSION = os.environ.get("SS_VERSION", "1.0.0")
 
 datas = [
     (str(ROOT / "seasonality" / "web" / "static"), "seasonality/web/static"),
