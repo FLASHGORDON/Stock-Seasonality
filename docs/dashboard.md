@@ -46,7 +46,7 @@ On a window at least 1,181 px wide and about 860 px tall (960 to 990 for a compa
 the list beside them. Under 1,420 px wide the list is one line per market; point at a row for its month-ahead odds.
 
 Below it: average returns by month for the chosen market and each US sector (indexes are price only, without dividends),
-the biggest movers, favorable picks and headlines. Click any stock, or search for one (press `/`), to load it in the
+the biggest movers, favorable picks and headlines. Click any stock, or search for any ticker or company (press `/`), to load it in the
 chart; **Full analysis** opens it in Analyze. Links such as `/#/hot` open a page directly.
 
 Every page is dark unless you pick light with the sun/moon button, and the choice is remembered on this computer.

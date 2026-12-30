@@ -35,7 +35,7 @@ customElements.define("site-shell", class extends HTMLElement {
           : `<a class="group" data-group="${g.id}" href="${first(g)[2] || `/#/${first(g)[0]}`}"${g.id === "ideas" ? ' id="ideas-link"' : ""}>${g.label}</a>`)).join("")}</nav>
         ${app ? `<form class="site-search" id="site-search" role="search" autocomplete="off">
           <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13.5 13.5 18 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-          <input id="site-q" placeholder="Find a stock" aria-label="Analyze any stock, currency or commodity" role="combobox" aria-expanded="false" aria-controls="site-sug" aria-autocomplete="list" spellcheck="false">
+          <input id="site-q" placeholder="Find a stock" aria-label="Find any stock, currency or commodity" role="combobox" aria-expanded="false" aria-controls="site-sug" aria-autocomplete="list" spellcheck="false">
           <kbd>/</kbd><div class="suggest" id="site-sug" role="listbox" hidden></div></form>` : `<span class="spacer"></span>`}
         <button type="button" class="icon-btn" data-theme-toggle></button>
         <a class="settings-link${page === "settings" ? " active" : ""}" href="/settings">Settings</a>

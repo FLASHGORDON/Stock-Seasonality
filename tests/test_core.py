@@ -269,3 +269,9 @@ def test_fred_failure_uses_cache_without_retrying(monkeypatch, tmp_path):
     assert list(M._fred_series("CPIAUCSL")) == [300, 301]
     assert list(M._fred_series("UNRATE")) == [4.1]  # straight from the cache, FRED not asked again
     assert len(calls) == 1
+
+
+def test_a_full_list_fits_in_one_request_for_prices_and_news():
+    from seasonality.market import news as N
+    from seasonality.newsdesk import runner as ND
+    assert P.MAX_MY_PICKS < N.MAX_SYMBOLS and P.MAX_MY_PICKS < ND.MAX_WATCHED

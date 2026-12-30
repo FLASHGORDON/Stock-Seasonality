@@ -40,7 +40,7 @@ class PicksResult:
 BASE = [*U.MAG7, *U.PRIVATE_EQUITY, *U.MEGA_CAP, *U.PICK_EXTRAS]
 MARKETS = {"us": BASE, "uk": list(U.UK)}
 MY_PICKS = CACHE_DIR / "my_picks.json"   # your own tickers, shared by the dashboard and the desktop widget
-MAX_MY_PICKS = 20
+MAX_MY_PICKS = 50        # live prices and the news take 60 symbols at a time (news.MAX_SYMBOLS): these and the one on screen
 _my_lock = threading.Lock()
 
 
