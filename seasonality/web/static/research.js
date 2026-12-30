@@ -5,10 +5,11 @@
 const INVESTOR_QUICK = ["Berkshire", "Pershing Square", "Bridgewater", "ARK", "Scion", "Duquesne", "Appaloosa", "Baupost"];
 const inv = { results: null, holdings: null, scores: null };
 
+const loadLiveNotes = liveNotes($("#news-live"), () => !$("#news-mode").hidden && !document.hidden);
 window.onModeShown = (mode) => {
   if (mode === "investors" && !$("#inv-known").innerHTML) renderInvestorQuick();
   if (mode === "news" && !newsState.sym) renderNewsQuick();
-  if (mode === "news") { loadNewsletters(); newsMode().catch(() => {}); newsStock($("#news-split").classList.contains("on") ? newsState.sym : null, newsState.name || ""); }
+  if (mode === "news") { loadLiveNotes(); loadNewsletters(); newsMode().catch(() => {}); newsStock($("#news-split").classList.contains("on") ? newsState.sym : null, newsState.name || ""); }
 };
 
 // ---------------------------------------------------------------- investors

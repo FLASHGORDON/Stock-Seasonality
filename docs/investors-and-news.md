@@ -147,6 +147,35 @@ The checker is the same local model that wrote the answer, so mark some facts yo
 the page shows how often it agreed with you. It checks what the source says, not whether the source is right. To improve
 the answers, change the model (Settings → General) or the prompt in `answer.py`, then compare the rows under **Compare models and prompts**.
 
+### Live from Bloomberg
+
+Notes on what is said on Bloomberg's free YouTube stream: a headline and two or three points per story, at most two stories for every five minutes. They're in
+the dashboard's News tab beside **What happened**, and in the widget's **Live** tab. **What was said** shows the transcript a note came from.
+
+It's off until you press **Turn on**, and needs two more packages (in the app's folder, then restart the app):
+
+```bash
+uv sync --inexact --group live-notes
+```
+
+- **How:** every five minutes the app fetches the last five minutes of the stream, sound only, and turns it into text with a speech model on this computer
+  (Whisper `base.en`, a 145 MB download the first time). The news model writes the notes. Nothing is sent anywhere. After a sleep it catches up, by an hour at most.
+- **What's checked:** the words a point rests on must be in the transcript, and so must its figures and names. That doesn't catch a misunderstanding: old news
+  retold on air can read as new, a guest's view as a fact, and names are misheard. Read what was said, or watch, before acting on a note.
+- **What's kept:** the sound never reaches the disk. Transcripts and notes are erased 24 hours after they were said, whether it's on or off. While
+  the app is closed nothing can be erased; it's done as soon as it starts, and older notes are never shown.
+- **What it costs:** about half a minute of work in every five, day and night while the computer is awake, so turn it off when you don't need it.
+- **YouTube's terms** don't allow reading its streams with a program without permission. It's your choice to turn this on; keep the
+  transcripts to yourself. If YouTube asks for a sign-in or refuses, the app says so and waits.
+
+**In answers.** A question in the search box also looks through the last 24 hours of transcript, on the dashboard and in the widget. Ask what *Bloomberg* said
+("what did Bloomberg say about oil?") and only that is used. Answers are written from the transcript, not from the notes. A source such as *Bloomberg TV, 4:21 PM*
+opens the words themselves: read them, because a misheard word can turn a sentence into its opposite. When the 24 hours are up, sentences that rest on TV are
+erased from **Settings → Metrics** too; their timing and verdicts stay. Other devices on your network don't get answers from TV.
+
+To try the capture alone: `uv run --group live-notes python -m seasonality.livenotes.capture`. For better spelling at three times the work, set
+`LIVE_NOTES_SPEECH=small.en` in `.env`. (`seasonality/livenotes/`, `/api/live/notes`)
+
 **What brokers are saying.** Searching a stock in the News tab (dashboard or widget) also shows the Wall Street side of
 the conversation, from Yahoo Finance's analyst data (`seasonality/market/brokers.py`, `/api/brokers/<symbol>`):
 

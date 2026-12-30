@@ -1,5 +1,5 @@
 /* The shared News page (news-view.css) at the desktop widget's size, with the widget's own colors. What the dashboard's style.css gives it there. */
-#news-mode {
+#news-mode, #live-notes {
   --surface: #1c1c1f; --line-2: rgba(255, 255, 255, 0.24); --chip-2: rgba(255, 255, 255, 0.16); --sel: rgba(91, 156, 240, 0.24); --surface-2: var(--chip); --border: var(--line); --grid: var(--line);
   --axis: var(--line-2); --s1: var(--accent); --s7: #b8a5ff; --good: var(--pos); --critical: var(--neg); --pos-text: var(--pos); --neg-text: var(--neg); --warning: var(--warn);
 }
@@ -53,3 +53,11 @@
   .on ~ #news-out .card, #news-letters .card, #news-mode .on #news-feed, #nv-worth, #news-mode #nv-brokers { padding-top: 9px !important; border-top: 1px solid var(--line) !important; }
   #news-mode .panes { gap: 10px; }
 }
+
+/* The Live tab: notes on what was said (live-notes.js), under the player and the channels */
+#live-notes { margin: 10px 0; padding: 9px 0 0; border: 0; border-top: 1px solid var(--line); }
+#live-notes h2 { margin: 0; color: var(--ink); font-size: 13px; font-weight: 650; letter-spacing: 0; text-transform: none; } #live-notes .nv-sub { font-size: 11px; }
+#live-notes .btn { height: 24px; padding: 0 10px; font-size: 11px; } #live-notes .ln-off p { margin: 6px 0; font-size: 12px; line-height: 1.45; }
+#live-notes .ln-note { padding: 8px 0; } #live-notes .ln-note > small, #live-notes .ln-foot, #live-notes .ln-link { font-size: 11px; }
+#live-notes .ln-note h3 { font-size: 12.5px; color: var(--ink); } #live-notes .ln-note ul { padding-left: 15px; font-size: 12px; line-height: 1.4; } #live-notes .ln-said { padding: 4px 9px; font-size: 11.5px; }
+#live-notes .chip { border: 0; padding: 2px 8px; border-radius: 99px; font: 500 11px/1.5 system-ui; cursor: pointer; } #live-notes a { color: var(--accent); }

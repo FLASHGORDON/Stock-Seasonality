@@ -61,6 +61,7 @@ class Store:
     def connect(self):
         con = sqlite3.connect(self.path, timeout=30)
         con.row_factory = sqlite3.Row
+        con.execute("PRAGMA secure_delete = ON")     # an answer can quote live TV, kept for 24 hours: no change may leave an old copy behind
         try:
             yield con
             con.commit()

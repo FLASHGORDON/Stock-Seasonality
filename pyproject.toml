@@ -23,6 +23,8 @@ stock-seasonality = "seasonality.cli:main"
 
 [dependency-groups]
 dev = ["pytest"]
+# Notes from live TV (seasonality/livenotes): reads the stream, turns speech into text. YouTube changes often: uv lock -P yt-dlp
+live-notes = ["yt-dlp", "faster-whisper>=1.2"]
 # The desktop apps and their packaging: macOS menu bar (macos/build_app.sh), Windows tray (windows/build_app.ps1)
 app = [
     "pyinstaller>=6.10",

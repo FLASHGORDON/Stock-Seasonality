@@ -37,6 +37,23 @@
 .nv-none { margin: 0; padding: 20px 8px; color: var(--muted); font-size: 13.5px; }
 .nv-more { display: block; margin: 10px auto; }
 
+/* Live (live-notes.js): notes on what was said on TV */
+.ln-dot { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--neg); vertical-align: 1px; } .ln-dot.off { background: var(--muted); }
+.ln-off p { margin: 12px 0; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); overflow-wrap: anywhere; }
+.ln-list > ul { margin: 0; padding: 0; list-style: none; }
+.ln-note { padding: 12px 0; border-top: 1px solid var(--line); } .ln-note > small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ln-note h3 { margin: 1px 0 5px; font-size: 14px; font-weight: 650; line-height: 1.35; }
+.ln-note ul { margin: 0; padding-left: 17px; list-style: disc; font-size: 13.5px; line-height: 1.45; } .ln-note ul li { margin-bottom: 4px; }
+.ln-more { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.ln-link { padding: 2px 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12.5px; cursor: pointer; }
+.cites .ln-link { padding: 0; font-size: inherit; }
+.ln-said { margin: 8px 0 0; padding: 8px 12px; border-left: 2px solid var(--line-2); font-size: 13px; line-height: 1.55; color: var(--ink-2); }
+.ln-foot { margin: 6px 0 4px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+#news-live { display: flex; flex-direction: column; min-width: 0; padding: 16px 18px 10px; } #news-split.on > #news-live { display: none; }      /* a stock's page is about the stock */
+#news-live .ln-list { flex: 1 1 0; min-height: 0; margin: 10px -8px 0 0; padding-right: 8px; overflow-y: auto; overscroll-behavior: contain; }
+@media (min-width: 1081px) { #news-split:not(.on) { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); } #news-live { contain: size; } }      /* as tall as What happened, whatever is in it */
+@media (max-width: 1080px) { #news-live { max-height: 560px; } #news-live .ln-list { flex: 0 1 auto; } }
+
 /* The News page. All your stocks: the list. One stock: its summary, then price and brokers, then the list. */
 #news-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; }
 #news-split .card { margin: 0; }

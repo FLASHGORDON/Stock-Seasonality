@@ -131,6 +131,8 @@ or channel link, or an HLS (`.m3u8`) or video (`.mp4`) link you're entitled to w
 `cache/live_custom.json` on this Mac only, and the widget plays them directly. Paid channels such as CNBC, Fox Business
 and CNN don't offer a free stream, so they aren't included.
 
+Under the channels, **Live from Bloomberg** can write notes on what's being said: [how it works](investors-and-news.md#live-from-bloomberg).
+
 ### Simple view
 
 <img src="images/widget-simple.png" alt="Simple view" width="360">

@@ -57,6 +57,9 @@ seasonality/
               pdf.py            PDF reports + summary text
   strategies/ picks.py          stock picks ranking, style backtest, paper buys
               hedge.py          Overnight: leveraged-ETF one-night picks, backtest, T212 ETP mapping
+  livenotes/  capture.py, notes.py  live TV: the stream's sound to text, then a headline and points
+              find.py              what was said that bears on a question, for the news answers
+              store.py, runner.py   cache/live_notes.db, erased after 24 hours; the background loop
   broker/     trading212.py     Trading 212 Practice (demo) API client
               risk.py           order limits checked before every buy
   web/        app.py            Flask API + server (main.py serve)

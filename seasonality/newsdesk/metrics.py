@@ -27,6 +27,7 @@ MAX_TRIES = 3
 RECENT = 50
 TURNS = ("single", "1", "2", "3", "4")      # a question alone, or its place in a conversation (4: and later)
 TOGETHER = 3           # seconds: a news row and a filings row that started this close are one question
+ERASED = "(Erased: this came from live TV, which is kept for 24 hours.)"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS answers (
     id INTEGER PRIMARY KEY, ts REAL NOT NULL, kind TEXT NOT NULL, symbols TEXT NOT NULL, question TEXT NOT NULL,
@@ -50,7 +51,7 @@ CREATE INDEX IF NOT EXISTS facts_by_point ON answer_facts (point_id);
 
 def prompt_version(follow_up: bool = False) -> str:
     """Changes when the wording or limits of the answer prompt do, so before and after can be compared. Follow-ups have a prompt of their own."""
-    parts = [A.SYSTEM, A.BRIEF, A.FILINGS_BRIEF, A.ANSWER, A.SCHEMA, A.MAX_ITEMS, A.MAX_FILINGS, A.DAYS, A.STOCK_DAYS]
+    parts = [A.SYSTEM, A.LIVE, A.BRIEF, A.FILINGS_BRIEF, A.ANSWER, A.SCHEMA, A.MAX_ITEMS, A.MAX_FILINGS, A.DAYS, A.STOCK_DAYS]
     if follow_up:
         parts += [A.REWRITE, A.HISTORY, A.CARRIED]
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:6]
@@ -92,9 +93,23 @@ class Metrics:
                                  "WHERE a.chat = ? AND a.turn < ? ORDER BY a.turn, a.id, p.id", (chat, before)):
                 q = out.setdefault(r["turn"], {"question": r["question"], "symbols": [], "points": []})
                 q["symbols"] = list(dict.fromkeys([*q["symbols"], *filter(None, r["symbols"].split(","))]))
-                if r["text"]:
+                if r["text"] and r["text"] != ERASED:
                     q["points"].append({"text": r["text"], "sources": json.loads(r["sources"])})
         return list(out.values())
+
+    def forget_tv(self, before: float) -> int:
+        """Erase the sentences that rest on what was said on TV before then, with the transcript they quote: it's kept for 24 hours
+        (seasonality/livenotes). How long the answer took and the verdicts on it stay. -> how many sentences"""
+        with self.store.lock, self.store.connect() as con:
+            old = [p["id"] for p in con.execute("SELECT id, sources FROM answer_points WHERE sources LIKE '%\"kind\": \"live\"%' AND text != ?", (ERASED,))
+                   if any(s["kind"] == "live" and s["start"] < before for s in json.loads(p["sources"]))]
+            for i in old:
+                con.execute("UPDATE answer_points SET text = ?, sources = '[]', state = CASE state WHEN 'checked' THEN state ELSE 'failed' END WHERE id = ?", (ERASED, i))
+                con.execute("UPDATE answer_facts SET fact = ?, quote = '' WHERE point_id = ?", (ERASED, i))
+        if old:
+            with self.store.lock, self.store.connect() as con:
+                con.execute("PRAGMA wal_checkpoint(TRUNCATE)")      # the write-ahead log has a copy
+        return len(old)
 
     # ---------------------------------------------------------------- checking
     def check_next(self) -> bool:

@@ -1,7 +1,8 @@
 """Briefs and answers written by the local model from stored items only, every sentence tied to its sources.
 
 The sources are numbered: what the reader kept, the broker digest and Wall Street's numbers, the company's 8-K filings, and
-passages from its SEC filings of the last year (seasonality/filings). A sentence that cites nothing, or has a figure its sources
+passages from its SEC filings of the last year (seasonality/filings). A question also gets what was said on live TV in the last 24 hours
+(seasonality/livenotes), and only that when it asks what Bloomberg said. A sentence that cites nothing, or has a figure its sources
 don't contain, is dropped.
 
 The News page asks twice, once for each of its panes: scope "news" and scope "filings". Without a scope (the widget) a
@@ -41,6 +42,9 @@ inside them. Today is {today}.
 Write short, plain points, most important first, each one sentence. Give exact figures and say when things happened. \
 For every point list the numbers of the sources it comes from. Never add anything from memory, never predict, and never \
 say buy or sell. Say what brokers think as their opinion, not as fact. Do not write source numbers inside the text."""
+LIVE = """
+Sources from Bloomberg TV are live talk turned into text by a computer: names can be misspelled. What someone says there is their claim, not a fact: \
+name the speaker when the text does, else write "someone on Bloomberg said". Never write "Bloomberg reported" or "Bloomberg said"."""
 BRIEF = "Write the brief on {name}: what has happened that a holder should know, then where brokers stand. 2 to 5 points. " \
         "Skip routine items. Set answered to true."
 FILINGS_BRIEF = "Write the brief on {name} from its SEC filings: how the last quarter went, with its figures against a year earlier, then what the company " \
@@ -105,15 +109,27 @@ def _filed(symbols: list[str], question: str, *limits: int) -> list[dict]:
         return []
 
 
+def _on_tv(symbols: list[str], question: str) -> tuple[list[dict], bool]:
+    """What was said on live TV about it, and whether that's all the question asks for."""
+    from seasonality.livenotes import find as LF
+    from seasonality.newsdesk.reader import listed
+    try:
+        return LF.sources(question, symbols, listed()), LF.about_tv(question)
+    except Exception:       # the news still answers
+        log.exception("News desk: live notes unavailable")
+        return [], False
+
+
 def _carried(history: list[dict], symbols: list[str], scope: str, have: list[dict]) -> list[dict]:
     """The sources the earlier answers cited, latest first: a follow-up is usually about what they said. Not after "what about AMD?",
     where a small model would answer with the last company's figures."""
+    from seasonality.livenotes.find import gone
     out, seen, left = [], {s["text"] for s in have}, CARRIED
     for h in reversed(history):
         if h["symbols"] and not set(h["symbols"]) & set(symbols):
             continue
         for s in (s for p in h["points"] for s in p["sources"]):
-            if s["text"] in seen or len(s["text"]) > left or scope != "all" and (s["kind"] == "filing") != (scope == "filings"):
+            if gone(s) or s["text"] in seen or len(s["text"]) > left or scope != "all" and (s["kind"] == "filing") != (scope == "filings"):
                 continue
             seen.add(s["text"])
             left -= len(s["text"])
@@ -121,14 +137,18 @@ def _carried(history: list[dict], symbols: list[str], scope: str, have: list[dic
     return out
 
 
-def sources(store, symbols: list[str], question: str = "", scope: str = "all", history: list[dict] = ()) -> list[dict]:
-    """`history`: the conversation's earlier questions, oldest first (Metrics.chat)."""
+def sources(store, symbols: list[str], question: str = "", scope: str = "all", history: list[dict] = (), tv: bool = False) -> list[dict]:
+    """`history`: the conversation's earlier questions, oldest first (Metrics.chat). `tv`: what was said on live TV may be used."""
     if scope == "filings":
         out = _filed(symbols, question, RT.MOST, RT.BUDGET - CARRIED) if history else _filed(symbols, question)
         return [{"n": n, **s} for n, s in enumerate(out + _carried(history, symbols, scope, out), 1)]
+    said, only = _on_tv(symbols, question) if tv and question else ([], False)
+    if only:
+        return [{"n": n, **s} for n, s in enumerate(said, 1)]
     items = store.kept(symbols or None, STOCK_DAYS if symbols else DAYS, MAX_ITEMS)
     out = [{"kind": "story", "title": i["title"], "publisher": i["publisher"], "url": i["url"], "published": i["published"],
             "text": f"[{', '.join(i['tickers'])}] " + " ".join([i["finding"], *i["facts"]])} for i in items]
+    out = out + said if symbols else said + out         # without a stock the stories are just the latest, and a small model stops at those
     for s in symbols[:2]:
         out += [x for x in _company(s) if scope == "all" or x["kind"] != "filing"]
     if scope == "all" and question:
@@ -148,6 +168,9 @@ def _recite(said: str, srcs: list[dict], context: str) -> list[int]:
             if 2 * len(words & set(re.findall(r"[a-z]{4,}", s["text"].lower()))) >= len(words):
                 return [s["n"]]
     return []
+
+
+_REPORTED = re.compile(r"^(?:According to )?Bloomberg(?: TV)?(?:,| (?:also )?(?:report|stat|said|say|not|mention|indicat|claim|suggest|highlight|discuss|warn|argu|explain|observ|add)\w*)(?: that)? ")
 
 
 def _gist(text: str) -> tuple[set, set]:
@@ -174,7 +197,8 @@ def _so_far(raw: str) -> tuple[bool, list]:
 
 
 def _cited(srcs: list[dict], used: set[int]) -> list[dict]:
-    return [{k: s[k] for k in ("n", "kind", "title", "publisher", "url", "published")} for s in srcs if s["n"] in used]
+    """What the page shows of them. Of live TV, which has no page to link to, also the words."""
+    return [{k: s[k] for k in ("n", "kind", "title", "publisher", "url", "published", *(["text"] if s["kind"] == "live" else []))} for s in srcs if s["n"] in used]
 
 
 def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = None, brief: str = BRIEF, on_point=None,
@@ -183,6 +207,8 @@ def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = 
     on_point(point, its sources) hands over each point of an answer as soon as it's written and has passed the check."""
     if not srcs:
         return {"answered": False, "points": [], "sources": [], "dropped": 0}
+    from seasonality.livenotes.notes import unheard
+    system = SYSTEM.format(today=date.today().isoformat()) + (LIVE if any(s["kind"] == "live" for s in srcs) else "")
     text = "\n".join(f"{s['n']}. ({(s['published'] or '')[:10]}, {s['publisher']}) {s['text']}" for s in srcs)
     task = ANSWER.format(name=name, question=question) if question else brief.format(name=name)
     told = [_gist(p["text"]) for h in history for p in h["points"]]
@@ -199,13 +225,17 @@ def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = 
         proof = " ".join(f"{by_n[n]['text']} {by_n[n]['published']}" for n in cited) + f" {context}"
         if said and cited and unsupported(said, proof) and (right := _recite(said, srcs, context)):
             cited, proof = right, f"{by_n[right[0]]['text']} {by_n[right[0]]['published']} {context}"
-        if said and cited and not unsupported(said, proof):
+        live = [n for n in cited if by_n[n]["kind"] == "live"]
+        if live and len(live) == len(cited):        # a guest's opinion isn't the channel's reporting, and the model won't be told
+            said = _REPORTED.sub("Someone on Bloomberg said ", said)
+        invented = unheard(said, f"{proof} {name} Bloomberg") if live and len(live) == len(cited) else []
+        if said and cited and not unsupported(said, proof) and not invented:
             if all(said != x["text"] for x in points) and not any(_again(_gist(said), t) for t in told):      # small models repeat themselves
                 points.append({"text": said, "sources": cited})
                 return points[-1]
         elif said:
             dropped += 1
-            log.info("News desk: dropped an unsupported sentence: %s", said)
+            log.info("News desk: dropped an unsupported sentence: %s", "(from live TV)" if live else said)     # the log outlives the 24 hours
         return None
 
     def on_text(raw: str) -> None:
@@ -218,7 +248,7 @@ def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = 
         if not has or len(done) == seen:
             on_point(None, [])          # still writing: the place to stop it
 
-    out = llm.ask(SYSTEM.format(today=date.today().isoformat()), f"Sources:\n{text}\n\n{task}", SCHEMA, 600, urgent=True, stats=stats,
+    out = llm.ask(system, f"Sources:\n{text}\n\n{task}", SCHEMA, 600, urgent=True, stats=stats,
                   **({"on_text": on_text} if on_point else {}))
     for p in (out.get("points") or [])[seen:]:
         if (ok := check(p)) and on_point and out.get("answered"):
@@ -235,18 +265,18 @@ def trial(model: str) -> bool:
     return bool(out.get("answered")) and any("Example Labs" in str(p.get("text")) and 1 in (p.get("sources") or []) for p in out.get("points") or [])
 
 
-def _timed_sources(store, symbols: list[str], question: str, scope: str, stats: dict | None, *history) -> list[dict]:
+def _timed_sources(store, symbols: list[str], question: str, scope: str, stats: dict | None, *more) -> list[dict]:
     began = time.monotonic()
-    srcs = sources(store, symbols, question, scope, *history)
+    srcs = sources(store, symbols, question, scope, *more)
     if stats is not None:
         stats.update(sources=srcs, sources_s=time.monotonic() - began)
     return srcs
 
 
 def answer(store, symbols: list[str], name: str, question: str, stats: dict | None = None, scope: str = "all", on_point=None,
-           history: list[dict] = ()) -> dict:
+           history: list[dict] = (), tv: bool = False) -> dict:
     history = list(history)[-HISTORY:]
-    return write(_timed_sources(store, symbols, question, scope, stats, history), name, question, stats, on_point=on_point, history=history)
+    return write(_timed_sources(store, symbols, question, scope, stats, history, tv), name, question, stats, on_point=on_point, history=history)
 
 
 def brief(store, symbol: str, name: str, stats: dict | None = None, scope: str = "all") -> dict:

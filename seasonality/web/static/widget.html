@@ -435,6 +435,7 @@
       <div class="player" id="live-player"><div class="off">Loading channels…</div></div>
       <div class="live-now" id="live-now"></div>
       <div class="chans" id="live-chans"></div>
+      <section id="live-notes" aria-label="Live from Bloomberg"></section>
       <details id="live-add"><summary>+ Add your own stream</summary>
         <form class="search" id="live-form" autocomplete="off">
           <input name="sname" placeholder="Name" aria-label="Stream name" maxlength="40">
@@ -509,6 +510,7 @@ const newsHost = {
 </script>
 <script src="/static/news-view.js"></script>
 <script src="/static/news-page.js"></script>
+<script src="/static/live-notes.js"></script>
 <script>
 "use strict";
 const stamp = {};
@@ -945,8 +947,11 @@ document.addEventListener("keydown", (e) => {
 const live = { data: null, cur: store.get("widgetLive", "markets"), playing: null, timer: null };
 const canHls = () => !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
 const watchUrl = (c) => (c.video_id ? `https://www.youtube.com/watch?v=${encodeURIComponent(c.video_id)}` : c.page || c.url);
+const loadLiveNotes = liveNotes($("#live-notes"), () => tab === "live" && !simpleMode && !document.hidden);
+$("#live-notes").addEventListener("click", (e) => { const b = e.target.closest("[data-newsym]"); if (b) { showTab("news"); openStock(b.dataset.newsym); } });
 async function loadLive() {
   clearTimeout(live.timer);
+  loadLiveNotes();
   try {
     live.data = await api("/api/live");
     renderChans();
