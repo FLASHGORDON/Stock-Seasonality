@@ -46,7 +46,8 @@ Every sentence links to its source.
 
 **Asking a question** (dashboard) finds the stock it's about, looks in its SEC filings and its news separately, and opens the answer above
 **What happened**, on the stock's page. It arrives a sentence at a time, each one once its figures have been checked against its sources. **From
-the filings** and **From the news** appear only if they have an answer; if neither does, it says so. × closes the answer and keeps the stock. For a question about
+the filings** and **From the news** appear only if they have an answer; if neither does, it says so. × closes the answer and keeps the stock. A long answer also opens the
+broker details on the left, so both columns end together; open or close them yourself and they stay that way until the next question. For a question about
 several stocks, click a name to change which one is shown. The widget gives one answer from both.
 
 **The page** (dashboard) has **What happened**: broker ratings and news for all your stocks in one list, newest first. Each story is the

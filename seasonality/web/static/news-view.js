@@ -188,7 +188,7 @@ const nvLast = () => nv.season?.recent?.values.at(-1);
 /** A stock's page, or null for the latest on all of yours. */
 function newsStock(sym, name = "") {
   const same = nv.sym === sym;
-  if (!same) Object.assign(nv, { sym, name, season: null, brokers: null });
+  if (!same) Object.assign(nv, { sym, name, season: null, brokers: null, opened: false, byHand: false });
   nvFeed.show(sym);
   $("#news-top").hidden = !sym;
   if (!sym || same) return;
@@ -200,11 +200,34 @@ function newsStock(sym, name = "") {
     <section class="card" id="nv-brokers"><p class="desk-status"><span class="spinner inline"></span>What brokers are saying…</p></section>`;
   nvTop();
   new ResizeObserver(() => { if (here()) nvChart(); }).observe($("#nv-chart"));
+  const sizes = new ResizeObserver(() => { if (here()) nvAlign(); else sizes.disconnect(); });
+  [$("#news-answer"), ...$("#news-side").children].forEach((el) => sizes.observe(el));
   api(`/api/season?symbol=${q}`).then((s) => { if (here()) { nv.season = s; nvFeed.setPrices(s.recent); stockDraw(); } }, (e) => { if (here()) $("#nv-chart > p").textContent = `No prices: ${e.message}`; });
   const none = (text) => `<details class="nv-brokers"><summary>What brokers are saying</summary><p class="small">${esc(text)}</p></details>`;
-  api(`/api/brokers/${q}`).then((b) => { if (!here()) return; nv.brokers = b; $("#nv-brokers").innerHTML = b.status === "ok" ? `<details class="nv-brokers"><summary>Buy and sell counts, earnings estimates and surprises</summary>${brokersHtml(b)}</details>` : none(b.note || "No analyst coverage."); stockDraw(); },
+  api(`/api/brokers/${q}`).then((b) => { if (!here()) return; nv.brokers = b; $("#nv-brokers").innerHTML = b.status === "ok" ? `<details class="nv-brokers"><summary>Buy and sell counts, earnings estimates and surprises</summary><div class="unfold in"><div>${brokersHtml(b)}</div></div></details>` : none(b.note || "No analyst coverage."); stockDraw(); },
     (e) => { if (here()) $("#nv-brokers").innerHTML = none(e.message); });
 }
+/** Both columns end on the same line. While an answer makes the right one longer, the broker details open to fill the left one, then the
+ *  brokers' targets show more rows. (The last card, and What happened, stretch over what's left: see the CSS.) */
+const NV_LADDER = 400;
+function nvAlign() {
+  const [chart, worth, brokers] = $("#news-side").children, d = $("details", brokers || document.body), ladder = $("#nv-ladder"), answer = $("#news-answer");
+  if (!brokers || !d) return;
+  const side = $("#news-split").classList.contains("on") && matchMedia("(min-width: 1081px)").matches, asked = side && answer.classList.contains("in");
+  const more = $(".unfold > div", d), pad = 26, gaps = worth.hidden ? 12 : 24;
+  const targets = worth.hidden ? 0 : worth.offsetHeight - ladder.offsetHeight + Math.min(NV_LADDER, ladder.scrollHeight);
+  const left = chart.offsetHeight + targets + gaps + pad + $("summary", d).offsetHeight, right = answer.offsetHeight + parseFloat(getComputedStyle($("#news-feed")).minHeight);
+  if (more && !nv.byHand && nv.opened !== asked && (!asked || right - left > 24)) nvBrokersOpen(d, nv.opened = asked);
+  const open = d.open && more?.parentElement.classList.contains("in") ? more.scrollHeight : 0;
+  ladder.style.maxHeight = `${NV_LADDER + (asked && (nv.opened || nv.byHand || !more) ? Math.max(0, right - left - open) : 0)}px`;
+}
+function nvBrokersOpen(d, open) {
+  const fold = $(".unfold", d);
+  if (open && !d.open) { fold.classList.remove("in"); d.open = true; fold.offsetHeight; }
+  fold.classList.toggle("in", open);
+  if (!open) setTimeout(() => { if (!fold.classList.contains("in")) { d.open = false; fold.classList.add("in"); } }, 620);      // folded; ready for a click to open it
+}
+$("#news-side").addEventListener("click", (e) => { if (e.target.closest("details.nv-brokers > summary")) nv.byHand = true; });      // yours to decide, until the next question
 function stockDraw() { nvTop(); nvChart(); nvLadder(); }
 function nvTop() {
   const last = nvLast(), b = nv.brokers?.status === "ok" ? nv.brokers : null, c = b?.consensus || [], mean = b?.targets?.mean, month = nvFeed.sym === nv.sym ? nvFeed.ratings().filter((r) => Date.now() - Date.parse(r.published) < 30 * 864e5) : [];

@@ -47,7 +47,8 @@
 .nv-fact b { display: block; font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .nv-fact span { font-size: 12.5px; color: var(--muted); }
 .nv-do { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-#news-side { display: grid; gap: 12px; align-content: start; min-width: 0; }
+#news-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+#news-side > .card { flex: none; } #news-side > #nv-brokers { flex: 1 0 auto; }      /* down to where What happened ends */
 #news-main { display: flex; flex-direction: column; min-width: 0; }
 #news-feed { flex: 1 0 auto; min-height: 520px; padding: 16px 18px 10px; }
 #news-split:not(.on) > #news-side { display: none; }
