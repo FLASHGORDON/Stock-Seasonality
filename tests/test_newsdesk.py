@@ -11,7 +11,7 @@ from seasonality.newsdesk import answer as A
 from seasonality.newsdesk import digest as D
 from seasonality.newsdesk import llm, runner
 from seasonality.newsdesk import reader as R
-from seasonality.newsdesk.check import effect, unsupported
+from seasonality.newsdesk.check import borrowed, effect, misplaced, unsupported
 from seasonality.newsdesk.store import Store
 
 KNOWN = {"NVDA": "NVIDIA Corp", "AMD": "ADVANCED MICRO DEVICES INC", "AAPL": "Apple Inc.", "DAL": "DELTA AIR LINES, INC."}
@@ -75,6 +75,43 @@ def test_numbers_must_be_in_the_source():
     assert not unsupported("Revenue was $35.1 billion, up 12%", "revenue of $35,082 million rose 12.04%")
     assert unsupported("bought for $1.6 billion", TEXT) == [1.6]
     assert unsupported("up 13%", "rose 12.04%") == [13]
+
+
+SINCE = ("Big funds bought internet stocks such as Nebius and Alphabet. All five are lower since. From their Sept. 30 prices, Nebius has "
+         "fallen 61%, Alibaba 24%, Alphabet 17% and MercadoLibre 14%. So were the funds early, or wrong?")
+KNOWN_ITEM = "Alphabet shares fell 1.6% after a hacker stole code from Gemini AI models."
+
+
+def test_a_price_move_must_belong_to_the_event():
+    assert misplaced("Alphabet shares fell 17% after a hacker stole code from Gemini AI models.", SINCE)       # no hack in the article
+    both = SINCE + " Last week a hacker stole code from two of its Gemini models."
+    assert misplaced("Alphabet shares fell 17% after a hacker stole code from Gemini AI models.", both)        # the hack is there, but 17% is since September
+    assert not misplaced("Alphabet is down 17% since September 30, as funds bought internet stocks.", both)
+    hack = "Alphabet said a hacker had stolen code from two Gemini models. Its stock fell 1.6% on Tuesday."
+    assert not misplaced(KNOWN_ITEM, hack)
+    assert not misplaced("Revenue rose 12% as cloud demand grew.", "Revenue rose 12% from the year before, on demand for cloud services.")
+    assert not misplaced("Nvidia agreed to buy Example Labs for $1.5 billion in cash.", TEXT)
+
+
+def test_a_summary_copied_from_a_known_item_is_noticed():
+    assert borrowed("Alphabet shares fell 17% after a hacker stole code from Gemini AI models.", SINCE, [KNOWN_ITEM])
+    assert not borrowed("Funds bought Nebius, Alibaba and Alphabet.", SINCE, [KNOWN_ITEM])
+    same = "An attacker copied code from two Gemini models, Alphabet said. The shares fell after the news of the hacker."
+    assert not borrowed("Alphabet shares fell after a hacker stole code from Gemini AI models.", same, [KNOWN_ITEM])       # the same event in other words
+    assert not borrowed(GOOD["finding"], TEXT, ["Nvidia agreed to buy Example Labs for $1.5 billion."])
+
+
+@pytest.mark.parametrize("second, state", [("Nebius has fallen 61% since September 30, and Alphabet 17%.", "kept"),
+                                           ("Alphabet shares fell 17% after a hacker stole code from Gemini AI models.", "skipped")])
+def test_a_copied_summary_is_read_again_without_the_list(model, monkeypatch, second, state):
+    monkeypatch.setattr(R.AR, "full", lambda url, words: {"status": "ok", "text": SINCE})
+    copied = {**GOOD, "kind": "investor", "tickers": ["GOOGL"], "facts": [], "why": "", "finding": "Alphabet shares fell 17% after a hacker stole code from Gemini AI models."}
+    sent = model(copied, {**copied, "finding": second})
+    recent = [{"id": "r1", "published": "2026-12-23T09:00:00Z", "finding": KNOWN_ITEM, "tickers": ["GOOGL"]}]
+    v = R.read(story(feeds=["GOOGL"]), recent, {"GOOGL": "Alphabet Inc."})
+    assert v["state"] == state and len(sent) == 2
+    assert "Already known items" in sent[0] and "Already known items" not in sent[1]
+    assert v["finding"] == (second if state == "kept" else None) and v["same_as"] is None
 
 
 def test_companies_must_be_named_in_the_article():

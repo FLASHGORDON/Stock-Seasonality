@@ -198,3 +198,16 @@ def test_ticker_items_put_picks_first_and_use_live_quotes():
     assert [i["etf"] for i in items] == ["CCC", "AAA"]
     assert items[0]["pick"] and items[0]["etf_price"] == 11.0 and items[0]["price"] == 100.0
     assert items[1]["etf_price"] == 10.0 and items[1]["price"] is None   # falls back to the plan's price
+
+
+def test_futures_missing_from_yahoos_week_are_taken_from_its_month(monkeypatch):
+    asked = []
+
+    def fetch(tickers, period, min_rows):
+        asked.append((tuple(tickers), period))
+        have = [t for t in tickers if period == "1mo" or not t.endswith("=F")]
+        return {"close": pd.DataFrame({t: [100.0, 102.0] for t in have}, index=pd.to_datetime(["2026-12-30", "2026-12-31"]))}
+    monkeypatch.setattr(H, "fetch_ohlcv", fetch)
+    q = H.live_quotes(["NVDA", "GC=F"])
+    assert asked == [(("NVDA", "GC=F"), "5d"), (("GC=F",), "1mo")]
+    assert round(q["GC=F"]["change_pct"], 6) == 2 and q["NVDA"]["price"] == 102

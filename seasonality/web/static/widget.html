@@ -218,7 +218,7 @@
     .ranges button.active { background: rgba(255, 255, 255, 0.14); color: var(--ink); }
     .chart-read { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .chart-plot { position: relative; height: 96px; cursor: crosshair; }
-    .chart-plot svg { display: block; width: 100%; height: 100%; }
+    .chart-plot svg * { pointer-events: none; } .chart-plot svg { display: block; width: 100%; height: 100%; }
     .chart-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; transform: translate(-50%, -50%);
       pointer-events: none; box-shadow: 0 0 0 2px rgba(22, 22, 24, 0.9); }
     .chart-empty { height: 96px; display: grid; place-items: center; color: var(--muted); font-size: 11px; }
@@ -509,6 +509,7 @@ const newsHost = {
   analyze: (t) => openUrl(`${location.origin}/#${encodeURIComponent(t)}`),
 };
 </script>
+<script src="/static/live-prices.js"></script>
 <script src="/static/news-view.js"></script>
 <script src="/static/news-page.js"></script>
 <script src="/static/live-notes.js"></script>
@@ -1342,6 +1343,7 @@ function select(which, key) {
   store.set("widgetSel", JSON.stringify(sel));
   markSelected(which);
   renderDetail();
+  livePrices.soon();
   $("#detail").scrollTop = 0;
 }
 Object.entries(LIST).forEach(([which, id]) => {
@@ -1389,9 +1391,33 @@ async function renderDetail() {
   if (now && stockOf(tab, sel[tab], now) === sym) box.innerHTML = detailHtml(tab, sym, now, details.get(sym)?.data);
 }
 
-// ------------------------------------------------ price chart (detail panel): 3D / 1W / 1M / 3M / 6M
-const RANGES = [["3d", "3D", "3 days"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"], ["3m", "3M", "3 months"], ["6m", "6M", "6 months"]];
-const CHART_TTL = { "3d": 120_000, "1w": 120_000, "1m": 300_000, "3m": 600_000, "6m": 600_000 };
+// ------------------------------------------------ price chart (detail panel): 1D / 3D / 1W / 1M / 3M / 6M, live while the market trades
+/** A price, and a change since the last close, that move with the live prices wherever they are on the page. */
+function livePx(sym, price, cur) {
+  const t = livePrices.of(sym, price);
+  return `<span class="num" data-px="${esc(sym)}" data-was="${isNum(price) ? price : ""}" data-cur="${esc(cur ?? "USD")}">${money(t ? t.price : price, cur)}</span>`;
+}
+function livePc(sym, price, chg) {
+  const t = livePrices.of(sym, price), base = isNum(price) && isNum(chg) ? price / (1 + chg / 100) : null, now = t && base ? (t.price / base - 1) * 100 : chg;
+  return `<span class="num ${sgn(now)}" data-pc="${esc(sym)}" data-base="${base ?? ""}">${pct(now)}</span>`;
+}
+const onScreen = (el) => el.offsetParent !== null;
+livePrices.watch(() => (simpleMode ? [] : [...$$("#chart").map((c) => [c, c.dataset.sym]), ...$$("[data-px]").map((s) => [s, s.dataset.px])].filter(([el]) => onScreen(el)).map(([, s]) => s)), (news) => {
+  for (const el of $$("[data-px]")) {
+    const t = news.has(el.dataset.px) && livePrices.of(el.dataset.px, parseFloat(el.dataset.was));
+    if (t) el.textContent = money(t.price, el.dataset.cur);
+  }
+  for (const el of $$("[data-pc]")) {
+    const base = parseFloat(el.dataset.base), t = news.has(el.dataset.pc) && base && livePrices.of(el.dataset.pc, base);
+    if (!t) continue;
+    const now = (t.price / base - 1) * 100;
+    el.textContent = pct(now);
+    el.classList.toggle("pos", now > 0); el.classList.toggle("neg", now < 0);
+  }
+  if (news.has($("#chart")?.dataset.sym)) paintChart();
+});
+const RANGES = [["1d", "1D", "the day"], ["3d", "3D", "3 days"], ["1w", "1W", "1 week"], ["1m", "1M", "1 month"], ["3m", "3M", "3 months"], ["6m", "6M", "6 months"]];
+const CHART_TTL = { "1d": 30_000, "3d": 120_000, "1w": 120_000, "1m": 300_000, "3m": 600_000, "6m": 600_000 };
 let chartRange = RANGES.some(([k]) => k === store.get("widgetRange", "1m")) ? store.get("widgetRange", "1m") : "1m";
 const charts = new Map();      // "SYM|range" -> { at, data } or { at, error }
 const chartsBusy = new Set();
@@ -1416,82 +1442,126 @@ async function loadChart(sym, rng) {
   catch (e) { charts.set(key, { at: Date.now() - CHART_TTL[rng] + 30_000, error: e.message }); }   // retry in 30 s
   chartsBusy.delete(key);
   const box = $("#chart");
-  if (box && box.dataset.sym === sym && rng === chartRange) box.outerHTML = chartBlock(sym);
+  if (!box || box.dataset.sym !== sym || rng !== chartRange) return;
+  if (!$("#chart-plot") || !chartNow(sym)) box.outerHTML = chartBlock(sym); else paintChart();
+}
+// The bars under the live price, as often as they change
+setInterval(() => { const box = $("#chart"); if (box && !document.hidden && onScreen(box) && Date.now() - (charts.get(`${box.dataset.sym}|${chartRange}`)?.at || 0) > CHART_TTL[chartRange]) loadChart(box.dataset.sym, chartRange); }, 10_000);
+
+/** What the chart draws: its bars, ending at the newest price there is. {points, base, live, start and end for 1D}, or null. */
+function chartNow(sym) {
+  const d = charts.get(`${sym}|${chartRange}`)?.data;
+  if (!(d?.points?.length > (d?.range === "1d" ? 0 : 1))) return null;
+  if (d.range === "1d") {
+    const day = livePrices.day(d);
+    return { ...d, points: day.points.map(([t, v]) => [new Date(t).toISOString(), v]), times: day.points.map(([t]) => t), start: day.start, end: day.end, base: day.base, live: day.trading };
+  }
+  const [last, v] = d.points.at(-1), t = livePrices.of(sym, v);
+  if (!t || t.at <= Date.parse(last)) return { ...d, base: d.points[0][1] };
+  const zone = d.intraday ? last.slice(19).match(/([+-])(\d\d):(\d\d)$/) : null, shift = zone ? (zone[1] === "-" ? -1 : 1) * (zone[2] * 60 + +zone[3]) * 60e3 : 0;
+  const today = d.intraday ? new Date(t.at + shift).toISOString().slice(0, 10) : tradingDay(t.at, sym), same = today === last.slice(0, 10);
+  const now = [same ? last : d.intraday ? new Date(t.at + shift).toISOString().slice(0, 19) + (zone?.[0] || "Z") : today, t.price];
+  return { ...d, points: [...(same ? d.points.slice(0, -1) : d.points), now], base: d.points[0][1], live: true };
 }
 
 function chartBlock(sym) {
   const key = `${sym}|${chartRange}`, hit = charts.get(key);
   if (!hit || Date.now() - hit.at > CHART_TTL[chartRange]) loadChart(sym, chartRange);
-  const pts = hit?.data?.points || [];
+  const data = chartNow(sym);
   const buttons = RANGES.map(([k, label, title]) => `<button type="button" data-range="${k}" class="${k === chartRange ? "active" : ""}"
       title="${title}" aria-pressed="${k === chartRange}">${label}</button>`).join("");
-  const body = pts.length > 1 ? chartSvg(hit.data)
+  chartAt = null;
+  const body = data ? chartSvg(data)
     : `<div class="chart-empty">${hit?.error ? `Chart unavailable (${esc(hit.error)})` : hit?.data ? "No prices for this range" : "Loading chart…"}</div>`;
   return `<div class="chart" id="chart" data-sym="${esc(sym)}"><div class="chart-top"><div class="ranges" role="group" aria-label="Chart range">${buttons}</div>
-    <span class="chart-read" id="chart-read">${pts.length > 1 ? chartReadout(hit.data, pts.length - 1) : ""}</span></div>${body}</div>`;
+    <span class="chart-read" id="chart-read">${data ? chartReadout(data, data.points.length - 1) : ""}</span></div>${body}</div>`;
 }
 
 function chartGeom(data) {
   const c = data.points.map((p) => p[1]);
-  const lo = Math.min(...c), hi = Math.max(...c), span = hi - lo || 1;
-  const x = (i) => (i / (c.length - 1)) * VW;
-  const y = (v) => VH - PAD - ((v - lo) / span) * (VH - 2 * PAD);
+  const day = data.range === "1d", lo = Math.min(...c), hi = Math.max(...c), low = day ? Math.min(lo, data.base) : lo, span = (day ? Math.max(hi, data.base) : hi) - low || 1;
+  const x = (i) => (day ? (data.times[i] - data.start) / (data.end - data.start || 1) : i / (c.length - 1)) * (VW - 4);      // 1D runs from the open to the close; room at the end for the dot
+  const y = (v) => VH - PAD - ((v - low) / span) * (VH - 2 * PAD);
   return { c, lo, hi, x, y };
 }
 
 function chartReadout(data, i) {
-  const c = data.points.map((p) => p[1]), ch = (c[i] / c[0] - 1) * 100;
-  return `<b>${money(c[i], data.currency)}</b> <span class="${sgn(ch)}">${pct(ch, 2)}</span> · ${esc(chartTime(data.points[i][0], data.intraday, spansYears(data), data.symbol?.endsWith(".L")))}`;
+  const c = data.points.map((p) => p[1]), ch = (c[i] / data.base - 1) * 100, last = i === c.length - 1;
+  const when = data.live && last ? "live" : data.range === "1d" ? dayClock(data, i, { timeZoneName: "short" }) : null;
+  return `<b>${money(c[i], data.currency)}</b> <span class="${sgn(ch)}">${pct(ch, 2)}</span> · ${esc(when || chartTime(data.points[i][0], data.intraday, spansYears(data), data.symbol?.endsWith(".L")))}`;
 }
 
+const dayClock = (data, i, more = {}) => new Date(i == null ? data.end : data.times[i]).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: data.timezone || undefined, ...more });
+let chartAt = null;      // the point under the pointer
+/** The same chart with newer prices: the buttons, the dot's pulse and the pointer's place stay as they are. */
+function paintChart() {
+  const box = $("#chart"), data = box && chartNow(box.dataset.sym), plot = $("#chart-plot");
+  if (!data || !plot) return;
+  const fresh = document.createElement("div");
+  fresh.innerHTML = chartSvg(data);
+  $("svg", plot).innerHTML = $("svg", fresh).innerHTML;
+  $("svg", plot).setAttribute("aria-label", $("svg", fresh).getAttribute("aria-label"));
+  $(".chart-axis", box).innerHTML = $(".chart-axis", fresh).innerHTML;
+  const pulse = $(".pulse", plot), next = $(".pulse", fresh);
+  pulse.style.cssText = next.style.cssText; pulse.hidden = next.hidden;
+  if (chartAt === null) $("#chart-read").innerHTML = chartReadout(data, data.points.length - 1);
+  else chartPoint(data, chartAt);
+}
 function chartSvg(data) {
   const { c, lo, hi, x, y } = chartGeom(data);
-  const up = c.at(-1) >= c[0], color = up ? "var(--pos)" : "var(--neg)";
+  const n = c.length - 1, day = data.range === "1d", up = c.at(-1) >= data.base, color = up ? "var(--pos)" : "var(--neg)";
   const line = c.map((v, i) => `${x(i).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
   // Faint lines where a new trading day starts (3D / 1W / 1M): bars are evenly spaced, so nights and weekends take no room.
-  const days = data.intraday ? data.points.map((p, i) => [i, p[0].slice(0, 10)])
+  const days = data.intraday && !day ? data.points.map((p, i) => [i, p[0].slice(0, 10)])
     .filter(([i, d], k, a) => k > 0 && d !== a[k - 1][1]).map(([i]) => i) : [];
   const sep = days.length <= 8 ? days.map((i) => `<line x1="${x(i).toFixed(2)}" x2="${x(i).toFixed(2)}" y1="0" y2="${VH}"
       stroke="rgba(255,255,255,0.07)" vector-effect="non-scaling-stroke"/>`).join("") : "";
   const first = data.points[0][0], last = data.points.at(-1)[0];
+  const [from, to] = day ? [`${new Date(data.start).toLocaleDateString([], { month: "short", day: "numeric", timeZone: data.timezone || undefined })}, ${dayClock({ ...data, times: [data.start] }, 0)}`, dayClock(data, null)] : [];
   const fmt = data.intraday ? (t) => ET_DAY.format(new Date(t)) : (t) => chartTime(t, false, spansYears(data));
   return `<div class="chart-plot" id="chart-plot"><svg viewBox="0 0 ${VW} ${VH}" preserveAspectRatio="none" role="img"
-      aria-label="Price over ${esc(RANGES.find(([k]) => k === data.range)[2])}: ${pct((c.at(-1) / c[0] - 1) * 100)}">
+      aria-label="Price over ${esc(RANGES.find(([k]) => k === data.range)[2])}: ${pct((c.at(-1) / data.base - 1) * 100)}">
       <defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0" stop-color="${color}" stop-opacity="0.28"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
       ${sep}
-      <line x1="0" x2="${VW}" y1="${y(c[0]).toFixed(2)}" y2="${y(c[0]).toFixed(2)}" stroke="rgba(255,255,255,0.22)"
+      <line x1="0" x2="${VW}" y1="${y(data.base).toFixed(2)}" y2="${y(data.base).toFixed(2)}" stroke="rgba(255,255,255,0.22)"
         stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
-      <polygon points="0,${VH} ${line} ${VW},${VH}" fill="url(#chart-fill)"/>
+      <polygon points="${x(0).toFixed(2)},${VH} ${line} ${x(n).toFixed(2)},${VH}" fill="url(#chart-fill)"/>
       <polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.6" vector-effect="non-scaling-stroke"
         stroke-linejoin="round" stroke-linecap="round"/>
       <line id="chart-cursor" x1="0" x2="0" y1="0" y2="${VH}" stroke="rgba(255,255,255,0.35)" vector-effect="non-scaling-stroke" visibility="hidden"/>
-    </svg><div class="chart-dot" id="chart-dot" hidden style="background:${color}"></div></div>
-    <div class="chart-axis"><span>${esc(fmt(first))}</span><span>L ${money(lo, data.currency)} · H ${money(hi, data.currency)}</span><span>${esc(fmt(last))}</span></div>`;
+    </svg><div class="chart-dot" id="chart-dot" hidden style="background:${color}"></div>
+      <i class="pulse" style="left:${(x(n) / VW) * 100}%;top:${(y(c[n]) / VH) * 100}%;color:${color}"${data.live ? "" : " hidden"}></i></div>
+    <div class="chart-axis"><span>${esc(from || fmt(first))}</span><span>L ${money(lo, data.currency)} · H ${money(hi, data.currency)}</span><span>${esc(to || fmt(last))}</span></div>`;
 }
 
 // Hover: the readout above the chart follows the pointer (price, change since the start of the range, time).
 function chartHover(e) {
   const plot = e.target.closest("#chart-plot"), box = $("#chart");
-  const hit = box && charts.get(`${box.dataset.sym}|${chartRange}`);
-  if (!plot || !hit?.data) return;
-  const n = hit.data.points.length, r = plot.getBoundingClientRect();
-  const i = Math.round(Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1) * (n - 1));
-  const { c, x, y } = chartGeom(hit.data);
+  const data = plot && box && chartNow(box.dataset.sym);
+  if (!data) return;
+  const { x } = chartGeom(data), r = plot.getBoundingClientRect(), at = ((e.clientX - r.left) / r.width) * VW;
+  chartAt = data.points.reduce((best, _, i) => (Math.abs(x(i) - at) < Math.abs(x(best) - at) ? i : best), 0);
+  chartPoint(data, chartAt);
+}
+function chartPoint(data, i) {
+  const { c, x, y } = chartGeom(data);
+  i = Math.min(i, c.length - 1);
   const cur = $("#chart-cursor"), dot = $("#chart-dot");
   cur.setAttribute("x1", x(i)); cur.setAttribute("x2", x(i)); cur.setAttribute("visibility", "visible");
   dot.hidden = false;
   dot.style.left = `${(x(i) / VW) * 100}%`;
   dot.style.top = `${(y(c[i]) / VH) * 100}%`;
-  $("#chart-read").innerHTML = chartReadout(hit.data, i);
+  $("#chart-read").innerHTML = chartReadout(data, i);
 }
 function chartLeave(e) {
   if (!e.target.closest?.("#chart-plot")) return;
-  const box = $("#chart"), hit = box && charts.get(`${box.dataset.sym}|${chartRange}`);
-  if (!hit?.data) return;
+  chartAt = null;
+  const box = $("#chart"), data = box && chartNow(box.dataset.sym);
+  if (!data) return;
   $("#chart-cursor")?.setAttribute("visibility", "hidden");
   if ($("#chart-dot")) $("#chart-dot").hidden = true;
-  $("#chart-read").innerHTML = chartReadout(hit.data, hit.data.points.length - 1);
+  $("#chart-read").innerHTML = chartReadout(data, data.points.length - 1);
 }
 $("#detail").addEventListener("mousemove", chartHover);
 $("#detail").addEventListener("mouseout", (e) => { if (!e.relatedTarget?.closest?.("#chart-plot")) chartLeave(e); });
@@ -1633,7 +1703,7 @@ function detailHtml(which, sym, row, d) {
   const chg = which === "activity" ? row.change_pct : which === "hedge" ? row.change : null;
   const name = info.name || row.name || "";
   let h = `<div class="d-head"><span class="sym">${esc(sym)}</span><span class="nm" title="${esc(info.summary || name)}">${esc(name)}</span>
-      <span class="num">${money(price, row.currency || info.currency)}</span>${isNum(chg) ? `<span class="num ${sgn(chg)}">${pct(chg)}</span>` : ""}</div>`;
+      ${livePx(sym, price, row.currency || info.currency)}${isNum(chg) ? livePc(sym, price, chg) : ""}</div>`;
   const sector = [info.sector, info.industry].filter(Boolean).join(" · ");
   if (sector) h += `<div class="d-sub">${esc(sector)}</div>`;
 
@@ -1698,6 +1768,7 @@ $("#detail").addEventListener("click", (e) => {
     chartRange = rb.dataset.range;
     store.set("widgetRange", chartRange);
     $("#chart").outerHTML = chartBlock($("#chart").dataset.sym);
+    livePrices.soon();
     return;
   }
   const m = e.target.closest("[data-mine], [data-unmine]");
@@ -1755,7 +1826,7 @@ function renderAct() {
   $("#act").innerHTML = hot.map((s) => `<div class="row act" data-sym="${esc(s.symbol)}" tabindex="0" role="option" title="${esc(`${s.name} · ${s.sources.join(", ")}`)}">
         <span class="dir ${s.direction === "up" ? "pos" : "neg"}" aria-label="${s.direction}">${s.direction === "up" ? "▲" : "▼"}</span>
         <span class="t">${esc(s.symbol)}<small>${s.hedge ? esc(s.hedge.etf) : esc(s.name)}</small></span>
-        <span class="num">${money(s.price)}</span><span class="num ${sgn(s.change_pct)}">${pct(s.change_pct)}</span>
+        ${livePx(s.symbol, s.price)}${livePc(s.symbol, s.price, s.change_pct)}
         <span class="num rv ${s.rvol >= 2.5 ? "hi" : ""}">${s.rvol.toFixed(1)}×</span>${extLine(s.ext)}</div>`).join("")
       || (actFilter === "t212" && !actStocks.some((s) => s.t212 != null) ? "Add your Trading 212 keys in ⚙ Settings to see what's tradable." : "Nothing here right now.");
   setRows("activity", hot, (s) => s.symbol);
@@ -1791,7 +1862,7 @@ async function hedgeLoop() {
       const tag = t.pick ? `<span title="Tonight's pick"><i class="mark pick"></i></span>` : t.hot ? `<span title="Passes every check"><i class="mark hot"></i></span>` : "<span></span>";
       return `<div class="row ${fl}" data-sym="${esc(t.etf)}" tabindex="0" role="option" title="${esc(`${t.leverage}x ${t.name} · heat ${isNum(t.heat) ? t.heat.toFixed(0) : "–"}`)}">${tag}
         <span class="t">${esc(t.underlying)}<small>${esc(t.etf)} <span class="${sgn(t.etf_change)}">${pct(t.etf_change)}</span></small></span>
-        <span class="num">${money(t.price)}</span><span class="num ${sgn(t.change)}">${pct(t.change)}</span></div>`;
+        ${livePx(t.underlying, t.price)}${livePc(t.underlying, t.price, t.change)}</div>`;
     }).join("") || `<span class="empty">No data</span>`;
     setRows("hedge", d.items, (t) => t.etf);
     $("#plan").className = "plan";
@@ -1897,7 +1968,7 @@ function pickRow(t, own) {
   }
   return `<div class="row ${own ? "own" : ""}" data-sym="${esc(t)}" tabindex="0" role="option" title="${esc(p.name)} · ${TONE[p.tone]} to buy now · ${isNum(p.prob_up_20d) ? Math.round(p.prob_up_20d) : "–"}% chance up in 20 days">
       <span title="${TONE[p.tone]}"><i class="mark ${p.tone}"></i></span><span class="t">${esc(t)}<small>${esc(p.name)}</small></span>
-      <span class="num">${money(p.price, p.currency)}</span><span class="num ${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span>${btn}</div>`;
+      ${livePx(t, p.price, p.currency)}<span class="num ${sgn(p.expected_20d)}">${pct(p.expected_20d)}</span>${btn}</div>`;
 }
 
 function renderPicksPane() {

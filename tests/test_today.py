@@ -179,3 +179,24 @@ def test_one_day_chart_runs_from_the_open_to_the_close(monkeypatch):
     d = N.chart("NVDA", "1d")
     assert (d["open"], d["close"], d["price"]) == (day("09:30").isoformat(), day("09:35").isoformat(), 11.0)
     assert "open" not in N.chart("NVDA", "1w")
+
+
+def test_a_futures_day_and_week_come_from_the_month_when_yahoo_leaves_them_out(monkeypatch):
+    from seasonality.market import news as N
+    now = pd.Timestamp.now(tz="America/New_York").floor("5min")
+    month = pd.Series(range(1, 2305), index=pd.date_range(end=now, periods=2304, freq="5min"), dtype=float)      # 8 days
+
+    class Ticker:
+        history_metadata = {"previousClose": 2000.0, "regularMarketPrice": 2304.0, "regularMarketTime": now.timestamp()}
+
+        def __init__(self, symbol): pass
+
+        def history(self, period, **kw):
+            return pd.DataFrame({"Close": month if period == "1mo" else month[:0]})
+    monkeypatch.setattr(N.yf, "Ticker", Ticker)
+    monkeypatch.setattr(N, "_cached", lambda key, ttl, compute: compute())
+    d = N.chart("GC=F", "1d")
+    assert {p[0][:10] for p in d["points"]} == {now.date().isoformat()} and d["points"][-1][1] == 2304
+    assert d["previous"] == 2000          # today's session: Yahoo's own previous close
+    assert len({p[0][:10] for p in N.chart("GC=F", "3d")["points"]}) == 3
+    assert len({p[0][:10] for p in N.chart("GC=F", "1w")["points"]}) == 5

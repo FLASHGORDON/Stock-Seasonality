@@ -45,7 +45,8 @@ and the Investors tab, Trading 212 Practice turns on paper trading, and Claude w
 
 ## The tabs
 
-The widget remembers the last tab you opened. Click a stock on any list for its chart, key numbers and news.
+The widget remembers the last tab you opened. Click a stock on any list for its chart (1D to 6M), key numbers and news. While the
+market is open, prices on the lists and both charts (here and in **News**) move every second, and a pulsing dot marks the price now.
 
 ### Activity
 

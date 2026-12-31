@@ -76,6 +76,13 @@
 #nv-chart text { font-size: 12px; } #nv-chart text:not([class]) { fill: var(--muted); }
 .nv-mark { cursor: pointer; } .nv-mark text { font-size: 14px !important; text-anchor: middle; } .nv-mark circle { fill: transparent; }
 .nv-mark circle.on, .nv-mark:hover circle { fill: var(--sel); }
+#nv-chart polygon { stroke: none; opacity: 0.16; } #nv-chart .base { stroke: var(--line-2); stroke-dasharray: 3 3; }
+/* The price now, while the market trades, in the line's colour (as #pulse on the Today page). Only the halo moves, by itself. */
+.pulse { position: absolute; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: currentColor; pointer-events: none; }
+.pulse::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: currentColor; opacity: 0.3; will-change: transform, opacity; animation: live-pulse 1.1s ease-in-out infinite alternate; }
+.pulse[hidden] { display: none; }
+@keyframes live-pulse { from { transform: scale(0.6); opacity: 0.45; } to { transform: scale(1.15); opacity: 0.18; } }
+@media (prefers-reduced-motion: reduce) { .pulse::after { animation: none; } }
 .nv-tip { position: absolute; z-index: 3; max-width: 290px; padding: 7px 10px; border: 1px solid var(--line-2); border-radius: 9px; background: var(--surface); font-size: 12.5px; pointer-events: none; }
 .nv-now-key { display: inline-block; height: 11px; vertical-align: -1px; border-left: 2px dashed var(--accent); }
 #nv-ladder { max-height: 400px; margin-top: 6px; overflow-y: auto; }
