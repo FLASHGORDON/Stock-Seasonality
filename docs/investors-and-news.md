@@ -125,7 +125,9 @@ really about the stock they were listed under. Results are checked against the d
 for months. Open "stories set aside" to check its judgment.
 
 **What is checked.** A sentence with a figure its source doesn't contain is dropped, and a company must be named in the
-article to be filed under it. This doesn't catch a real figure read wrongly, so open the source before acting on it.
+article to be filed under it. A price move must belong to the event it's tied to (not "fell 17% after a hack" when the 17% is since
+September), and a summary copied from another story is written again. These compare words, so a figure can still be read wrongly:
+open the source before acting on it.
 
 **Brokers** are rolled up to one line per stock, shown only for an upgrade or downgrade, three or more target changes
 leaning the same way, or a target moved by 15% or more in two weeks. Plain rules do the counting. Yahoo's broker data can

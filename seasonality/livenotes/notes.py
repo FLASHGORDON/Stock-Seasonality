@@ -11,7 +11,7 @@ import re
 from datetime import date
 
 from seasonality.newsdesk import llm
-from seasonality.newsdesk.check import unsupported
+from seasonality.newsdesk.check import misplaced, unsupported
 from seasonality.newsdesk.judge import quoted
 
 MOST = 2               # stories per window
@@ -88,9 +88,10 @@ def write(text: str, channel: str, before: list[str] = ()) -> list[dict]:
         headline, points = " ".join(str(s.get("headline") or "").split()).rstrip("."), []
         for p in s.get("points") or []:
             point = " ".join(str(p.get("text") or "").split()) if isinstance(p, dict) else ""
-            if point and point not in points and quoted(str(p.get("quote") or ""), text) and not unsupported(point, text) and not unheard(point, text):
+            if point and point not in points and quoted(str(p.get("quote") or ""), text) and not unsupported(point, text) and not misplaced(point, text) \
+                    and not unheard(point, text):
                 points.append(point)
         # One point left is a story that didn't hold up
-        if headline and len(points) > 1 and not unsupported(headline, text) and not unheard(headline, text) and not any(same(headline, h) for h in [*before, *(x["headline"] for x in stories)]):
+        if headline and len(points) > 1 and not unsupported(headline, text) and not misplaced(headline, text) and not unheard(headline, text) and not any(same(headline, h) for h in [*before, *(x["headline"] for x in stories)]):
             stories.append({"headline": headline, "points": points[:3]})
     return stories[:MOST]

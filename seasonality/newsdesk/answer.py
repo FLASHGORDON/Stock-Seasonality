@@ -22,7 +22,7 @@ from seasonality.market import brokers as B
 from seasonality.market import universe as U
 from seasonality.newsdesk import digest as D
 from seasonality.newsdesk import llm
-from seasonality.newsdesk.check import numbers, unsupported
+from seasonality.newsdesk.check import misplaced, numbers, unsupported
 
 log = logging.getLogger(__name__)
 
@@ -229,7 +229,7 @@ def write(srcs: list[dict], name: str, question: str = "", stats: dict | None = 
         if live and len(live) == len(cited):        # a guest's opinion isn't the channel's reporting, and the model won't be told
             said = _REPORTED.sub("Someone on Bloomberg said ", said)
         invented = unheard(said, f"{proof} {name} Bloomberg") if live and len(live) == len(cited) else []
-        if said and cited and not unsupported(said, proof) and not invented:
+        if said and cited and not unsupported(said, proof) and not misplaced(said, proof) and not invented:
             if all(said != x["text"] for x in points) and not any(_again(_gist(said), t) for t in told):      # small models repeat themselves
                 points.append({"text": said, "sources": cited})
                 return points[-1]

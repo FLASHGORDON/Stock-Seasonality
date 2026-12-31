@@ -321,17 +321,23 @@ def etp_quotes(matches: dict[str, dict]) -> dict[str, dict]:
 
 def live_quotes(tickers: list[str]) -> dict[str, dict]:
     """Latest price and change vs the previous close. During US hours Yahoo's daily bar holds the live price."""
-    try:
-        px = fetch_ohlcv(tickers, period="5d", min_rows=2)["close"]
-    except Exception as e:
-        log.warning("Live quotes failed: %s", e)
-        return {}
     out = {}
-    for t in px.columns:
-        s = px[t].dropna()
-        if len(s) >= 2:
-            out[t] = {"price": float(s.iloc[-1]), "change_pct": float((s.iloc[-1] / s.iloc[-2] - 1) * 100),
-                      "as_of": s.index[-1]}
+
+    def add(symbols: list[str], period: str) -> None:
+        try:
+            px = fetch_ohlcv(symbols, period=period, min_rows=2)["close"]
+        except Exception as e:
+            log.warning("Live quotes failed: %s", e)
+            return
+        for t in px.columns:
+            s = px[t].dropna()
+            if len(s) >= 2:
+                out[t] = {"price": float(s.iloc[-1]), "change_pct": float((s.iloc[-1] / s.iloc[-2] - 1) * 100),
+                          "as_of": s.index[-1]}
+    add(tickers, "5d")
+    # Yahoo at times has no week for futures (gold, oil), though its month holds the same days
+    if futures := [t for t in tickers if t.endswith("=F") and t not in out]:
+        add(futures, "1mo")
     return out
 
 

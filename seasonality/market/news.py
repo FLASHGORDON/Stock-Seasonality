@@ -224,17 +224,24 @@ def chart(symbol: str, rng: str = "1m") -> dict:
 
     def compute():
         try:
-            ticker = yf.Ticker(symbol)
-            closes, before = ticker.history(period=period, interval=interval, auto_adjust=True, prepost=False)["Close"].dropna(), None
-            if rng == "1d" and closes.empty:        # today's session hasn't begun: the one before
-                closes = ticker.history(period="5d", interval=interval, auto_adjust=True, prepost=False)["Close"].dropna()
-                earlier = closes[closes.index.date < closes.index[-1].date()] if len(closes) else closes
+            ticker, before = yf.Ticker(symbol), None
+
+            def bars(p: str):
+                return ticker.history(period=p, interval=interval, auto_adjust=True, prepost=False)["Close"].dropna()
+            closes = bars(period)
+            # Nothing: a stock's session hasn't begun, so take the one before. For futures (gold, oil) Yahoo at times has no day or
+            # week either, though its month holds those same bars.
+            for longer in {"1d": ("5d", "1mo"), "5d": ("1mo",)}.get(period, ()):
+                if closes.empty:
+                    closes = bars(longer)
+            if rng == "1d" and len(closes) and closes.index[-1].date() < pd.Timestamp.now(tz=closes.index.tz).date():
+                earlier = closes[closes.index.date < closes.index[-1].date()]
                 before = float(earlier.iloc[-1]) if len(earlier) else None      # Yahoo's previous close is now this session's own
         except Exception as e:
             log.warning("Chart %s %s failed: %s", symbol, rng, e)
             return {"symbol": symbol, "range": rng, "interval": interval, "intraday": not interval.endswith("d"), "points": [], "currency": CCY.of(symbol)}
-        if days and len(closes):
-            keep = sorted(set(closes.index.date))[-days:]
+        if (days or period == "5d") and len(closes):
+            keep = sorted(set(closes.index.date))[-(days or 5):]
             closes = closes[[d in keep for d in closes.index.date]]
         intraday = not interval.endswith("d")
         pts = [[(t.isoformat() if intraday else t.date().isoformat()), round(float(v), 4)] for t, v in closes.items()]

@@ -2,7 +2,7 @@
 
 The model reads the article (not just its headline) and fills in a form. The code then decides: opinion, predictions,
 stock lists and promotion are set aside, companies it names must really appear in the text, and a sentence with a
-figure the article doesn't contain is thrown away.
+figure the article doesn't contain, or ties to something it doesn't, is thrown away.
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from seasonality.market import articles as AR
 from seasonality.market import universe as U
 from seasonality.newsdesk import llm
-from seasonality.newsdesk.check import unsupported
+from seasonality.newsdesk.check import borrowed, misplaced, retold, unsupported
 
 WORDS = 500            # of the article given to the model
 MAX_AGE_DAYS = 10      # between the event and the article
@@ -151,6 +151,10 @@ def _source(story: dict) -> tuple[str, str]:
     return story.get("summary") or "", "summary"
 
 
+def _finding(out: dict) -> str:
+    return " ".join(str(out.get("finding") or "").split())[:400]
+
+
 def read(story: dict, recent: list[dict], known: dict[str, str] | None = None, urgent: bool = False) -> dict:
     """The verdict for one story: {"state": "kept" | "skipped", "reason", "finding", "facts", "tickers", ...}.
     `recent` are items already kept for the same stocks, so a second report of an event joins the first.
@@ -165,15 +169,22 @@ def read(story: dict, recent: list[dict], known: dict[str, str] | None = None, u
     day = (story.get("published") or "")[:10]
     feeds = ", ".join(f"{t} ({known[t]})" if known.get(t) else t for t in story["feeds"])
     prior = "\n".join(f"{i}. {r['published'][:10]}: {r['finding']}" for i, r in enumerate(recent, 1))
-    user = (f"Published: {day}\nPublisher: {story.get('publisher')}\nHeadline: {story['title']}\nFeeds it came from: {feeds or 'none'}\n"
-            + ("This is a well-known investor's own newsletter. Their positions and views are the news: use kind \"investor\".\n" if letter else "")
-            + (f"\nAlready known items:\n{prior}\n" if prior else "")
-            + f"\n<article>\n{text}\n</article>")
-    out = llm.ask(SYSTEM, user, SCHEMA, urgent=urgent)
+
+    def user(prior: str) -> str:
+        return (f"Published: {day}\nPublisher: {story.get('publisher')}\nHeadline: {story['title']}\nFeeds it came from: {feeds or 'none'}\n"
+                + ("This is a well-known investor's own newsletter. Their positions and views are the news: use kind \"investor\".\n" if letter else "")
+                + (f"\nAlready known items:\n{prior}\n" if prior else "")
+                + f"\n<article>\n{text}\n</article>")
 
     whole = f"{story['title']} {text} {day}"
-    finding = " ".join(str(out.get("finding") or "").split())[:400]
-    facts = [f for f in (" ".join(str(x).split())[:300] for x in out.get("facts") or []) if f and not unsupported(f, whole)][:2]
+    out = llm.ask(SYSTEM, user(prior), SCHEMA, urgent=urgent)
+    finding = _finding(out)
+    if recent and (borrowed(finding, whole, [r["finding"] or "" for r in recent]) or misplaced(finding, whole)):
+        # A small model sometimes copies a known item instead of reading: once more, without showing it the list
+        out = llm.ask(SYSTEM, user(""), SCHEMA, urgent=urgent)
+        finding = _finding(out)
+        out["same_as"] = next((i for i, r in enumerate(recent, 1) if retold(finding, r["finding"] or "")), 0)
+    facts = [f for f in (" ".join(str(x).split())[:300] for x in out.get("facts") or []) if f and not unsupported(f, whole) and not misplaced(f, whole)][:2]
     kind, matters = out.get("kind"), out.get("matters")
     tickers = about(out.get("tickers") or [], story["feeds"], whole, known)
     if letter:              # posts are already tagged with the tickers they name
@@ -183,6 +194,8 @@ def read(story: dict, recent: list[dict], known: dict[str, str] | None = None, u
            "matters": matters, "why": why if why and not unsupported(why, whole) else None}
     if not finding or unsupported(finding, whole):
         return {**row, "finding": None, "reason": "the model's summary had figures the article doesn't, so it was dropped"}
+    if misplaced(finding, whole):
+        return {**row, "finding": None, "reason": "the model's summary tied a price move to something the article doesn't, so it was dropped"}
     if not letter:
         if kind == "analyst" and (_PUBLISHERS.search(finding) or _OWN_RATING.search(text)):
             return {**row, "kind": "opinion", "reason": "a website's own rating, not a broker's"}
